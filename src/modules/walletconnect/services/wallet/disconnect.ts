@@ -35,7 +35,12 @@ export async function disconnect(ctx: WalletServiceContext, type: WalletType): P
 
     if (provider.session) {
       try {
-        await provider.disconnect();
+        const connector = (provider as any).__universalConnector;
+        if (connector?.disconnect) {
+          await connector.disconnect();
+        } else {
+          await provider.disconnect();
+        }
       } catch (err: any) {
         console.warn('[WalletService] Error during provider disconnect:', err);
       }
@@ -87,7 +92,12 @@ export async function disconnectAll(ctx: WalletServiceContext): Promise<void> {
     provider?.removeAllListeners?.();
     if (provider?.session) {
       try {
-        await provider.disconnect();
+        const connector = (provider as any).__universalConnector;
+        if (connector?.disconnect) {
+          await connector.disconnect();
+        } else {
+          await provider.disconnect();
+        }
       } catch (err) {
         console.warn('[WalletService] Error disconnecting provider:', err);
       }
@@ -95,6 +105,7 @@ export async function disconnectAll(ctx: WalletServiceContext): Promise<void> {
   }
 
   ctx.providers.clear();
+  ctx.connectors?.clear();
   ctx.isSignRequestInFlight.clear();
   ctx.sessions.clear();
   ctx.modals.clear();

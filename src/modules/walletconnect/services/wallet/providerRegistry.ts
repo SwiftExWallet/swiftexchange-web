@@ -1,8 +1,13 @@
+import { UniversalConnector } from '@reown/appkit-universal-connector';
 import * as FreighterApi from '@stellar/freighter-api';
-import { Core } from '@walletconnect/core';
-import UniversalProviderType from '@walletconnect/universal-provider';
 
-import { WALLETCONNECT_METADATA, WALLETCONNECT_PROJECT_ID } from '../../config/chains';
+import { sendCustomNotification } from '../../../../service/notificationService';
+import {
+  REOWN_FEATURED_WALLET_IDS,
+  WALLETCONNECT_METADATA,
+  WALLETCONNECT_PROJECT_ID,
+  buildReownNetworks,
+} from '../../config/chains';
 import { WALLET_METADATA_MAP } from '../../constants/Wallet';
 import { extractErrorMessage, isUserRejection } from '../../utils/walletErrorHandler';
 import type { DiscoveredExtension, WalletServiceContext, WalletType } from './types';
@@ -387,37 +392,39 @@ export function discoverStellarExtensions(): DiscoveredExtension[] {
 }
 
 // ---------------------------------------------------------------------------
-// WalletConnect Universal Provider creation / caching
+// Reown AppKit UniversalConnector creation / caching
 // ---------------------------------------------------------------------------
-
-async function loadUniversalProvider(): Promise<typeof UniversalProviderType> {
-  return UniversalProviderType;
-}
 
 const pendingProviderInits = new Map<string, Promise<any>>();
 
 export async function getOrCreateProvider(ctx: WalletServiceContext, key: string): Promise<any> {
   const existing = ctx.providers.get(key);
   if (existing && (existing as any).__providerKey === key) {
-    if (existing.session) {
-      const expiry = existing.session?.expiry ?? 0;
-      const isExpired = Date.now() / 1000 > expiry;
-      if (isExpired) {
-        console.warn(
-          `[WalletService] Provider '${key}' session is expired — evicting stale provider from cache`
-        );
-        try {
-          existing.removeAllListeners?.();
+    const networkMismatch =
+      (existing as any).__network && (existing as any).__network !== ctx.currentNetwork;
+    const isExpired = existing.session
+      ? Date.now() / 1000 > (existing.session?.expiry ?? 0)
+      : false;
+
+    if (networkMismatch || isExpired) {
+      console.warn(
+        `[WalletService] Evicting cached provider '${key}' (${networkMismatch ? 'network changed' : 'session expired'})`
+      );
+      try {
+        existing.removeAllListeners?.();
+        const existingConnector = (existing as any).__universalConnector;
+        if (existingConnector?.disconnect) {
+          await existingConnector.disconnect();
+        } else if (existing.session) {
           await existing.disconnect();
-        } catch (err) {
-          console.error('[WalletService] Error disconnecting expired provider:', err);
         }
-        for (const [k, p] of ctx.providers.entries()) {
-          if (p === existing) ctx.providers.delete(k);
-        }
-      } else {
-        return existing;
+      } catch (err) {
+        console.error('[WalletService] Error disconnecting stale provider:', err);
       }
+      for (const [k, p] of ctx.providers.entries()) {
+        if (p === existing) ctx.providers.delete(k);
+      }
+      ctx.connectors?.delete(key);
     } else {
       return existing;
     }
@@ -429,37 +436,49 @@ export async function getOrCreateProvider(ctx: WalletServiceContext, key: string
 
   const initPromise = (async () => {
     try {
-      const ProviderClass = await loadUniversalProvider();
-
-      const core = new Core({
-        projectId: WALLETCONNECT_PROJECT_ID,
-        customStoragePrefix: `swiftex_${key}`,
-      });
-
       let timeoutId: any;
       const timeoutPromise = new Promise<never>((_, reject) => {
         timeoutId = setTimeout(() => reject(new Error('Provider init timeout')), 20000);
       });
 
+      const scope = (key === 'evm' || key === 'stellar' ? key : 'unified') as
+        | 'unified'
+        | 'evm'
+        | 'stellar';
+
       try {
-        const provider = await Promise.race([
-          ProviderClass.init({
+        const connector = await Promise.race([
+          UniversalConnector.init({
             projectId: WALLETCONNECT_PROJECT_ID,
             metadata: {
               ...WALLETCONNECT_METADATA,
               name: `${WALLETCONNECT_METADATA.name} (${key})`,
             },
-            core,
+            networks: buildReownNetworks(ctx.currentNetwork, scope),
+            modalConfig: {
+              themeMode: 'dark',
+              featuredWalletIds: REOWN_FEATURED_WALLET_IDS,
+              enableEIP6963: false,
+              enableInjected: false,
+              enableCoinbase: false,
+            } as any,
+            providerConfig: {
+              customStoragePrefix: `swiftex_${key}`,
+            } as any,
           }),
           timeoutPromise,
         ]);
 
+        const provider = connector.provider;
         wrapProviderRequests(ctx, provider);
 
         const debugProviderId = crypto.randomUUID();
         (provider as any).__debugProviderId = debugProviderId;
         (provider as any).__providerKey = key;
+        (provider as any).__network = ctx.currentNetwork;
+        (provider as any).__universalConnector = connector;
 
+        ctx.connectors?.set(key, connector);
         ctx.providers.set(key, provider);
         return provider;
       } finally {
@@ -678,7 +697,8 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
           const cleanMsg = extractErrorMessage(error);
           console.error(
             `[WalletRequest:${networkTag}] ✕ Error during '${method}' on ${chainIdentifier}:`,
-            cleanMsg
+            cleanMsg,
+            error
           );
           const newErr = new Error(cleanMsg) as any;
           newErr.code = error?.code || -32603;
@@ -708,4 +728,144 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
   if (provider.client) {
     wrapMethod(provider.client);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Shared Reown AppKit modal + pairing lifecycle helper
+// ---------------------------------------------------------------------------
+
+export async function connectWithReownModal(options: {
+  ctx: WalletServiceContext;
+  key: 'unified' | 'evm' | 'stellar';
+  provider: any;
+  walletId: string;
+  logTag: string;
+  connectParams?: Record<string, any>;
+  timeoutMs?: number;
+}): Promise<any> {
+  const { ctx, key, provider, walletId, logTag, connectParams, timeoutMs = 120_000 } = options;
+  const connector = (provider as any).__universalConnector;
+  const appKit = connector?.appKit;
+
+  const modalHandle = {
+    closeModal: () => {
+      try {
+        appKit?.close?.();
+      } catch {
+        // ignore
+      }
+    },
+  };
+  ctx.modals.set(key, modalHandle);
+
+  return new Promise((resolve, reject) => {
+    let sessionResolved = false;
+    let modalOpened = false;
+    let unsubscribeAppKit: (() => void) | undefined;
+    let closeCheckTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const onDisplayUri = (uri: string) => {
+      console.info(`${logTag} WC URI generated — opening Reown modal/deeplink`);
+      ctx.openMobileDeepLink(walletId, uri);
+      const token = localStorage.getItem('device_token');
+      if (token) {
+        sendCustomNotification(token, {
+          title: 'Connection Request',
+          body: 'Please open your wallet to connect.',
+        }).catch(err => {
+          console.error(err);
+        });
+      }
+    };
+
+    const cleanup = () => {
+      ctx.cancelActiveConnection = undefined;
+      ctx.modals.delete(key);
+      clearTimeout(timeout);
+      if (closeCheckTimer) {
+        clearTimeout(closeCheckTimer);
+        closeCheckTimer = undefined;
+      }
+      unsubscribeAppKit?.();
+      try {
+        if (typeof provider.removeListener === 'function') {
+          provider.removeListener('display_uri', onDisplayUri);
+        } else if (typeof provider.off === 'function') {
+          provider.off('display_uri', onDisplayUri);
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    ctx.cancelActiveConnection = (reason = 'Connection cancelled by user') => {
+      cleanup();
+      modalHandle.closeModal();
+      reject(new Error(reason));
+    };
+
+    const timeout = setTimeout(() => {
+      console.warn(`${logTag} Connection timed out after ${timeoutMs / 1000}s`);
+      cleanup();
+      modalHandle.closeModal();
+      reject(new Error('Connection timeout'));
+    }, timeoutMs);
+
+    if (typeof appKit?.subscribeState === 'function') {
+      unsubscribeAppKit = appKit.subscribeState((state: { open?: boolean }) => {
+        if (state?.open) {
+          modalOpened = true;
+          if (closeCheckTimer) {
+            clearTimeout(closeCheckTimer);
+            closeCheckTimer = undefined;
+          }
+          console.info(`${logTag} Reown modal opened — waiting for wallet approval...`);
+        } else if (modalOpened && !state?.open) {
+          // UniversalConnector.connect() calls appKit.close() BEFORE returning { session }.
+          // Defer briefly and check provider.session so a completed session is never aborted.
+          closeCheckTimer = setTimeout(() => {
+            if (!sessionResolved && !provider.session) {
+              console.info(
+                `${logTag} Modal closed before session resolved — treating as user cancel`
+              );
+              cleanup();
+              provider.abortPairing?.();
+              reject(new Error('User closed the modal'));
+            }
+          }, 150);
+        }
+      });
+    }
+
+    provider.on('display_uri', onDisplayUri);
+
+    const runConnect = async () => {
+      if (typeof appKit?.open === 'function') {
+        await appKit.open();
+      }
+      if (connectParams) {
+        return provider.connect(connectParams);
+      }
+      if (connector) {
+        const res = await connector.connect();
+        return res.session;
+      }
+      return provider.connect();
+    };
+
+    runConnect()
+      .then((session: any) => {
+        sessionResolved = true;
+        console.info(`${logTag} ✓ Session established`);
+        cleanup();
+        modalHandle.closeModal();
+        resolve(session);
+      })
+      .catch((err: any) => {
+        console.error(`${logTag} ✕ Connection failed:`, err?.message ?? err);
+        cleanup();
+        modalHandle.closeModal();
+        reject(err);
+      });
+  });
 }

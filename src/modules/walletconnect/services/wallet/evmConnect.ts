@@ -1,19 +1,14 @@
-import { WalletConnectModal } from '@walletconnect/modal';
-
-import { sendCustomNotification } from '../../../../service/notificationService';
-import { isMobileDevice } from '../../../../utils/walletConnectUtils';
-import { WALLETCONNECT_PROJECT_ID, getEVMChains } from '../../config/chains';
+import { getEVMChains } from '../../config/chains';
 import { WALLET_METADATA_MAP } from '../../constants/Wallet';
 import { setupEVMListeners, setupWalletConnectListeners } from './eventListeners';
 import {
+  connectWithReownModal,
   getOrCreateProvider,
   isExtensionInstalled,
   resolveEvmProvider,
   wrapProviderRequests,
 } from './providerRegistry';
 import type { WalletServiceContext, WalletSession } from './types';
-
-const CONNECTION_TIMEOUT_MS = 120_000;
 
 function getSessionMetadata(walletId: string, peerMetadata?: any) {
   const fallback = WALLET_METADATA_MAP[walletId] || WALLET_METADATA_MAP['walletconnect'];
@@ -159,20 +154,6 @@ export async function connectWalletConnectSingle(
   const provider = await getOrCreateProvider(ctx, 'evm');
   const evmChains = getEVMChains(ctx.currentNetwork).map(c => `eip155:${c.chainId}`);
 
-  const modal = new WalletConnectModal({
-    projectId: WALLETCONNECT_PROJECT_ID,
-    chains: evmChains,
-    themeMode: 'dark',
-    explorerRecommendedWalletIds: [
-      'a4604022bf9199ca6d762c5663d8a6186a9ca4b607b9dcb29bcb81054d6f1091', // SwiftEx Wallet
-      '4622a2b2d6af1c9844944291e5e7351a6aa24cd7b23099efac1b2fd875da31a0', // Trust Wallet
-      'c57ca95b47569778a828d19178114f4db188b89b763c899ba0be274e97267d96', // MetaMask
-      'a797aa35c0fadbfc1a53e7f675162ed5226968b44a19ee3d24385c64d1d3c393', // Phantom
-      'aee5083aac025c4c3f1c9afc31ea89dbddca0b1c248195bef469fc4886ae3ab2', // HOT Wallet
-    ],
-  });
-  ctx.modals.set('evm', modal);
-
   const eip155Namespace = {
     methods: [
       'eth_sendTransaction',
@@ -193,122 +174,42 @@ export async function connectWalletConnectSingle(
     requiredNamespaces: {},
   };
 
-  return new Promise((resolve, reject) => {
-    let sessionResolved = false;
-    let modalOpened = false;
-
-    const onDisplayUri = (uri: string) => {
-      console.info('[WalletConnect:EVM] WC URI generated — opening modal/deeplink');
-      ctx.openMobileDeepLink(walletId, uri);
-      if (!isMobileDevice() || walletId === 'walletconnect') {
-        modal.openModal({ uri });
-      }
-      const token = localStorage.getItem('device_token');
-      if (token) {
-        sendCustomNotification(token, {
-          title: 'Connection Request',
-          body: 'Please open your wallet to connect.',
-        }).catch(err => {
-          console.error(err);
-        });
-      }
-    };
-
-    const cleanup = () => {
-      ctx.cancelActiveConnection = undefined;
-      ctx.modals.delete('evm');
-      clearTimeout(timeout);
-      unsubscribe();
-      try {
-        if (typeof provider.removeListener === 'function') {
-          provider.removeListener('display_uri', onDisplayUri);
-        } else if (typeof provider.off === 'function') {
-          provider.off('display_uri', onDisplayUri);
-        }
-      } catch (err) {
-        void err;
-      }
-    };
-
-    ctx.cancelActiveConnection = (reason = 'Connection cancelled by user') => {
-      cleanup();
-      modal.closeModal();
-      reject(new Error(reason));
-    };
-
-    const timeout = setTimeout(() => {
-      console.warn('[WalletConnect:EVM] Connection timed out');
-      cleanup();
-      modal.closeModal();
-      reject(new Error('Connection timeout'));
-    }, CONNECTION_TIMEOUT_MS);
-
-    const unsubscribe = modal.subscribeModal(state => {
-      if (state.open) {
-        modalOpened = true;
-        console.info('[WalletConnect:EVM] QR modal opened — waiting for wallet approval...');
-      } else if (modalOpened && !state.open) {
-        if (!sessionResolved) {
-          console.info(
-            '[WalletConnect:EVM] Modal closed before session resolved — treating as user cancel'
-          );
-          cleanup();
-          provider.abortPairing?.();
-          reject(new Error('User closed the modal'));
-        } else {
-          console.debug('[WalletConnect:EVM] Modal closed after session resolved — ignoring');
-        }
-      }
-    });
-
-    provider.on('display_uri', onDisplayUri);
-
-    provider
-      .connect(connectParams as any)
-      .then((session: any) => {
-        sessionResolved = true;
-        console.info('[WalletConnect:EVM] ✓ provider.connect() resolved — session established');
-        cleanup();
-        modal.closeModal();
-
-        const namespacesRes = session.namespaces;
-        const eip155Acc = namespacesRes?.eip155?.accounts?.[0];
-
-        if (!eip155Acc || typeof eip155Acc !== 'string') {
-          reject(new Error('EVM account not returned'));
-          return;
-        }
-
-        const parts = eip155Acc.split(':');
-        if (parts.length < 3) {
-          reject(new Error('Malformed CAIP-10 EVM account format'));
-          return;
-        }
-
-        const [, chainIdStr, addr] = parts;
-        const evmChainId = parseInt(chainIdStr, 10);
-        if (!addr || !/^0x[a-fA-F0-9]{40}$/i.test(addr)) {
-          reject(new Error('Invalid EVM address returned by wallet'));
-          return;
-        }
-        const evmAddress = addr;
-        setupWalletConnectListeners(ctx, provider, 'evm');
-        const peerMetadata = session.peer?.metadata;
-        const meta = getSessionMetadata(walletId, peerMetadata);
-        resolve({
-          provider,
-          evmAddress,
-          evmChainId,
-          peerName: meta.peerName,
-          peerIcon: meta.peerIcon,
-          peerRedirect: meta.peerRedirect,
-        });
-      })
-      .catch((error: any) => {
-        console.error('[WalletConnect:EVM] ✕ provider.connect() failed:', error?.message ?? error);
-        cleanup();
-        modal.closeModal();
-        reject(error);
-      });
+  const session = await connectWithReownModal({
+    ctx,
+    key: 'evm',
+    provider,
+    walletId,
+    logTag: '[WalletConnect:EVM]',
+    connectParams,
   });
+
+  const namespacesRes = session.namespaces;
+  const eip155Acc = namespacesRes?.eip155?.accounts?.[0];
+
+  if (!eip155Acc || typeof eip155Acc !== 'string') {
+    throw new Error('EVM account not returned');
+  }
+
+  const parts = eip155Acc.split(':');
+  if (parts.length < 3) {
+    throw new Error('Malformed CAIP-10 EVM account format');
+  }
+
+  const [, chainIdStr, addr] = parts;
+  const evmChainId = parseInt(chainIdStr, 10);
+  if (!addr || !/^0x[a-fA-F0-9]{40}$/i.test(addr)) {
+    throw new Error('Invalid EVM address returned by wallet');
+  }
+  const evmAddress = addr;
+  setupWalletConnectListeners(ctx, provider, 'evm');
+  const peerMetadata = session.peer?.metadata;
+  const meta = getSessionMetadata(walletId, peerMetadata);
+  return {
+    provider,
+    evmAddress,
+    evmChainId,
+    peerName: meta.peerName,
+    peerIcon: meta.peerIcon,
+    peerRedirect: meta.peerRedirect,
+  };
 }

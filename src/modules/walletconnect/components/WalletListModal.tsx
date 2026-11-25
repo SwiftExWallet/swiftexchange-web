@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, ShieldCheck, Sparkles, Wallet, X } from 'lucide-react';
+import { ArrowLeft, Check, ExternalLink, ShieldCheck, Sparkles, Wallet, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ROUTES } from '../../../constants/routes';
@@ -8,11 +8,40 @@ import { useHyperliquidAgent } from '../../perps/adapters/hyperliquid/hooks/useH
 import { useExchangeManager } from '../../perps/core/ExchangeManager';
 import { EVM_WALLETS, STELLAR_WALLETS, type WalletConfig } from '../constants/Wallet';
 import { useExtensionDetector } from '../hooks/useWalletConnect';
+import { isSafeWalletRedirectUrl } from '../services/wallet/providerRegistry';
 import { type WalletType, useWalletStore } from '../store/walletConnectStore';
 import { WalletConnectFallback } from './WalletConnectFallback';
 
 const WALLETCONNECT_ICON =
   'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRWu9CeO85RIMN2ixs9U_6YhnatWBxtCzn6L_e7QRO_CiEV1SB0LGbSXJijfHYt0N46slY&usqp=CAU';
+const LAST_WALLET_STORAGE_KEY = '_sx_last_wallet_id';
+
+function saveLastWalletId(walletId: string): void {
+  try {
+    localStorage.setItem(LAST_WALLET_STORAGE_KEY, walletId);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getLastWalletId(): string | null {
+  try {
+    return localStorage.getItem(LAST_WALLET_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function formatFriendlyAuthError(err: string): string {
+  const lower = err.toLowerCase();
+  if (lower.includes('reject') || lower.includes('declined') || lower.includes('4001')) {
+    return 'Signature declined — tap Retry Sign when you are ready.';
+  }
+  if (lower.includes('timeout') || lower.includes('timed out')) {
+    return "Wallet didn't respond in time — open your wallet app and tap Retry Sign.";
+  }
+  return err;
+}
 
 export const WalletListModal: React.FC = () => {
   const {
@@ -186,7 +215,7 @@ export const WalletListModal: React.FC = () => {
     if (!isModalOpen || viewMode !== 'onboarding' || !isSetupDone) return;
     const timer = window.setTimeout(() => {
       handleComplete();
-    }, 600);
+    }, 400);
     return () => window.clearTimeout(timer);
   }, [isModalOpen, viewMode, isSetupDone, handleComplete]);
 
@@ -222,6 +251,7 @@ export const WalletListModal: React.FC = () => {
     startConnectTimeout();
     try {
       await connectUnified('walletconnect');
+      saveLastWalletId('walletconnect');
       clearConnectTimeout();
       setConnectingWallet(null);
 
@@ -255,6 +285,7 @@ export const WalletListModal: React.FC = () => {
     startConnectTimeout();
     try {
       await connectUnified('swiftex');
+      saveLastWalletId('swiftex');
       clearConnectTimeout();
       setConnectingWallet(null);
 
@@ -290,6 +321,7 @@ export const WalletListModal: React.FC = () => {
       startConnectTimeout();
       try {
         await connectWallet(wallet.type as WalletType, wallet.id);
+        saveLastWalletId(wallet.id);
         clearConnectTimeout();
         setConnectingWallet(null);
 
@@ -619,6 +651,11 @@ export const WalletListModal: React.FC = () => {
           >
             {name}
           </span>
+          {badge && (
+            <span className="text-[8px] font-bold px-1.5 py-0.5 rounded bg-[var(--color-brand-primary)]/15 text-[var(--color-brand-primary)] uppercase tracking-wider leading-none">
+              {badge}
+            </span>
+          )}
         </button>
       );
     },
@@ -626,24 +663,31 @@ export const WalletListModal: React.FC = () => {
   );
 
   const renderWalletGrid = useCallback(
-    (wallets: WalletConfig[], disabled: boolean) => (
-      <div className="grid grid-cols-4 gap-2.5">
-        {wallets.map(wallet => {
-          const key = `${wallet.type}-${wallet.id}`;
-          const isWalletInstalled = isInstalled(wallet.id);
-          return renderWalletCard({
-            id: key,
-            name: wallet.name,
-            icon: wallet.icon,
-            isInstalled: isWalletInstalled,
-            isConnecting: connectingWallet === key,
-            onClick: () => handleWalletClick(wallet),
-            disabled,
-            variant: 'grid',
-          });
-        })}
-      </div>
-    ),
+    (wallets: WalletConfig[], disabled: boolean) => {
+      const lastId = getLastWalletId();
+      const sorted = lastId
+        ? [...wallets].sort((a, b) => (a.id === lastId ? -1 : b.id === lastId ? 1 : 0))
+        : wallets;
+      return (
+        <div className="grid grid-cols-4 gap-2.5">
+          {sorted.map(wallet => {
+            const key = `${wallet.type}-${wallet.id}`;
+            const isWalletInstalled = isInstalled(wallet.id);
+            return renderWalletCard({
+              id: key,
+              name: wallet.name,
+              icon: wallet.icon,
+              badge: lastId === wallet.id ? 'Recent' : undefined,
+              isInstalled: isWalletInstalled,
+              isConnecting: connectingWallet === key,
+              onClick: () => handleWalletClick(wallet),
+              disabled,
+              variant: 'grid',
+            });
+          })}
+        </div>
+      );
+    },
     [connectingWallet, handleWalletClick, renderWalletCard, isInstalled]
   );
 
@@ -761,7 +805,7 @@ export const WalletListModal: React.FC = () => {
                   <div>
                     {isAuthenticating ? (
                       <span className="text-[11px] font-medium text-[var(--color-brand-primary)] animate-pulse flex items-center gap-1">
-                        Signing in wallet...
+                        Waiting in {config?.name ?? 'wallet'}...
                       </span>
                     ) : (
                       <button
@@ -785,11 +829,30 @@ export const WalletListModal: React.FC = () => {
                   ? 'Wallet ownership verified.'
                   : activeWallet?.type === 'stellar'
                     ? 'This is only a login signature. No fee, no payment.'
-                    : 'Confirm the signature request in your wallet to verify ownership.'}
+                    : `Confirm the signature request in ${config?.name ?? 'your wallet'} to verify ownership.`}
               </p>
+              {isAuthenticating &&
+                !isAuthenticated &&
+                !isInstalled(activeWallet.walletId) &&
+                (activeWallet.peerRedirect?.native || activeWallet.peerRedirect?.universal) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const href =
+                        activeWallet.peerRedirect?.universal || activeWallet.peerRedirect?.native;
+                      if (href && isSafeWalletRedirectUrl(href)) {
+                        window.open(href, '_blank', 'noopener');
+                      }
+                    }}
+                    className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--color-brand-primary)]/15 text-[var(--color-brand-primary)] hover:bg-[var(--color-brand-primary)]/25 transition-colors"
+                  >
+                    <span>Open {config?.name ?? 'Wallet'}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </button>
+                )}
               {authError && !isAuthenticated && (
                 <div className="mt-1.5 p-2 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-[11px]">
-                  {authError}
+                  {formatFriendlyAuthError(authError)}
                 </div>
               )}
             </div>
@@ -810,7 +873,7 @@ export const WalletListModal: React.FC = () => {
               style={{ color: 'var(--color-text-muted)' }}
               className="text-xs hover:opacity-80 transition-opacity"
             >
-              Cancel and finish later
+              Skip for now (stay connected)
             </button>
           </div>
         )}

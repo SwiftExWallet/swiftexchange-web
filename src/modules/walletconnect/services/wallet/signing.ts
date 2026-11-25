@@ -165,17 +165,21 @@ export async function signSiweMessage(
       const topic = wcProvider.session.topic;
       const sessionChains: string[] = wcProvider.session.namespaces?.eip155?.chains || [];
       const sessionAccounts: string[] = wcProvider.session.namespaces?.eip155?.accounts || [];
-      const accountChain = sessionAccounts[0]?.split(':')?.[1];
-      const defaultChain = sessionChains[0]?.replace('eip155:', '') || accountChain || '1';
-      const targetChain = chainId ? `eip155:${chainId}` : `eip155:${defaultChain}`;
-      const requestId = Date.now() * 1000 + Math.floor(Math.random() * 1000);
+      const accountChains = sessionAccounts.map(a => `eip155:${a.split(':')[1]}`).filter(Boolean);
+      const allowedChains = new Set([...sessionChains, ...accountChains]);
+      const requestedChain = chainId ? `eip155:${chainId}` : '';
+      const defaultChain =
+        sessionChains[0] || accountChains[0] || (chainId ? `eip155:${chainId}` : 'eip155:1');
+      const targetChain =
+        requestedChain && (allowedChains.size === 0 || allowedChains.has(requestedChain))
+          ? requestedChain
+          : defaultChain;
 
       try {
         const signature = await wcProvider.client.request({
           topic,
           chainId: targetChain,
           request: {
-            id: requestId,
             method: 'personal_sign',
             params: [hexMsg, lowerAddr],
           },
@@ -189,15 +193,28 @@ export async function signSiweMessage(
             topic,
             chainId: targetChain,
             request: {
-              id: requestId + 1,
               method: 'personal_sign',
-              params: [lowerAddr, hexMsg],
+              params: [hexMsg, checksumAddr],
             },
           });
           return signature;
         } catch (err2) {
           const rej2 = normalizeUserRejection(err2);
           if (rej2) throw rej2;
+          try {
+            const signature = await wcProvider.client.request({
+              topic,
+              chainId: targetChain,
+              request: {
+                method: 'personal_sign',
+                params: [lowerAddr, hexMsg],
+              },
+            });
+            return signature;
+          } catch (err3) {
+            const rej3 = normalizeUserRejection(err3);
+            if (rej3) throw rej3;
+          }
         }
       }
     }

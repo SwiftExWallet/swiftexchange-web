@@ -1,3 +1,5 @@
+import type { CustomCaipNetwork } from '@reown/appkit-common';
+import type { UniversalConnectorConfig } from '@reown/appkit-universal-connector';
 import { Networks } from '@stellar/stellar-sdk';
 
 import { getEvmChainsForNetwork } from '../../evm/utils/Chainregistry';
@@ -144,4 +146,86 @@ export const buildUnifiedNamespaces = (
       },
     },
   };
+};
+
+export const REOWN_FEATURED_WALLET_IDS = [
+  'a4604022bf9199ca6d762c5663d8a6186a9ca4b607b9dcb29bcb81054d6f1091', // SwiftEx Wallet
+  '4622a2b2d6af1c9844944291e5e7351a6aa24cd7b23099efac1b2fd875da31a0', // Trust Wallet
+  'c57ca95b47569778a828d19178114f4db188b89b763c899ba0be274e97267d96', // MetaMask
+  'a797aa35c0fadbfc1a53e7f675162ed5226968b44a19ee3d24385c64d1d3c393', // Phantom
+  'aee5083aac025c4c3f1c9afc31ea89dbddca0b1c248195bef469fc4886ae3ab2', // HOT Wallet
+];
+
+export const buildReownNetworks = (
+  network: NetworkType,
+  scope: 'unified' | 'evm' | 'stellar' = 'unified'
+): UniversalConnectorConfig['networks'] => {
+  const networks: UniversalConnectorConfig['networks'] = [];
+
+  if (scope === 'unified' || scope === 'evm') {
+    const evmChains: CustomCaipNetwork<'eip155'>[] = getEVMChains(network).map(c => ({
+      id: Number(c.chainId),
+      chainNamespace: 'eip155' as const,
+      caipNetworkId: `eip155:${c.chainId}` as `eip155:${string}`,
+      name: c.name,
+      nativeCurrency: {
+        name: c.nativeCurrency.name,
+        symbol: c.nativeCurrency.symbol,
+        decimals: c.nativeCurrency.decimals,
+      },
+      rpcUrls: {
+        default: { http: c.rpcUrls },
+      },
+      blockExplorers: c.blockExplorerUrl
+        ? { default: { name: c.name, url: c.blockExplorerUrl } }
+        : undefined,
+    }));
+
+    networks.push({
+      namespace: 'eip155',
+      chains: evmChains,
+      methods: [
+        'eth_sendTransaction',
+        'eth_signTransaction',
+        'eth_signTypedData_v4',
+        'eth_signTypedData',
+        'personal_sign',
+        'wallet_switchEthereumChain',
+        'wallet_addEthereumChain',
+      ],
+      events: ['chainChanged', 'accountsChanged'],
+    });
+  }
+
+  if (scope === 'unified' || scope === 'stellar') {
+    const stellarConfig = getStellarConfig(network);
+    const stellarNetwork: CustomCaipNetwork<'stellar'> = {
+      id: stellarConfig.chainId,
+      chainNamespace: 'stellar' as const,
+      caipNetworkId: `stellar:${stellarConfig.chainId}` as `stellar:${string}`,
+      name: stellarConfig.network === 'PUBLIC' ? 'Stellar Pubnet' : 'Stellar Testnet',
+      nativeCurrency: {
+        name: 'Lumens',
+        symbol: 'XLM',
+        decimals: 7,
+      },
+      rpcUrls: {
+        default: { http: [stellarConfig.horizonUrl] },
+      },
+    };
+
+    networks.push({
+      namespace: 'stellar',
+      chains: [stellarNetwork],
+      methods: [
+        'stellar_signMessage',
+        'stellar_signTransaction',
+        'stellar_signAndSubmitXDR',
+        'stellar_signXDR',
+      ],
+      events: ['accountsChanged'],
+    });
+  }
+
+  return networks;
 };

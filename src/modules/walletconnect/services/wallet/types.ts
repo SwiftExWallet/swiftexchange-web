@@ -1,6 +1,8 @@
-import { WalletConnectModal } from '@walletconnect/modal';
-
 import { type NetworkType } from '../../config/chains';
+
+export interface ModalHandle {
+  closeModal: () => void;
+}
 
 export type WalletType = 'evm' | 'stellar';
 
@@ -55,7 +57,8 @@ export interface WalletServiceContext {
   sessions: Map<WalletType, WalletSession>;
 
   providers: Map<string, any>;
-  modals: Map<string, WalletConnectModal>;
+  connectors?: Map<string, any>;
+  modals: Map<string, ModalHandle>;
   eip6963Providers: Map<string, EIP6963ProviderDetail>;
   discoveredExtensions: Map<string, DiscoveredExtension>;
   registeredProviders: Set<any>;

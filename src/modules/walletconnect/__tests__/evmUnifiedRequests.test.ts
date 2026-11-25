@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { parseRawChainId, switchOrAddChain } from '../../evm/utils/evmChainUtils';
 import { adjustFeeDataForMinGas } from '../../evm/utils/evmUtils';
-import { buildUnifiedNamespaces, getEVMChains } from '../config/chains';
+import { buildReownNetworks, buildUnifiedNamespaces, getEVMChains } from '../config/chains';
 import { disconnect, disconnectAll } from '../services/wallet/disconnect';
 import {
   handleAccountsChanged,
@@ -12,6 +12,7 @@ import {
 } from '../services/wallet/eventListeners';
 import { connectChainWallet } from '../services/wallet/evmConnect';
 import {
+  connectWithReownModal,
   getInstalledWallets,
   isExtensionInstalled,
   wrapProviderRequests,
@@ -36,19 +37,11 @@ vi.mock('../../../../utils/walletConnectUtils', () => ({
   openMobileWallet: vi.fn(),
 }));
 
-vi.mock('@walletconnect/modal', () => {
-  class MockModal {
-    openModal = vi.fn();
-    closeModal = vi.fn();
-    subscribeModal = vi.fn((cb: (state: { open: boolean }) => void) => {
-      cb({ open: false });
-      return () => {};
-    });
-  }
-  return {
-    WalletConnectModal: MockModal,
-  };
-});
+vi.mock('@reown/appkit-universal-connector', () => ({
+  UniversalConnector: {
+    init: vi.fn(),
+  },
+}));
 
 describe('Unified Multi-Chain & EVM Request Verification', () => {
   describe('1. Namespace Construction & Routing', () => {
@@ -72,6 +65,18 @@ describe('Unified Multi-Chain & EVM Request Verification', () => {
       expect(stellar).toBeDefined();
       expect(stellar.chains).toContain('stellar:pubnet');
       expect(stellar.methods).toContain('stellar_signTransaction');
+    });
+
+    it('builds Reown UniversalConnector networks for unified, evm, and stellar scopes', () => {
+      const unified = buildReownNetworks('mainnet', 'unified');
+      expect(unified.map(n => n.namespace)).toEqual(['eip155', 'stellar']);
+
+      const evmOnly = buildReownNetworks('mainnet', 'evm');
+      expect(evmOnly.map(n => n.namespace)).toEqual(['eip155']);
+
+      const stellarOnly = buildReownNetworks('testnet', 'stellar');
+      expect(stellarOnly.map(n => n.namespace)).toEqual(['stellar']);
+      expect(stellarOnly[0].chains[0].caipNetworkId).toBe('stellar:testnet');
     });
 
     it('retrieves valid EVM chain configs for mainnet', () => {
@@ -170,6 +175,83 @@ describe('Unified Multi-Chain & EVM Request Verification', () => {
 
       expect(ctx.providers.has('evm')).toBe(false);
       expect(ctx.sessions.has('evm')).toBe(false);
+    });
+
+    it('connectWithReownModal does not abort when AppKit closes right after session is established', async () => {
+      const { ctx } = createMockWalletServiceContext('mainnet');
+      const mockProvider = createMockUniversalProvider({
+        accounts: ['0x1111111111111111111111111111111111111111'],
+        chainId: 1,
+      });
+      mockProvider.session = null as any;
+      let stateCb: ((s: { open: boolean }) => void) | undefined;
+
+      (mockProvider as any).__universalConnector = {
+        appKit: {
+          close: vi.fn(),
+          subscribeState: vi.fn((cb: (s: { open: boolean }) => void) => {
+            stateCb = cb;
+            return () => {};
+          }),
+        },
+        connect: vi.fn(async () => {
+          stateCb?.({ open: true });
+          const session = {
+            topic: 't1',
+            namespaces: { eip155: { accounts: ['eip155:1:0x1111111111111111111111111111111111111111'] } },
+          };
+          mockProvider.session = session as any;
+          // Simulate UniversalConnector calling appKit.close() BEFORE returning { session }
+          stateCb?.({ open: false });
+          return { session };
+        }),
+      };
+
+      const session = await connectWithReownModal({
+        ctx,
+        key: 'evm',
+        provider: mockProvider,
+        walletId: 'metamask',
+        logTag: '[Test]',
+      });
+
+      expect(session.topic).toBe('t1');
+      expect(mockProvider.abortPairing).not.toHaveBeenCalled();
+    });
+
+    it('connectWithReownModal rejects with User closed the modal when closed without session', async () => {
+      const { ctx } = createMockWalletServiceContext('mainnet');
+      const mockProvider = createMockUniversalProvider();
+      mockProvider.session = null as any;
+      let stateCb: ((s: { open: boolean }) => void) | undefined;
+
+      (mockProvider as any).__universalConnector = {
+        appKit: {
+          close: vi.fn(),
+          subscribeState: vi.fn((cb: (s: { open: boolean }) => void) => {
+            stateCb = cb;
+            return () => {};
+          }),
+        },
+        connect: vi.fn(
+          () =>
+            new Promise(() => {
+              stateCb?.({ open: true });
+              stateCb?.({ open: false });
+            })
+        ),
+      };
+
+      await expect(
+        connectWithReownModal({
+          ctx,
+          key: 'evm',
+          provider: mockProvider,
+          walletId: 'walletconnect',
+          logTag: '[Test]',
+        })
+      ).rejects.toThrow('User closed the modal');
+      expect(mockProvider.abortPairing).toHaveBeenCalled();
     });
   });
 

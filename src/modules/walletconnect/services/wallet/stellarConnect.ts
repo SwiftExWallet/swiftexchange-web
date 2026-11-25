@@ -1,16 +1,15 @@
 import * as FreighterApi from '@stellar/freighter-api';
-import { WalletConnectModal } from '@walletconnect/modal';
 
-import { sendCustomNotification } from '../../../../service/notificationService';
-import { isMobileDevice } from '../../../../utils/walletConnectUtils';
-import { WALLETCONNECT_PROJECT_ID, getStellarConfig } from '../../config/chains';
+import { getStellarConfig } from '../../config/chains';
 import { WALLET_METADATA_MAP } from '../../constants/Wallet';
 import { isUserRejection } from '../../utils/walletErrorHandler';
 import { setupWalletConnectListeners } from './eventListeners';
-import { discoverStellarExtensions, getOrCreateProvider } from './providerRegistry';
+import {
+  connectWithReownModal,
+  discoverStellarExtensions,
+  getOrCreateProvider,
+} from './providerRegistry';
 import type { WalletServiceContext, WalletSession } from './types';
-
-const CONNECTION_TIMEOUT_MS = 120_000;
 
 function getSessionMetadata(walletId: string, peerMetadata?: any) {
   const fallback = WALLET_METADATA_MAP[walletId] || WALLET_METADATA_MAP['walletconnect'];
@@ -301,136 +300,53 @@ export async function connectStellarWalletConnectSingle(
     },
   };
 
-  const modal = new WalletConnectModal({
-    projectId: WALLETCONNECT_PROJECT_ID,
-    chains: [stellarChain],
-    themeMode: 'dark',
-    explorerRecommendedWalletIds: [
-      'a4604022bf9199ca6d762c5663d8a6186a9ca4b607b9dcb29bcb81054d6f1091', // SwiftEx Wallet
-      '76a3d548a08cf402f5c7d021f24fd2881d767084b387a5325df88bc3d4b6f21b', // Lobstr
-      '997a355c8f682468706a76cff1b004a7115f505fb962dac54b6e9b442dd1c380', // Freighter
-      'aee5083aac025c4c3f1c9afc31ea89dbddca0b1c248195bef469fc4886ae3ab2', // HOT Wallet
-    ],
-  });
-  ctx.modals.set('stellar', modal);
-
   const connectParams =
     ctx.currentNetwork === 'testnet'
       ? { optionalNamespaces: namespaces, requiredNamespaces: {} }
       : { namespaces };
 
-  return new Promise((resolve, reject) => {
-    let sessionResolved = false;
-    let modalOpened = false;
-
-    const onDisplayUri = (uri: string) => {
-      ctx.openMobileDeepLink(walletId, uri);
-      if (!isMobileDevice() || walletId === 'walletconnect') {
-        modal.openModal({ uri });
-      }
-      const token = localStorage.getItem('device_token');
-      if (token) {
-        sendCustomNotification(token, {
-          title: 'Connection Request',
-          body: 'Please open your wallet to connect.',
-        }).catch(err => {
-          console.error(err);
-        });
-      }
-    };
-
-    const cleanup = () => {
-      ctx.cancelActiveConnection = undefined;
-      ctx.modals.delete('stellar');
-      clearTimeout(timeout);
-      unsubscribe();
-      try {
-        if (typeof provider.removeListener === 'function') {
-          provider.removeListener('display_uri', onDisplayUri);
-        } else if (typeof provider.off === 'function') {
-          provider.off('display_uri', onDisplayUri);
-        }
-      } catch (err) {
-        void err;
-      }
-    };
-
-    ctx.cancelActiveConnection = (reason = 'Connection cancelled by user') => {
-      cleanup();
-      modal.closeModal();
-      reject(new Error(reason));
-    };
-
-    const timeout = setTimeout(() => {
-      cleanup();
-      modal.closeModal();
-      reject(new Error('Connection timeout'));
-    }, CONNECTION_TIMEOUT_MS);
-
-    const unsubscribe = modal.subscribeModal(state => {
-      if (state.open) {
-        modalOpened = true;
-      } else if (modalOpened && !state.open) {
-        if (!sessionResolved) {
-          cleanup();
-          provider.abortPairing?.();
-          reject(new Error('User closed the modal'));
-        }
-      }
-    });
-
-    provider.on('display_uri', onDisplayUri);
-
-    provider
-      .connect(connectParams as any)
-      .then((session: any) => {
-        sessionResolved = true;
-        cleanup();
-        modal.closeModal();
-
-        const account: string | undefined = session.namespaces?.stellar?.accounts?.[0];
-        if (!account || typeof account !== 'string') {
-          reject(new Error('No Stellar account returned'));
-          return;
-        }
-
-        const parts = account.split(':');
-        if (parts.length < 3) {
-          reject(new Error('Malformed CAIP-10 Stellar account format'));
-          return;
-        }
-
-        const [, chainId, address] = parts;
-        if (!address || !/^G[A-Z2-7]{55}$/.test(address)) {
-          reject(new Error('Invalid Stellar public key returned by wallet'));
-          return;
-        }
-        const peerMetadata = session.peer?.metadata;
-        const meta = getSessionMetadata(walletId, peerMetadata);
-
-        const stellarSession: WalletSession = {
-          type: 'stellar',
-          walletId,
-          stellarAddress: address,
-          stellarChainId: chainId,
-          connectionMode: 'separate',
-          peerName: meta.peerName,
-          peerIcon: meta.peerIcon,
-          peerRedirect: meta.peerRedirect,
-        };
-
-        ctx.sessions.set('stellar', stellarSession);
-        ctx.providers.set('stellar', provider);
-        ctx.emitState('stellar', 'connected');
-        ctx.saveSession();
-
-        setupWalletConnectListeners(ctx, provider, 'stellar');
-        resolve(stellarSession);
-      })
-      .catch((error: any) => {
-        cleanup();
-        modal.closeModal();
-        reject(error);
-      });
+  const session = await connectWithReownModal({
+    ctx,
+    key: 'stellar',
+    provider,
+    walletId,
+    logTag: '[WalletConnect:Stellar]',
+    connectParams,
   });
+
+  const account: string | undefined = session.namespaces?.stellar?.accounts?.[0];
+  if (!account || typeof account !== 'string') {
+    throw new Error('No Stellar account returned');
+  }
+
+  const parts = account.split(':');
+  if (parts.length < 3) {
+    throw new Error('Malformed CAIP-10 Stellar account format');
+  }
+
+  const [, chainId, address] = parts;
+  if (!address || !/^G[A-Z2-7]{55}$/.test(address)) {
+    throw new Error('Invalid Stellar public key returned by wallet');
+  }
+  const peerMetadata = session.peer?.metadata;
+  const meta = getSessionMetadata(walletId, peerMetadata);
+
+  const stellarSession: WalletSession = {
+    type: 'stellar',
+    walletId,
+    stellarAddress: address,
+    stellarChainId: chainId,
+    connectionMode: 'separate',
+    peerName: meta.peerName,
+    peerIcon: meta.peerIcon,
+    peerRedirect: meta.peerRedirect,
+  };
+
+  ctx.sessions.set('stellar', stellarSession);
+  ctx.providers.set('stellar', provider);
+  ctx.emitState('stellar', 'connected');
+  ctx.saveSession();
+
+  setupWalletConnectListeners(ctx, provider, 'stellar');
+  return stellarSession;
 }

@@ -34,6 +34,7 @@ class WalletService {
     this.ctx = {
       sessions: new Map(),
       providers: new Map(),
+      connectors: new Map(),
       modals: new Map(),
       eip6963Providers: new Map(),
       discoveredExtensions: new Map(),
