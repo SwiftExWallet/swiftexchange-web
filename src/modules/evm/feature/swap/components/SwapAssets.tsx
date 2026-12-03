@@ -1190,8 +1190,10 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
           signingWallet={signingWallet}
           onDismiss={async () => {
             const { status, pendingRequest, clearPending } = useGlobalTxStore.getState();
-            if (status === 'pending' && pendingRequest && selectedSellAsset) {
-              const provider = getProvider(selectedSellAsset.walletType);
+            if (status === 'pending' && pendingRequest) {
+              const provider = getProvider(
+                isStellar(fromChainId) ? WalletType.STELLAR : WalletType.EVM
+              );
               if (provider) {
                 useNotificationStore.getState().showToast({
                   type: 'EVM_SWAP',
@@ -2400,6 +2402,10 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
             } catch (err) {
               console.error('Fusion swap failed:', err);
               const errMsg = parseSwapError(err);
+              if (errMsg === 'User cancelled the transaction') {
+                resetLoadingState();
+                return;
+              }
               setBridgeErrorMsg(errMsg);
               resetLoadingState();
               setBridgeTxStatus('error');

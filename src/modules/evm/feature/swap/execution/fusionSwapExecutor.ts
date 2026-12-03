@@ -245,10 +245,9 @@ export async function execute1InchFusionSwap(
       if (typedData.domain && typedData.domain.chainId !== undefined) {
         const domainChainId = Number(typedData.domain.chainId);
         if (domainChainId !== finalActiveChainId) {
-          console.warn(
-            `[FusionExecutor] Aligning typedData.domain.chainId (${domainChainId}) to active wallet chain (${finalActiveChainId}) for testnet compliance`
+          throw new Error(
+            `Wallet is on chain ${finalActiveChainId} but order requires chain ${domainChainId}. Please switch network and try again.`
           );
-          typedData.domain.chainId = finalActiveChainId;
         }
       }
     } catch (chainAlignErr) {
@@ -335,7 +334,7 @@ export async function execute1InchFusionSwap(
   }
 
   // Submit with retry
-  const MAX_RETRIES = 1;
+  const MAX_RETRIES = 2;
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
       await deps.submit1InchFusionOrder(submitPayload, isCrossChain, isNativeDepositTx);

@@ -26,7 +26,6 @@ export const ActivationModal: React.FC = () => {
     updateStatus,
     updateIntentStatus,
     clearActivation,
-    setPendingActivation,
   } = useActivationStore();
   const { checkStatus } = useStellarAccountStatus();
   const { getProvider } = useWalletConnect();
@@ -228,22 +227,6 @@ export const ActivationModal: React.FC = () => {
 
   return (
     <>
-      <button
-        onClick={() =>
-          setPendingActivation({
-            quoteHash: 'debug_hash',
-            depositAddress: 'debug_address',
-            originalDestAsset: { symbol: 'XLM', address: 'native' },
-            status: 'activated',
-            startedAt: Date.now(),
-            lastIntentStatus: 'SUCCESS',
-          })
-        }
-        className="fixed top-24 left-4 z-[99999] bg-red-500 text-white px-4 py-2 rounded font-bold"
-      >
-        DEBUG: SHOW TRUSTLINE UI
-      </button>
-
       {isMinimized ? (
         <div
           onClick={() => setMinimized(false)}

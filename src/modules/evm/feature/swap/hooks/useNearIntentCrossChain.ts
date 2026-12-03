@@ -22,6 +22,7 @@ import {
   getEvmChainId,
   getNearIntentQuote,
   isStellarBlockchain,
+  safeParseUnits,
   submitNearIntentDeposit,
 } from '../services/oneClickApi';
 
@@ -122,7 +123,11 @@ export const useNearIntentCrossChain = ({
           deadline: new Date(Date.now() + 900000).toISOString(), // 15 minutes
         };
 
-        const data = await getNearIntentQuote(quotePayload, currentNetwork);
+        const data = await getNearIntentQuote(
+          quotePayload,
+          currentNetwork,
+          quoteAbortController.current.signal
+        );
         setQuote(data.quote);
       } catch (err: any) {
         if (err.name !== 'AbortError') {
@@ -261,11 +266,13 @@ export const useNearIntentCrossChain = ({
           }
 
           const sellAddress = sellAsset.contractAddress || '';
+          const sellAddressLower = sellAddress.toLowerCase();
           let txHashResultHex = '';
           const fromAddr = (await signer.getAddress()).toLowerCase();
-          // ethers.parseUnits always returns a native bigint and handles all edge cases
-          // (scientific notation, leading zeros, etc.) that BigInt(safeParseUnits()) cannot.
-          const amountInWei = ethers.parseUnits(amount, sellAsset.decimals || 18);
+          const amountInWei = BigInt(safeParseUnits(amount, sellAsset.decimals || 18));
+          if (amountInWei <= 0n) {
+            throw new Error('Invalid deposit amount');
+          }
 
           // `fromAddr` is obtained from the signer which is already bound to evmAddress,
           // so it will always match the active keyring account. `from` is required for
@@ -276,7 +283,9 @@ export const useNearIntentCrossChain = ({
 
           if (
             !sellAddress ||
-            sellAddress.toLowerCase() === '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
+            sellAddressLower === 'native' ||
+            sellAddressLower === '0x0000000000000000000000000000000000000000' ||
+            sellAddressLower === '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
           ) {
             txParams.to = depositAddr;
             txParams.value = '0x' + amountInWei.toString(16);
@@ -327,11 +336,16 @@ export const useNearIntentCrossChain = ({
         }
 
         setTxHash(txHashResult);
-        await submitNearIntentDeposit(
-          txHashResult,
-          quoteToUse.depositAddress,
-          quoteToUse.depositMemo
-        );
+        try {
+          await submitNearIntentDeposit(
+            txHashResult,
+            quoteToUse.depositAddress,
+            quoteToUse.depositMemo,
+            currentNetwork
+          );
+        } catch (submitErr) {
+          console.warn('[NEAR Intents] Deposit notification failed after broadcast:', submitErr);
+        }
         setStatus('SUCCESS');
         return txHashResult;
       } catch (err: any) {

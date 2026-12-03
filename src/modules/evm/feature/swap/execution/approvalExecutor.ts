@@ -168,11 +168,15 @@ export async function sendApprovalTx(
   }
 
   const feeData = await ethersProvider.getFeeData();
-  const rawGasPrice = feeData.gasPrice ?? feeData.maxFeePerGas;
-  if (!rawGasPrice) throw new Error('Could not determine gas price for approval');
-  const gasParams: Partial<ethers.TransactionRequest> = {
-    gasPrice: (rawGasPrice * 120n) / 100n,
-  };
+  const gasParams: Partial<ethers.TransactionRequest> = {};
+  if (feeData.maxFeePerGas && feeData.maxPriorityFeePerGas) {
+    gasParams.maxFeePerGas = (feeData.maxFeePerGas * 120n) / 100n;
+    gasParams.maxPriorityFeePerGas = (feeData.maxPriorityFeePerGas * 120n) / 100n;
+  } else {
+    const rawGasPrice = feeData.gasPrice ?? feeData.maxFeePerGas;
+    if (!rawGasPrice) throw new Error('Could not determine gas price for approval');
+    gasParams.gasPrice = (rawGasPrice * 120n) / 100n;
+  }
 
   onBeforeWalletSign?.();
   const tx = await signer.sendTransaction({

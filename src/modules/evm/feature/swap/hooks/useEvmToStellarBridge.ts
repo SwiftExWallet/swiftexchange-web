@@ -258,6 +258,7 @@ export function useEvmToStellarBridge({
       onError?.(err instanceof Error ? err : new Error(errMsg));
       return null;
     } finally {
+      processingRef.current = false;
       setLoading(false);
     }
   }, [validateInputs, evmAddress, stellarAddress, amount, sourceChainKey, effectiveFast, onError]);
@@ -530,6 +531,7 @@ export function useEvmToStellarBridge({
     } catch (err: any) {
       console.error('[CCTP Bridge] Refresh status error:', err);
     } finally {
+      processingRef.current = false;
       setLoading(false);
     }
   }, [transfer?.id]);
