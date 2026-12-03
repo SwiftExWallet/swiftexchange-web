@@ -1,3 +1,4 @@
+import { readLocalCache, readStaleCache, writeLocalCache } from '@/service/apiCache';
 import BigNumber from 'bignumber.js';
 
 import { formatMarketPrice, formatNumericWithCommas } from '../../../utils/BigNumberUtils';
@@ -5,17 +6,23 @@ import { type Asset } from '../store/portfolioStore';
 
 const COINGECKO_BASE = 'https://api.coingecko.com/api/v3';
 
-const PRICE_CACHE_TTL = 60_000; // 1 minutes
+const PRICE_CACHE_TTL = 10 * 60_000; // 10 minutes to respect CoinGecko strict rate limits
+const COINGECKO_COOLDOWN_MS = 5 * 60_000; // 5 minutes cooldown after 429 / network error
+const SIMPLE_PRICE_CACHE_PREFIX = 'sx_cg_usd_price_';
 const priceCache = new Map<
   string,
   { usd: number; usd_24h_change: number; sparkline?: number[]; timestamp: number }
 >();
+const inFlightSimplePrice = new Map<string, Promise<number>>();
 let coingeckoCooldownUntil = 0;
 
 const STABLECOIN_PRICES: Record<string, { usd: number; usd_24h_change: number }> = {
   USDC: { usd: 1.0, usd_24h_change: 0 },
   USDT: { usd: 1.0, usd_24h_change: 0 },
   DAI: { usd: 1.0, usd_24h_change: 0 },
+};
+
+const FALLBACK_ASSET_PRICES: Record<string, { usd: number; usd_24h_change: number }> = {
   EURC: { usd: 1.08, usd_24h_change: 0 },
 };
 
@@ -213,11 +220,11 @@ export const portfolioUtils = {
             });
           } else {
             // CoinGecko returned non-ok (e.g. 429 Too Many Requests)
-            coingeckoCooldownUntil = Date.now() + 120_000;
+            coingeckoCooldownUntil = Date.now() + COINGECKO_COOLDOWN_MS;
           }
         } catch {
           // Network / CORS / 429 failure
-          coingeckoCooldownUntil = Date.now() + 120_000;
+          coingeckoCooldownUntil = Date.now() + COINGECKO_COOLDOWN_MS;
         }
       }
     }
@@ -236,6 +243,84 @@ export const portfolioUtils = {
       }
     }
 
+    // 4. Static fallback for non-USD pegs like EURC if CoinGecko is in cooldown or unavailable
+    missingSymbols.forEach(sym => {
+      if (!result[sym] && FALLBACK_ASSET_PRICES[sym]) {
+        result[sym] = { ...FALLBACK_ASSET_PRICES[sym] };
+      }
+    });
+
     return result;
+  },
+
+  /**
+   * Rate-limit-safe single-asset USD price lookup for Earn vaults and widgets.
+   * Uses USD peg fast-path, 10m in-memory + localStorage cache, in-flight deduplication,
+   * and 5m cooldown on CoinGecko errors/429s.
+   */
+  async getCachedUsdPrice(
+    symbol: string,
+    coingeckoId: string | undefined,
+    fallbackUsd: number
+  ): Promise<number> {
+    const sym = symbol.toUpperCase();
+    if (STABLECOIN_PRICES[sym]) {
+      return STABLECOIN_PRICES[sym].usd;
+    }
+
+    const now = Date.now();
+    const memCached = priceCache.get(sym);
+    if (memCached && now - memCached.timestamp < PRICE_CACHE_TTL && memCached.usd > 0) {
+      return memCached.usd;
+    }
+
+    const storageKey = `${SIMPLE_PRICE_CACHE_PREFIX}${sym}`;
+    const localCached = readLocalCache<number>(storageKey, PRICE_CACHE_TTL);
+    if (typeof localCached === 'number' && localCached > 0) {
+      priceCache.set(sym, { usd: localCached, usd_24h_change: 0, timestamp: now });
+      return localCached;
+    }
+
+    const staleLocal = readStaleCache<number>(storageKey);
+    const bestFallback =
+      typeof staleLocal === 'number' && staleLocal > 0 ? staleLocal : fallbackUsd;
+
+    if (!coingeckoId || now < coingeckoCooldownUntil) {
+      return bestFallback;
+    }
+
+    const existingFlight = inFlightSimplePrice.get(coingeckoId);
+    if (existingFlight) {
+      return existingFlight;
+    }
+
+    const req = (async () => {
+      try {
+        const response = await fetch(
+          `${COINGECKO_BASE}/simple/price?ids=${encodeURIComponent(coingeckoId)}&vs_currencies=usd`
+        );
+        if (!response.ok) {
+          coingeckoCooldownUntil = Date.now() + COINGECKO_COOLDOWN_MS;
+          return bestFallback;
+        }
+        const json = await response.json();
+        const liveUsd = Number(json?.[coingeckoId]?.usd);
+        if (Number.isFinite(liveUsd) && liveUsd > 0) {
+          const ts = Date.now();
+          priceCache.set(sym, { usd: liveUsd, usd_24h_change: 0, timestamp: ts });
+          writeLocalCache(storageKey, liveUsd);
+          return liveUsd;
+        }
+        return bestFallback;
+      } catch {
+        coingeckoCooldownUntil = Date.now() + COINGECKO_COOLDOWN_MS;
+        return bestFallback;
+      } finally {
+        inFlightSimplePrice.delete(coingeckoId);
+      }
+    })();
+
+    inFlightSimplePrice.set(coingeckoId, req);
+    return req;
   },
 };

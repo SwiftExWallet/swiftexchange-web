@@ -11,15 +11,6 @@ export const parseTokenUnits = (amount: string, decimals: number = 7): bigint =>
   return BigInt(scaled.toFixed(0));
 };
 
-export const formatTokenUnits = (
-  stroops: bigint | string | number,
-  decimals: number = 7
-): string => {
-  const bn = new BigNumber(stroops.toString()).dividedBy(new BigNumber(10).pow(decimals));
-  if (bn.isNaN() || bn.isZero()) return '0.00';
-  return bn.toFixed(2, BigNumber.ROUND_DOWN);
-};
-
 export const formatPreciseUnits = (
   stroops: bigint | string | number,
   decimals: number = 7,
@@ -28,6 +19,49 @@ export const formatPreciseUnits = (
   const bn = new BigNumber(stroops.toString()).dividedBy(new BigNumber(10).pow(decimals));
   if (bn.isNaN() || bn.isZero()) return `0.${'0'.repeat(displayDecimals)}`;
   return bn.toFixed(displayDecimals, BigNumber.ROUND_DOWN);
+};
+
+export const formatTokenUnits = (stroops: bigint | string | number, decimals: number = 7): string =>
+  formatPreciseUnits(stroops, decimals, 2);
+
+export const stroopsToNumber = (
+  stroops: bigint | string | number,
+  decimals: number = 7
+): number => {
+  const bn = new BigNumber(stroops.toString()).dividedBy(new BigNumber(10).pow(decimals));
+  return bn.isNaN() ? 0 : bn.toNumber();
+};
+
+export const shortenAddress = (
+  value: string,
+  startChars: number = 8,
+  endChars: number = 6
+): string => {
+  if (!value || value.length <= startChars + endChars + 3) return value;
+  return `${value.slice(0, startChars)}...${value.slice(-endChars)}`;
+};
+
+export const sanitizeDecimalInput = (value: string, maxDecimals: number = 7): string => {
+  const cleaned = value.replace(/[^\d.]/g, '');
+  if (!cleaned) return '';
+  const dotIdx = cleaned.indexOf('.');
+  if (dotIdx === -1) return cleaned;
+  const intPart = cleaned.slice(0, dotIdx) || '0';
+  const fracPart = cleaned
+    .slice(dotIdx + 1)
+    .replace(/\./g, '')
+    .slice(0, maxDecimals);
+  return `${intPart}.${fracPart}`;
+};
+
+export const copyTextToClipboard = async (text: string): Promise<boolean> => {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 export const formatCurrency = (val: number | string): string => {

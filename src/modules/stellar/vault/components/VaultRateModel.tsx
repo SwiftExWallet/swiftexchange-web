@@ -35,22 +35,38 @@ export const VaultRateModel: React.FC<VaultRateModelProps> = ({
   const chartWidth = xMax - xMin;
   const chartHeight = yMax - yMin;
 
+  const clampY = (y: number) => Math.max(yMin, Math.min(yMax, y));
+
   const kinkX = xMin + (targetU / 100) * chartWidth;
-  const y0 = yMax - (effectiveBaseApr / maxApr) * chartHeight;
-  const yKink = yMax - (effectiveApr / maxApr) * chartHeight;
+  const y0 = clampY(yMax - (effectiveBaseApr / maxApr) * chartHeight);
+  const yKink = clampY(yMax - (effectiveApr / maxApr) * chartHeight);
 
   let currentY = y0;
-  if (clampUtil <= targetU) {
+  if (clampUtil <= targetU && targetU > 0) {
     const ratio = clampUtil / targetU;
-    currentY = y0 - ratio * (y0 - yKink);
-  } else {
+    currentY = clampY(y0 - ratio * (y0 - yKink));
+  } else if (100 > targetU) {
     const ratio = (clampUtil - targetU) / (100 - targetU);
-    currentY = yKink - ratio * (yKink - yMin);
+    currentY = clampY(yKink - ratio * (yKink - yMin));
   }
   const currentX = xMin + (clampUtil / 100) * chartWidth;
 
   const curvePath = `M ${xMin},${y0.toFixed(1)} L ${kinkX.toFixed(1)},${yKink.toFixed(1)} L ${xMax},${yMin.toFixed(1)}`;
   const areaPath = `M ${xMin},${yMax} L ${xMin},${y0.toFixed(1)} L ${kinkX.toFixed(1)},${yKink.toFixed(1)} L ${xMax},${yMin.toFixed(1)} L ${xMax},${yMax} Z`;
+
+  const yTicks = [
+    { fraction: 0, label: '25%' },
+    { fraction: 0.33, label: '16%' },
+    { fraction: 0.66, label: '8%' },
+    { fraction: 1, label: '0%' },
+  ];
+  const xTicks = [
+    { fraction: 0, label: '0%', anchor: 'start' as const },
+    { fraction: 0.25, label: '25%', anchor: 'middle' as const },
+    { fraction: 0.5, label: '50%', anchor: 'middle' as const },
+    { fraction: 0.75, label: '75%', anchor: 'middle' as const },
+    { fraction: 1, label: '100%', anchor: 'end' as const },
+  ];
 
   return (
     <div className="select-none divide-y divide-(--color-border)">
@@ -84,6 +100,8 @@ export const VaultRateModel: React.FC<VaultRateModelProps> = ({
           <svg
             viewBox="0 0 460 155"
             preserveAspectRatio="none"
+            role="img"
+            aria-label={`Interest rate model chart: current utilization ${clampUtil.toFixed(1)}%, current APR ${effectiveApr.toFixed(2)}%`}
             className="w-full h-full overflow-visible"
           >
             <defs>
@@ -93,44 +111,35 @@ export const VaultRateModel: React.FC<VaultRateModelProps> = ({
               </linearGradient>
             </defs>
 
-            <line
-              x1={xMin}
-              y1={yMin}
-              x2={xMax}
-              y2={yMin}
-              stroke="currentColor"
-              className="text-(--color-border)"
-              strokeDasharray="3,3"
-              opacity="0.5"
-            />
-            <line
-              x1={xMin}
-              y1={yMin + chartHeight * 0.33}
-              x2={xMax}
-              y2={yMin + chartHeight * 0.33}
-              stroke="currentColor"
-              className="text-(--color-border)"
-              strokeDasharray="3,3"
-              opacity="0.5"
-            />
-            <line
-              x1={xMin}
-              y1={yMin + chartHeight * 0.66}
-              x2={xMax}
-              y2={yMin + chartHeight * 0.66}
-              stroke="currentColor"
-              className="text-(--color-border)"
-              strokeDasharray="3,3"
-              opacity="0.5"
-            />
-            <line
-              x1={xMin}
-              y1={yMax}
-              x2={xMax}
-              y2={yMax}
-              stroke="currentColor"
-              className="text-(--color-border)"
-            />
+            {yTicks.map(tick => {
+              const y = yMin + chartHeight * tick.fraction;
+              const isBase = tick.fraction === 1;
+              return (
+                <g key={tick.label}>
+                  <line
+                    x1={xMin}
+                    y1={y}
+                    x2={xMax}
+                    y2={y}
+                    stroke="currentColor"
+                    className="text-(--color-border)"
+                    strokeDasharray={isBase ? undefined : '3,3'}
+                    opacity={isBase ? undefined : '0.5'}
+                  />
+                  <text
+                    x="22"
+                    y={y + 3}
+                    fill="var(--color-text-muted)"
+                    fontSize="8"
+                    fontFamily="monospace"
+                    textAnchor="end"
+                  >
+                    {tick.label}
+                  </text>
+                </g>
+              );
+            })}
+
             <line
               x1={xMin}
               y1={yMin}
@@ -141,97 +150,19 @@ export const VaultRateModel: React.FC<VaultRateModelProps> = ({
               opacity="0.5"
             />
 
-            <text
-              x="22"
-              y={yMin + 3}
-              fill="var(--color-text-muted)"
-              fontSize="8"
-              fontFamily="monospace"
-              textAnchor="end"
-            >
-              25%
-            </text>
-            <text
-              x="22"
-              y={yMin + chartHeight * 0.33 + 3}
-              fill="var(--color-text-muted)"
-              fontSize="8"
-              fontFamily="monospace"
-              textAnchor="end"
-            >
-              16%
-            </text>
-            <text
-              x="22"
-              y={yMin + chartHeight * 0.66 + 3}
-              fill="var(--color-text-muted)"
-              fontSize="8"
-              fontFamily="monospace"
-              textAnchor="end"
-            >
-              8%
-            </text>
-            <text
-              x="22"
-              y={yMax + 3}
-              fill="var(--color-text-muted)"
-              fontSize="8"
-              fontFamily="monospace"
-              textAnchor="end"
-            >
-              0%
-            </text>
-
-            <text
-              x={xMin}
-              y={yMax + 14}
-              fill="var(--color-text-muted)"
-              fontSize="8"
-              fontFamily="monospace"
-              textAnchor="start"
-            >
-              0%
-            </text>
-            <text
-              x={xMin + chartWidth * 0.25}
-              y={yMax + 14}
-              fill="var(--color-text-muted)"
-              fontSize="8"
-              fontFamily="monospace"
-              textAnchor="middle"
-            >
-              25%
-            </text>
-            <text
-              x={xMin + chartWidth * 0.5}
-              y={yMax + 14}
-              fill="var(--color-text-muted)"
-              fontSize="8"
-              fontFamily="monospace"
-              textAnchor="middle"
-            >
-              50%
-            </text>
-            <text
-              x={xMin + chartWidth * 0.75}
-              y={yMax + 14}
-              fill="var(--color-text-muted)"
-              fontSize="8"
-              fontFamily="monospace"
-              textAnchor="middle"
-            >
-              75%
-            </text>
-            <text
-              x={xMax}
-              y={yMax + 14}
-              fill="var(--color-text-muted)"
-              fontSize="8"
-              fontFamily="monospace"
-              textAnchor="end"
-            >
-              100%
-            </text>
+            {xTicks.map(tick => (
+              <text
+                key={tick.label}
+                x={xMin + chartWidth * tick.fraction}
+                y={yMax + 14}
+                fill="var(--color-text-muted)"
+                fontSize="8"
+                fontFamily="monospace"
+                textAnchor={tick.anchor}
+              >
+                {tick.label}
+              </text>
+            ))}
 
             <path d={areaPath} fill="url(#rateGradient)" />
 
