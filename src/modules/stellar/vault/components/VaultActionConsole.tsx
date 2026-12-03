@@ -3,24 +3,28 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
-  Clock,
   Copy,
   ExternalLink,
   Loader2,
-  Send,
   Sparkles,
   Wallet2,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { NetworkType } from '@/modules/walletconnect/config/chains';
+import BigNumber from 'bignumber.js';
 
 import type { SingleVaultConfig } from '../config/vault.config';
 import { getExplorerTxUrl } from '../config/vault.config';
 import { useVaultAction } from '../hook/useVaultAction';
 import { VaultService } from '../service/vaultService';
-import type { UserVaultPosition } from '../types/vault.types';
-import { parseTokenUnits } from '../utils/vaultFormatters';
+import type { UserVaultPosition, VaultTxStep } from '../types/vault.types';
+import {
+  copyTextToClipboard,
+  parseTokenUnits,
+  sanitizeDecimalInput,
+  shortenAddress,
+} from '../utils/vaultFormatters';
 
 interface VaultActionConsoleProps {
   vault: SingleVaultConfig;
@@ -32,6 +36,62 @@ interface VaultActionConsoleProps {
   externalTab?: 'deposit' | 'withdraw';
   prefilledAmount?: string;
   apy?: number;
+  feeBps?: number;
+}
+
+const TX_STEP_ORDER: VaultTxStep[] = [
+  'idle',
+  'building',
+  'simulating',
+  'awaiting_signature',
+  'submitting',
+  'pending',
+  'success',
+];
+
+const TX_STEPS = [
+  {
+    key: 'build' as const,
+    title: 'Prepare transaction',
+    description: 'Simulating contract call & building envelope',
+  },
+  {
+    key: 'sign' as const,
+    title: 'Wallet signature',
+    description: 'Waiting for wallet approval',
+    activeDescription: 'Confirm transaction in your wallet',
+  },
+  {
+    key: 'submit' as const,
+    title: 'Broadcast',
+    description: 'Submitting to Stellar Soroban RPC',
+  },
+  {
+    key: 'confirm' as const,
+    title: 'Confirmation',
+    description: 'Finalizing on Stellar ledger',
+  },
+];
+
+type StepKey = (typeof TX_STEPS)[number]['key'];
+type StepStatus = 'pending' | 'active' | 'completed';
+
+function getTxStepStatus(txStep: VaultTxStep, stepName: StepKey): StepStatus {
+  const idx = TX_STEP_ORDER.indexOf(txStep);
+  switch (stepName) {
+    case 'build':
+      if (idx > 2) return 'completed';
+      return idx === 1 || idx === 2 ? 'active' : 'pending';
+    case 'sign':
+      if (idx > 3) return 'completed';
+      return idx === 3 ? 'active' : 'pending';
+    case 'submit':
+      if (idx > 4) return 'completed';
+      return idx === 4 ? 'active' : 'pending';
+    case 'confirm':
+      if (idx >= 6) return 'completed';
+      return idx === 5 ? 'active' : 'pending';
+  }
 }
 
 export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
@@ -44,6 +104,7 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
   externalTab,
   prefilledAmount,
   apy,
+  feeBps,
 }) => {
   const [activeTab, setActiveTab] = useState<'deposit' | 'withdraw'>('deposit');
   const [amountStr, setAmountStr] = useState<string>('');
@@ -54,7 +115,17 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
   const [submittedAmount, setSubmittedAmount] = useState<string>('');
   const [submittedTab, setSubmittedTab] = useState<'deposit' | 'withdraw'>('deposit');
 
+  const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const decimals = vault?.underlyingAsset?.decimals ?? 7;
+  const assetSymbol = vault?.underlyingAsset?.symbol ?? '';
+
   const { txState, resetTxState, executeDeposit, executeWithdraw } = useVaultAction(vault);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (externalTab) {
@@ -64,43 +135,53 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
 
   useEffect(() => {
     if (prefilledAmount !== undefined) {
-      setAmountStr(prefilledAmount);
+      setAmountStr(sanitizeDecimalInput(prefilledAmount, decimals));
     }
-  }, [prefilledAmount]);
+  }, [prefilledAmount, decimals]);
 
-  const loadBalance = useCallback(() => {
+  const loadDepositBalance = useCallback(() => {
     if (!userAddress) {
       setWalletBalanceStr('0.00');
       setWalletBalanceStroops(0n);
       return;
     }
 
+    setIsLoadingBalance(true);
+    VaultService.fetchUserWalletBalance(
+      vault.underlyingAsset.contractId,
+      userAddress,
+      network,
+      decimals
+    )
+      .then(res => {
+        setWalletBalanceStr(res.balanceFormatted);
+        setWalletBalanceStroops(res.stroops);
+      })
+      .finally(() => setIsLoadingBalance(false));
+  }, [userAddress, vault.underlyingAsset.contractId, network, decimals]);
+
+  // Keep displayed balance synced without wiping user input or txState on 20s polling
+  useEffect(() => {
     if (activeTab === 'deposit') {
-      setIsLoadingBalance(true);
-      VaultService.fetchUserWalletBalance(vault.underlyingAsset.contractId, userAddress, network)
-        .then(res => {
-          setWalletBalanceStr(res.balanceFormatted);
-          setWalletBalanceStroops(res.stroops);
-        })
-        .finally(() => setIsLoadingBalance(false));
+      loadDepositBalance();
     } else {
       setWalletBalanceStr(position?.formatted?.underlying || '0.00');
-      setWalletBalanceStroops(position?.shares || 0n);
+      setWalletBalanceStroops(position?.underlyingAssets ?? 0n);
     }
-  }, [activeTab, userAddress, vault, network, position]);
+  }, [activeTab, loadDepositBalance, position]);
 
+  // Reset input & tx state only when switching tabs, wallets, or vaults
   useEffect(() => {
     resetTxState();
     setAmountStr('');
-    loadBalance();
-  }, [activeTab, userAddress, loadBalance, resetTxState]);
+  }, [activeTab, userAddress, vault.id, resetTxState]);
 
   const handleMaxClick = () => {
-    if (activeTab === 'deposit') {
-      setAmountStr(walletBalanceStr.replace(/,/g, ''));
-    } else {
-      setAmountStr((position?.formatted?.underlying || '0.00').replace(/,/g, ''));
-    }
+    const raw =
+      activeTab === 'deposit'
+        ? walletBalanceStr.replace(/,/g, '')
+        : (position?.formatted?.underlying || '0.00').replace(/,/g, '');
+    setAmountStr(raw);
   };
 
   const handlePercentageClick = (pct: number) => {
@@ -108,24 +189,24 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
       handleMaxClick();
       return;
     }
-    const rawVal = parseFloat(walletBalanceStr.replace(/,/g, ''));
-    if (isNaN(rawVal) || rawVal <= 0) return;
-    const computed = (rawVal * pct) / 100;
-    setAmountStr(computed.toFixed(2));
+    const clean = walletBalanceStr.replace(/,/g, '');
+    const bn = new BigNumber(clean);
+    if (bn.isNaN() || bn.isLessThanOrEqualTo(0)) return;
+    setAmountStr(bn.multipliedBy(pct).dividedBy(100).toFixed(2, BigNumber.ROUND_DOWN));
   };
 
-  const handleCopyHash = (hash: string) => {
-    if (!navigator.clipboard) return;
-    navigator.clipboard.writeText(hash).then(() => {
-      setCopiedHash(true);
-      setTimeout(() => setCopiedHash(false), 2000);
-    });
+  const handleCopyHash = async (hash: string) => {
+    const ok = await copyTextToClipboard(hash);
+    if (!ok) return;
+    setCopiedHash(true);
+    if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
+    copyTimeoutRef.current = setTimeout(() => setCopiedHash(false), 2000);
   };
 
   const handleReset = () => {
     resetTxState();
     setAmountStr('');
-    loadBalance();
+    if (activeTab === 'deposit') loadDepositBalance();
   };
 
   const effectiveApy = apy !== undefined && apy >= 0 ? apy : 0;
@@ -134,9 +215,10 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
   const estAnnualYield = isValidPositiveAmount ? (numAmount * effectiveApy) / 100 : 0;
   const estMonthlyYield = estAnnualYield / 12;
 
-  const parsedInputStroops = parseTokenUnits(amountStr);
+  const parsedInputStroops = parseTokenUnits(amountStr, decimals);
   const isZeroOrNegative = parsedInputStroops <= 0n;
   const isExceedingBalance = parsedInputStroops > walletBalanceStroops;
+  const hasAvailableBalance = walletBalanceStroops > 0n;
 
   const isProcessing =
     txState.step === 'building' ||
@@ -159,7 +241,18 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
       if (activeTab === 'deposit') {
         await executeDeposit(parsedInputStroops);
       } else {
-        await executeWithdraw(parsedInputStroops);
+        const userShares = position?.shares ?? 0n;
+        const userUnderlying = position?.underlyingAssets ?? 0n;
+        let sharesToBurn = parsedInputStroops;
+        if (userShares > 0n && userUnderlying > 0n) {
+          sharesToBurn =
+            parsedInputStroops >= userUnderlying
+              ? userShares
+              : (parsedInputStroops * userShares) / userUnderlying;
+          if (sharesToBurn <= 0n) sharesToBurn = 1n;
+          if (sharesToBurn > userShares) sharesToBurn = userShares;
+        }
+        await executeWithdraw(sharesToBurn, parsedInputStroops);
       }
       onSuccess();
     } catch {
@@ -167,130 +260,95 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
     }
   };
 
-  const getStepStatus = (stepName: 'build' | 'sign' | 'submit' | 'confirm') => {
-    const order = [
-      'idle',
-      'building',
-      'simulating',
-      'awaiting_signature',
-      'submitting',
-      'pending',
-      'success',
-    ];
-    const currentIdx = order.indexOf(txState.step);
-
-    if (stepName === 'build') {
-      if (currentIdx > 2) return 'completed';
-      if (currentIdx === 1 || currentIdx === 2) return 'active';
-      return 'pending';
-    }
-    if (stepName === 'sign') {
-      if (currentIdx > 3) return 'completed';
-      if (currentIdx === 3) return 'active';
-      return 'pending';
-    }
-    if (stepName === 'submit') {
-      if (currentIdx > 4) return 'completed';
-      if (currentIdx === 4) return 'active';
-      return 'pending';
-    }
-    if (stepName === 'confirm') {
-      if (currentIdx >= 6) return 'completed';
-      if (currentIdx === 5) return 'active';
-      return 'pending';
-    }
-    return 'pending';
-  };
+  const activeStepNumber =
+    TX_STEPS.findIndex(s => getTxStepStatus(txState.step, s.key) === 'active') + 1 ||
+    TX_STEPS.length;
 
   return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <div className="inline-flex p-1 bg-(--color-bg-tertiary) border border-(--color-border) rounded-xl gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('deposit');
-              resetTxState();
-            }}
-            disabled={isProcessing}
-            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer outline-none focus:outline-none focus:ring-0 ring-0 ${
-              activeTab === 'deposit'
-                ? 'bg-brand-primary text-white shadow-sm'
-                : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
-            }`}
-          >
-            Deposit
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('withdraw');
-              resetTxState();
-            }}
-            disabled={isProcessing}
-            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer outline-none focus:outline-none focus:ring-0 ring-0 ${
-              activeTab === 'withdraw'
-                ? 'bg-brand-primary text-white shadow-sm'
-                : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
-            }`}
-          >
-            Withdraw
-          </button>
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <div
+          role="tablist"
+          aria-label="Vault action mode"
+          className="inline-flex p-1 bg-(--color-bg-tertiary) border border-(--color-border) rounded-xl gap-1"
+        >
+          {(['deposit', 'withdraw'] as const).map(tab => {
+            const isTabActive = activeTab === tab;
+            return (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={isTabActive}
+                onClick={() => {
+                  setActiveTab(tab);
+                  resetTxState();
+                }}
+                disabled={isProcessing}
+                className={`px-4 py-1.5 rounded-lg text-xs font-semibold capitalize transition-all cursor-pointer outline-none focus:outline-none ${
+                  isTabActive
+                    ? 'bg-(--color-bg-secondary) text-(--color-text-primary) shadow-sm'
+                    : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
+                }`}
+              >
+                {tab}
+              </button>
+            );
+          })}
         </div>
 
         <div className="text-xs text-(--color-text-secondary) flex items-center gap-1.5">
-          <span>Available:</span>
-          <span className="font-mono font-bold text-(--color-text-primary)">
-            {isLoadingBalance ? '...' : walletBalanceStr} {vault.underlyingAsset.symbol}
+          <span>Available</span>
+          <span className="font-mono font-semibold text-(--color-text-primary)">
+            {isLoadingBalance ? '...' : walletBalanceStr} {assetSymbol}
           </span>
         </div>
       </div>
 
       {txState.step === 'success' ? (
-        <div className="p-6 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-center space-y-5">
-          <div className="w-14 h-14 rounded-full bg-emerald-500/20 border-2 border-emerald-500/40 flex items-center justify-center text-emerald-400 mx-auto shadow-lg shadow-emerald-500/10 animate-bounce">
-            <CheckCircle2 className="w-8 h-8" />
+        <div className="p-5 rounded-2xl bg-(--color-bg-tertiary)/40 border border-(--color-border) space-y-5">
+          <div className="flex flex-col items-center text-center space-y-2.5 pt-1">
+            <div className="w-12 h-12 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <CheckCircle2 className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h4 className="text-base font-bold text-(--color-text-primary)">
+                {submittedTab === 'deposit' ? 'Deposit confirmed' : 'Withdrawal confirmed'}
+              </h4>
+              <p className="text-xs text-(--color-text-secondary)">
+                Finalized on the Stellar Soroban ledger
+              </p>
+            </div>
           </div>
 
-          <div className="space-y-1">
-            <h4 className="text-lg font-bold text-(--color-text-primary)">
-              {submittedTab === 'deposit' ? 'Deposit Successful' : 'Withdrawal Successful'}
-            </h4>
-            <p className="text-xs text-(--color-text-secondary)">
-              Your transaction has been finalized on the Stellar Soroban ledger.
-            </p>
-          </div>
-
-          <div className="bg-(--color-bg-secondary) border border-(--color-border) rounded-xl p-3.5 text-xs text-left space-y-2.5">
-            <div className="flex justify-between items-center">
-              <span className="text-(--color-text-secondary)">Transacted Amount</span>
+          <div className="bg-(--color-bg-secondary) border border-(--color-border) rounded-xl divide-y divide-(--color-border) text-xs">
+            <div className="px-3.5 py-2.5 flex justify-between items-center">
+              <span className="text-(--color-text-secondary)">Amount</span>
               <span className="font-mono font-bold text-(--color-text-primary)">
-                {submittedAmount || amountStr} {vault.underlyingAsset.symbol}
+                {submittedAmount || amountStr} {assetSymbol}
               </span>
             </div>
-            <div className="flex justify-between items-center">
-              <span className="text-(--color-text-secondary)">Strategy</span>
-              <span className="font-semibold text-(--color-text-primary)">{vault.name}</span>
+            <div className="px-3.5 py-2.5 flex justify-between items-center">
+              <span className="text-(--color-text-secondary)">Vault</span>
+              <span className="font-medium text-(--color-text-primary)">{vault?.name ?? ''}</span>
             </div>
-            <div className="flex justify-between items-center">
+            <div className="px-3.5 py-2.5 flex justify-between items-center">
               <span className="text-(--color-text-secondary)">Status</span>
-              <span className="flex items-center gap-1 text-emerald-400 font-medium">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Confirmed on Ledger
+              <span className="inline-flex items-center gap-1.5 text-emerald-400 font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                Confirmed
               </span>
             </div>
             {txState.txHash && (
-              <div className="flex justify-between items-center pt-2 border-t border-(--color-border)/60">
-                <span className="text-(--color-text-secondary)">Tx Hash</span>
+              <div className="px-3.5 py-2.5 flex justify-between items-center">
+                <span className="text-(--color-text-secondary)">Transaction</span>
                 <button
                   type="button"
                   onClick={() => handleCopyHash(txState.txHash!)}
-                  className="flex items-center gap-1 text-[11px] font-mono text-(--color-text-muted) hover:text-(--color-text-primary) transition-colors cursor-pointer"
-                  title="Click to copy full hash"
+                  className="flex items-center gap-1.5 text-[11px] font-mono text-(--color-text-secondary) hover:text-(--color-text-primary) transition-colors cursor-pointer outline-none"
+                  title="Copy transaction hash"
                 >
-                  <span>
-                    {txState.txHash.slice(0, 8)}...{txState.txHash.slice(-6)}
-                  </span>
+                  <span>{shortenAddress(txState.txHash, 8, 6)}</span>
                   {copiedHash ? (
                     <Check className="w-3.5 h-3.5 text-emerald-400" />
                   ) : (
@@ -301,7 +359,7 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
             )}
           </div>
 
-          <div className="space-y-2 pt-1">
+          <div className="space-y-2">
             {txState.txHash && (
               <a
                 href={getExplorerTxUrl(txState.txHash, network)}
@@ -310,147 +368,86 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
                 className="btn btn-outline w-full flex items-center justify-center gap-2 font-semibold text-xs cursor-pointer"
               >
                 <span>View on Stellar Expert</span>
-                <ExternalLink className="w-4 h-4" />
+                <ExternalLink className="w-3.5 h-3.5" />
               </a>
             )}
 
             <button
               type="button"
               onClick={handleReset}
-              className="btn btn-primary w-full text-xs font-bold cursor-pointer"
+              className="btn btn-primary w-full text-xs font-semibold cursor-pointer"
             >
-              Make Another Transaction
+              Done
             </button>
           </div>
         </div>
       ) : isProcessing ? (
-        <div className="p-5 rounded-2xl bg-(--color-bg-tertiary)/60 border border-(--color-border) space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-(--color-border)">
-            <div className="flex items-center gap-2">
-              <Loader2 className="w-4 h-4 animate-spin text-brand-primary" />
-              <h4 className="text-xs font-bold text-(--color-text-primary) uppercase tracking-wide">
-                Processing {activeTab}...
-              </h4>
+        <div className="p-5 rounded-2xl bg-(--color-bg-tertiary)/40 border border-(--color-border) space-y-5">
+          <div className="flex items-center justify-between pb-3.5 border-b border-(--color-border)">
+            <div className="space-y-0.5">
+              <div className="text-xs font-bold text-(--color-text-primary)">
+                {activeTab === 'deposit' ? 'Depositing' : 'Withdrawing'} {amountStr} {assetSymbol}
+              </div>
+              <div className="text-[11px] text-(--color-text-muted)">
+                Step {activeStepNumber} of {TX_STEPS.length}
+              </div>
             </div>
-            <span className="text-[11px] font-mono text-(--color-text-muted)">
-              {amountStr} {vault.underlyingAsset.symbol}
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-primary/10 text-brand-primary text-[11px] font-medium">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              In progress
             </span>
           </div>
 
-          <div className="space-y-3">
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5">
-                {getStepStatus('build') === 'completed' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                ) : getStepStatus('build') === 'active' ? (
-                  <Loader2 className="w-4 h-4 text-brand-primary animate-spin" />
-                ) : (
-                  <Clock className="w-4 h-4 text-(--color-text-muted)" />
-                )}
-              </div>
-              <div className="space-y-0.5">
-                <p
-                  className={`text-xs font-semibold ${
-                    getStepStatus('build') === 'active'
-                      ? 'text-brand-primary'
-                      : getStepStatus('build') === 'completed'
-                        ? 'text-emerald-400'
-                        : 'text-(--color-text-secondary)'
-                  }`}
-                >
-                  1. Prepare & Simulate Transaction
-                </p>
-                <p className="text-[11px] text-(--color-text-muted)">
-                  Simulating Soroban smart contract call and building envelope
-                </p>
-              </div>
-            </div>
+          <div className="space-y-0">
+            {TX_STEPS.map((step, index) => {
+              const status = getTxStepStatus(txState.step, step.key);
+              const isLast = index === TX_STEPS.length - 1;
+              const titleColor =
+                status === 'active'
+                  ? 'text-(--color-text-primary)'
+                  : status === 'completed'
+                    ? 'text-emerald-400'
+                    : 'text-(--color-text-muted)';
+              const desc =
+                status === 'active' && step.activeDescription
+                  ? step.activeDescription
+                  : step.description;
 
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5">
-                {getStepStatus('sign') === 'completed' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                ) : getStepStatus('sign') === 'active' ? (
-                  <div className="w-4 h-4 rounded-full border-2 border-brand-primary border-t-transparent animate-spin" />
-                ) : (
-                  <Clock className="w-4 h-4 text-(--color-text-muted)" />
-                )}
-              </div>
-              <div className="space-y-0.5">
-                <p
-                  className={`text-xs font-semibold ${
-                    getStepStatus('sign') === 'active'
-                      ? 'text-brand-primary'
-                      : getStepStatus('sign') === 'completed'
-                        ? 'text-emerald-400'
-                        : 'text-(--color-text-secondary)'
-                  }`}
-                >
-                  2. Wallet Signature
-                </p>
-                <p className="text-[11px] text-(--color-text-muted)">
-                  {getStepStatus('sign') === 'active'
-                    ? 'Confirm transaction approval in Freighter / SwiftEx...'
-                    : 'Awaiting cryptographic signature'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5">
-                {getStepStatus('submit') === 'completed' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                ) : getStepStatus('submit') === 'active' ? (
-                  <Send className="w-4 h-4 text-brand-primary animate-pulse" />
-                ) : (
-                  <Clock className="w-4 h-4 text-(--color-text-muted)" />
-                )}
-              </div>
-              <div className="space-y-0.5">
-                <p
-                  className={`text-xs font-semibold ${
-                    getStepStatus('submit') === 'active'
-                      ? 'text-brand-primary'
-                      : getStepStatus('submit') === 'completed'
-                        ? 'text-emerald-400'
-                        : 'text-(--color-text-secondary)'
-                  }`}
-                >
-                  3. Network Broadcast
-                </p>
-                <p className="text-[11px] text-(--color-text-muted)">
-                  Submitting signed envelope to Stellar RPC network
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5">
-                {getStepStatus('confirm') === 'completed' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                ) : getStepStatus('confirm') === 'active' ? (
-                  <Loader2 className="w-4 h-4 text-brand-primary animate-spin" />
-                ) : (
-                  <Clock className="w-4 h-4 text-(--color-text-muted)" />
-                )}
-              </div>
-              <div className="space-y-0.5">
-                <p
-                  className={`text-xs font-semibold ${
-                    getStepStatus('confirm') === 'active'
-                      ? 'text-brand-primary'
-                      : getStepStatus('confirm') === 'completed'
-                        ? 'text-emerald-400'
-                        : 'text-(--color-text-secondary)'
-                  }`}
-                >
-                  4. Soroban Consensus
-                </p>
-                <p className="text-[11px] text-(--color-text-muted)">
-                  Validating state transition on the Soroban ledger
-                </p>
-              </div>
-            </div>
+              return (
+                <div key={step.key} className="flex items-stretch gap-3">
+                  <div className="flex flex-col items-center">
+                    <div
+                      className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                        status === 'completed'
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : status === 'active'
+                            ? 'bg-brand-primary/15 text-brand-primary'
+                            : 'bg-(--color-bg-secondary) border border-(--color-border) text-(--color-text-muted)'
+                      }`}
+                    >
+                      {status === 'completed' ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : status === 'active' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <span className="w-1.5 h-1.5 rounded-full bg-current opacity-60" />
+                      )}
+                    </div>
+                    {!isLast && (
+                      <div
+                        className={`w-px flex-1 min-h-[18px] my-1 ${
+                          status === 'completed' ? 'bg-emerald-500/40' : 'bg-(--color-border)'
+                        }`}
+                      />
+                    )}
+                  </div>
+                  <div className={`space-y-0.5 ${isLast ? 'pb-0' : 'pb-4'}`}>
+                    <p className={`text-xs font-semibold leading-6 ${titleColor}`}>{step.title}</p>
+                    <p className="text-[11px] text-(--color-text-muted)">{desc}</p>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       ) : (
@@ -487,17 +484,18 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
               <input
                 type="text"
                 inputMode="decimal"
+                aria-label={activeTab === 'deposit' ? 'Deposit amount' : 'Withdraw amount'}
                 placeholder="0.00"
                 value={amountStr}
-                onChange={e => setAmountStr(e.target.value)}
+                onChange={e => setAmountStr(sanitizeDecimalInput(e.target.value, decimals))}
                 disabled={isProcessing}
                 className="w-full bg-transparent text-2xl font-bold font-mono text-(--color-text-primary) placeholder-(--color-text-muted) focus:outline-none"
               />
               <button
                 type="button"
                 onClick={handleMaxClick}
-                disabled={isProcessing}
-                className="px-3 py-1.5 rounded-lg text-xs font-bold font-mono text-brand-primary bg-(--color-bg-secondary) hover:bg-(--color-bg-hover) border border-(--color-border) cursor-pointer outline-none focus:outline-none focus:ring-0 ring-0 hover:border-brand-primary/40 transition-colors"
+                disabled={isProcessing || !hasAvailableBalance}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold font-mono text-brand-primary bg-(--color-bg-secondary) hover:bg-(--color-bg-hover) border border-(--color-border) cursor-pointer outline-none focus:outline-none focus:ring-0 ring-0 hover:border-brand-primary/40 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 MAX
               </button>
@@ -509,10 +507,10 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
                   key={pct}
                   type="button"
                   onClick={() => handlePercentageClick(pct)}
-                  disabled={isProcessing}
-                  className="py-1 text-center rounded-lg text-xs font-mono font-semibold bg-(--color-bg-secondary) hover:bg-(--color-bg-hover) text-(--color-text-secondary) hover:text-(--color-text-primary) border border-(--color-border) transition-colors cursor-pointer outline-none focus:outline-none focus:ring-0 ring-0"
+                  disabled={isProcessing || !hasAvailableBalance}
+                  className="py-1 text-center rounded-lg text-xs font-mono font-semibold bg-(--color-bg-secondary) hover:bg-(--color-bg-hover) text-(--color-text-secondary) hover:text-(--color-text-primary) border border-(--color-border) transition-colors cursor-pointer outline-none focus:outline-none focus:ring-0 ring-0 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  {pct === 100 ? '100%' : `${pct}%`}
+                  {pct}%
                 </button>
               ))}
             </div>
@@ -553,8 +551,10 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
               </span>
             </div>
             <div className="flex justify-between items-center">
-              <span>Protocol Fee</span>
-              <span className="font-mono text-(--color-text-primary)">0.00%</span>
+              <span>Yield Fee</span>
+              <span className="font-mono text-(--color-text-primary)">
+                {feeBps !== undefined ? `${(feeBps / 100).toFixed(2)}% (on yield)` : '--'}
+              </span>
             </div>
             <div className="flex justify-between items-center">
               <span>Estimated Network Fee</span>

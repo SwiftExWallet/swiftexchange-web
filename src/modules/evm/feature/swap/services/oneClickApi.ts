@@ -240,7 +240,10 @@ let lastNearIntentTokensFetch = 0;
 const NEAR_INTENT_TOKENS_TTL = 5 * 60 * 1000; // 5 minutes
 let fetchNearIntentTokensPromise: Promise<NearIntentToken[]> | null = null;
 
-export const fetchNearIntentTokens = async (network?: string): Promise<NearIntentToken[]> => {
+export const fetchNearIntentTokens = async (
+  network?: string,
+  signal?: AbortSignal
+): Promise<NearIntentToken[]> => {
   if (!isNearIntentNetworkSupported(network)) {
     return [];
   }
@@ -259,6 +262,7 @@ export const fetchNearIntentTokens = async (network?: string): Promise<NearInten
       const response = await fetch(`${API_BASE_URL}/v0/tokens`, {
         method: 'GET',
         headers: getHeaders(),
+        signal,
       });
       if (!response.ok) {
         throw new Error(`Failed to fetch tokens: ${response.statusText}`);
@@ -277,7 +281,8 @@ export const fetchNearIntentTokens = async (network?: string): Promise<NearInten
 
 export const getNearIntentQuote = async (
   request: NearIntentQuoteRequest,
-  network?: string
+  network?: string,
+  signal?: AbortSignal
 ): Promise<NearIntentQuoteResponse> => {
   if (!isNearIntentNetworkSupported(network)) {
     throw new Error('NEAR Intents is not supported on Testnet. Please switch to Mainnet.');
@@ -287,6 +292,7 @@ export const getNearIntentQuote = async (
     method: 'POST',
     headers: getHeaders(),
     body: JSON.stringify(request),
+    signal,
   });
   if (!response.ok) {
     const errText = await response.text();

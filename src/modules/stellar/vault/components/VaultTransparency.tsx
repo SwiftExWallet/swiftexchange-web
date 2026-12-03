@@ -1,10 +1,11 @@
 import { Check, Copy, ExternalLink, Info } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import type { NetworkType } from '@/modules/walletconnect/config/chains';
 
 import type { SingleVaultConfig } from '../config/vault.config';
 import { getExplorerAccountUrl, getExplorerContractUrl } from '../config/vault.config';
+import { copyTextToClipboard, shortenAddress } from '../utils/vaultFormatters';
 
 interface VaultTransparencyProps {
   vault: SingleVaultConfig;
@@ -13,11 +14,20 @@ interface VaultTransparencyProps {
 
 export const VaultTransparency: React.FC<VaultTransparencyProps> = ({ vault, network }) => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleCopy = (key: string, text: string) => {
-    navigator.clipboard.writeText(text);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopy = async (key: string, text: string) => {
+    const ok = await copyTextToClipboard(text);
+    if (!ok) return;
     setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2000);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedKey(null), 2000);
   };
 
   const roles = [
@@ -68,14 +78,14 @@ export const VaultTransparency: React.FC<VaultTransparencyProps> = ({ vault, net
             <div className="text-xs font-bold text-(--color-text-primary)">{r.title}</div>
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-xs text-(--color-text-secondary) truncate">
-                {r.address
-                  ? `${r.address.slice(0, 8)}...${r.address.slice(-6)}`
-                  : 'On-Chain Managed'}
+                {r.address ? shortenAddress(r.address, 8, 6) : 'On-Chain Managed'}
               </span>
               {r.address && (
                 <div className="flex items-center gap-1 shrink-0">
                   <button
+                    type="button"
                     onClick={() => handleCopy(r.title, r.address)}
+                    aria-label={`Copy ${r.title} address`}
                     className="p-1 hover:bg-(--color-bg-hover) rounded-lg text-(--color-text-secondary) hover:text-(--color-text-primary) transition-colors cursor-pointer"
                     title="Copy address"
                   >
@@ -112,7 +122,7 @@ export const VaultTransparency: React.FC<VaultTransparencyProps> = ({ vault, net
               rel="noopener noreferrer"
               className="font-mono text-brand-primary hover:underline font-semibold"
             >
-              {vault.vaultAddress.slice(0, 8)}...{vault.vaultAddress.slice(-6)}
+              {shortenAddress(vault.vaultAddress, 8, 6)}
             </a>
           </div>
           <div className="text-(--color-text-secondary)">
@@ -123,7 +133,7 @@ export const VaultTransparency: React.FC<VaultTransparencyProps> = ({ vault, net
               rel="noopener noreferrer"
               className="font-mono text-brand-primary hover:underline font-semibold"
             >
-              {vault.strategyAddress.slice(0, 8)}...{vault.strategyAddress.slice(-6)}
+              {shortenAddress(vault.strategyAddress, 8, 6)}
             </a>
           </div>
         </div>

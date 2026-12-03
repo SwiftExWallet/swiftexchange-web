@@ -96,7 +96,14 @@ export async function executeSwap(
       value: tx.value ? BigInt(tx.value) : 0n,
     };
 
-    if (tx.gasPrice || tx.maxFeePerGas) {
+    if (tx.maxFeePerGas && tx.maxPriorityFeePerGas) {
+      try {
+        txParams.maxFeePerGas = BigInt(tx.maxFeePerGas);
+        txParams.maxPriorityFeePerGas = BigInt(tx.maxPriorityFeePerGas);
+      } catch (err) {
+        console.warn('[executeSwap] Failed to parse EIP-1559 fees, letting wallet estimate:', err);
+      }
+    } else if (tx.gasPrice || tx.maxFeePerGas) {
       try {
         txParams.gasPrice = BigInt(tx.gasPrice || tx.maxFeePerGas);
       } catch (err) {
@@ -128,12 +135,12 @@ export async function executeSwap(
     lastTxHash = response.hash;
     console.log(`[executeSwap] Step ${i + 1}/${transactions.length} tx broadcast: ${lastTxHash}`);
 
-    if (isLast && onSwapTxHash) {
-      onSwapTxHash(lastTxHash);
-    } else if (!isLast && onApprovalTxHash) {
-      onApprovalTxHash(lastTxHash);
-      if (onProgress) onProgress('signing');
+    if (isLast) {
+      onSwapTxHash?.(lastTxHash);
+    } else {
+      onApprovalTxHash?.(lastTxHash);
       await waitForTxConfirmation(lastTxHash, chainId, rawProvider);
+      onProgress?.('signing');
     }
   }
 

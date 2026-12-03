@@ -7,10 +7,10 @@ import {
   History,
   Landmark,
   LayoutDashboard,
+  PieChart,
   QrCode,
   Repeat2,
   SendHorizontal,
-  User,
   X,
 } from 'lucide-react';
 import type { FC, JSX } from 'react';
@@ -145,7 +145,7 @@ const Sidebar: FC = () => {
         {
           href: ROUTES.PORTFOLIO,
           label: 'Portfolio',
-          icon: <User className="w-[17px] h-[17px]" />,
+          icon: <PieChart className="w-[17px] h-[17px]" />,
         },
       ],
     },

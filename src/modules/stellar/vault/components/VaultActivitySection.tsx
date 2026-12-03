@@ -14,6 +14,7 @@ import type { NetworkType } from '@/modules/walletconnect/config/chains';
 import type { SingleVaultConfig } from '../config/vault.config';
 import { getExplorerTxUrl } from '../config/vault.config';
 import { useVaultActivity } from '../hook/useVaultActivity';
+import { shortenAddress } from '../utils/vaultFormatters';
 import { VaultTransparency } from './VaultTransparency';
 
 interface VaultActivitySectionProps {
@@ -37,6 +38,81 @@ function formatRelativeTime(timestamp: number): string {
   });
 }
 
+type ActivityFilter = 'all' | 'deposit' | 'withdraw';
+
+const ActivityFilterBar: React.FC<{
+  filterType: ActivityFilter;
+  onFilterChange: (next: ActivityFilter) => void;
+  totalCount: number;
+  depositCount: number;
+  withdrawCount: number;
+  isLoading: boolean;
+  onRefresh: () => void;
+  compact?: boolean;
+}> = ({
+  filterType,
+  onFilterChange,
+  totalCount,
+  depositCount,
+  withdrawCount,
+  isLoading,
+  onRefresh,
+  compact = false,
+}) => {
+  const options: { key: ActivityFilter; label: string }[] = [
+    { key: 'all', label: `All (${totalCount})` },
+    { key: 'deposit', label: `Deposits (${depositCount})` },
+    { key: 'withdraw', label: `Withdrawals (${withdrawCount})` },
+  ];
+
+  return (
+    <div className="flex items-center justify-between gap-2 w-full sm:w-auto">
+      <div
+        className={
+          compact
+            ? 'flex items-center gap-1 text-[11px] overflow-x-auto no-scrollbar'
+            : 'flex items-center gap-1 bg-(--color-bg-tertiary)/60 border border-(--color-border) rounded-lg p-0.5 text-[11px]'
+        }
+      >
+        {options.map(opt => {
+          const isSelected = filterType === opt.key;
+          return (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => onFilterChange(opt.key)}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer shrink-0 outline-none ${
+                isSelected
+                  ? 'bg-brand-primary text-white font-bold'
+                  : compact
+                    ? 'bg-(--color-bg-secondary) text-(--color-text-secondary) border border-(--color-border)'
+                    : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <button
+        type="button"
+        onClick={onRefresh}
+        disabled={isLoading}
+        title="Refresh activity"
+        aria-label="Refresh activity"
+        className={`p-1.5 rounded-lg hover:bg-(--color-bg-hover) text-(--color-text-secondary) hover:text-(--color-text-primary) border border-(--color-border) transition-colors cursor-pointer disabled:opacity-40 shrink-0 outline-none ${
+          compact ? 'bg-(--color-bg-secondary)' : 'bg-(--color-bg-tertiary)/60'
+        }`}
+      >
+        <RefreshCw
+          className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-brand-primary' : ''}`}
+        />
+      </button>
+    </div>
+  );
+};
+
 export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
   vault,
   userAddress,
@@ -44,7 +120,7 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
   onOpenConnectModal,
 }) => {
   const [sectionTab, setSectionTab] = useState<'activity' | 'governance'>('activity');
-  const [filterType, setFilterType] = useState<'all' | 'deposit' | 'withdraw'>('all');
+  const [filterType, setFilterType] = useState<ActivityFilter>('all');
 
   const { activities, isLoading, isLoadingMore, hasMore, sentinelRef, refreshHistory, fetchMore } =
     useVaultActivity(vault, userAddress, network);
@@ -66,139 +142,67 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
   return (
     <div className="border-t border-(--color-border)">
       <div className="flex items-center justify-between border-b border-(--color-border) px-3 sm:px-6 bg-(--color-bg-secondary)/30">
-        <div className="flex items-center gap-6 sm:gap-8 -mb-[1px]">
-          <button
-            type="button"
-            onClick={() => setSectionTab('activity')}
-            className={`py-3.5 text-xs sm:text-sm font-semibold transition-all relative cursor-pointer outline-none focus:outline-none ${
-              sectionTab === 'activity'
-                ? 'text-(--color-text-primary)'
-                : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
-            }`}
-          >
-            <span>Activity</span>
-            {sectionTab === 'activity' && (
-              <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-brand-primary" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSectionTab('governance')}
-            className={`py-3.5 text-xs sm:text-sm font-semibold transition-all relative cursor-pointer outline-none focus:outline-none ${
-              sectionTab === 'governance'
-                ? 'text-(--color-text-primary)'
-                : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
-            }`}
-          >
-            <span>On-Chain Governance</span>
-            {sectionTab === 'governance' && (
-              <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-brand-primary" />
-            )}
-          </button>
+        <div
+          role="tablist"
+          aria-label="Vault details"
+          className="flex items-center gap-6 sm:gap-8 -mb-[1px]"
+        >
+          {(
+            [
+              { key: 'activity', label: 'Activity' },
+              { key: 'governance', label: 'On-Chain Governance' },
+            ] as const
+          ).map(tab => {
+            const isTabActive = sectionTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={isTabActive}
+                onClick={() => setSectionTab(tab.key)}
+                className={`py-3.5 text-xs sm:text-sm font-semibold transition-all relative cursor-pointer outline-none focus:outline-none ${
+                  isTabActive
+                    ? 'text-(--color-text-primary)'
+                    : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {isTabActive && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-brand-primary" />
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {sectionTab === 'activity' && userAddress && (
-          <div className="hidden sm:flex items-center gap-2">
-            <div className="flex items-center gap-1 bg-(--color-bg-tertiary)/60 border border-(--color-border) rounded-lg p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setFilterType('all')}
-                className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer outline-none ${
-                  filterType === 'all'
-                    ? 'bg-brand-primary text-white font-bold'
-                    : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
-                }`}
-              >
-                All ({activities.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterType('deposit')}
-                className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer outline-none ${
-                  filterType === 'deposit'
-                    ? 'bg-brand-primary text-white font-bold'
-                    : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
-                }`}
-              >
-                Deposits ({depositCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterType('withdraw')}
-                className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer outline-none ${
-                  filterType === 'withdraw'
-                    ? 'bg-brand-primary text-white font-bold'
-                    : 'text-(--color-text-secondary) hover:text-(--color-text-primary)'
-                }`}
-              >
-                Withdrawals ({withdrawCount})
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={refreshHistory}
-              disabled={isLoading}
-              title="Refresh activity"
-              className="p-1.5 rounded-lg bg-(--color-bg-tertiary)/60 hover:bg-(--color-bg-hover) text-(--color-text-secondary) hover:text-(--color-text-primary) border border-(--color-border) transition-colors cursor-pointer disabled:opacity-40 outline-none"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-brand-primary' : ''}`}
-              />
-            </button>
+          <div className="hidden sm:flex items-center">
+            <ActivityFilterBar
+              filterType={filterType}
+              onFilterChange={setFilterType}
+              totalCount={activities.length}
+              depositCount={depositCount}
+              withdrawCount={withdrawCount}
+              isLoading={isLoading}
+              onRefresh={refreshHistory}
+            />
           </div>
         )}
       </div>
 
       {sectionTab === 'activity' && userAddress && (
-        <div className="sm:hidden flex items-center justify-between gap-2 px-3 py-2 bg-(--color-bg-tertiary)/15 border-b border-(--color-border)">
-          <div className="flex items-center gap-1 text-[11px] overflow-x-auto no-scrollbar">
-            <button
-              type="button"
-              onClick={() => setFilterType('all')}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer shrink-0 outline-none ${
-                filterType === 'all'
-                  ? 'bg-brand-primary text-white font-bold'
-                  : 'bg-(--color-bg-secondary) text-(--color-text-secondary) border border-(--color-border)'
-              }`}
-            >
-              All ({activities.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterType('deposit')}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer shrink-0 outline-none ${
-                filterType === 'deposit'
-                  ? 'bg-brand-primary text-white font-bold'
-                  : 'bg-(--color-bg-secondary) text-(--color-text-secondary) border border-(--color-border)'
-              }`}
-            >
-              Deposits ({depositCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterType('withdraw')}
-              className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer shrink-0 outline-none ${
-                filterType === 'withdraw'
-                  ? 'bg-brand-primary text-white font-bold'
-                  : 'bg-(--color-bg-secondary) text-(--color-text-secondary) border border-(--color-border)'
-              }`}
-            >
-              Withdrawals ({withdrawCount})
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={refreshHistory}
-            disabled={isLoading}
-            className="p-1.5 rounded-lg bg-(--color-bg-secondary) hover:bg-(--color-bg-hover) text-(--color-text-secondary) border border-(--color-border) shrink-0 outline-none"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-brand-primary' : ''}`}
-            />
-          </button>
+        <div className="sm:hidden flex items-center justify-between px-3 py-2 bg-(--color-bg-tertiary)/15 border-b border-(--color-border)">
+          <ActivityFilterBar
+            filterType={filterType}
+            onFilterChange={setFilterType}
+            totalCount={activities.length}
+            depositCount={depositCount}
+            withdrawCount={withdrawCount}
+            isLoading={isLoading}
+            onRefresh={refreshHistory}
+            compact
+          />
         </div>
       )}
 
@@ -280,7 +284,10 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
                             Confirmed
                           </span>
                         </div>
-                        <div className="text-[11px] text-(--color-text-muted) font-mono">
+                        <div
+                          className="text-[11px] text-(--color-text-muted) font-mono"
+                          title={new Date(record.timestamp).toLocaleString()}
+                        >
                           {formatRelativeTime(record.timestamp)}
                         </div>
                       </div>
@@ -304,9 +311,7 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-[10px] text-brand-primary font-mono hover:underline"
                         >
-                          <span>
-                            {record.txHash.slice(0, 4)}...{record.txHash.slice(-4)}
-                          </span>
+                          <span>{shortenAddress(record.txHash, 4, 4)}</span>
                           <ExternalLink className="w-2.5 h-2.5" />
                         </a>
                       )}
@@ -380,7 +385,10 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
                           </span>
                         </td>
 
-                        <td className="py-3 px-4 text-(--color-text-secondary) font-mono text-[11px]">
+                        <td
+                          className="py-3 px-4 text-(--color-text-secondary) font-mono text-[11px]"
+                          title={new Date(record.timestamp).toLocaleString()}
+                        >
                           {formatRelativeTime(record.timestamp)}
                         </td>
 
@@ -400,9 +408,7 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
                               className="inline-flex items-center gap-1 font-mono text-xs text-brand-primary hover:underline hover:text-brand-primary-hover transition-colors"
                               title="Verify on Stellar Expert"
                             >
-                              <span>
-                                {record.txHash.slice(0, 6)}...{record.txHash.slice(-4)}
-                              </span>
+                              <span>{shortenAddress(record.txHash, 6, 4)}</span>
                               <ExternalLink className="w-3 h-3" />
                             </a>
                           ) : (

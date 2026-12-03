@@ -467,9 +467,12 @@ export function mapSwapError(error: any): string {
   // 5. Unsupported pair
   if (
     lower.includes('pair not supported') ||
-    lower.includes('not supported') ||
     lower.includes('unsupported pair') ||
-    lower.includes('unsupported') ||
+    lower.includes('route unsupported') ||
+    lower.includes('unsupported route') ||
+    lower.includes('token not supported') ||
+    lower.includes('asset not supported') ||
+    lower.includes('chain not supported') ||
     lower.includes('pair not available') ||
     lower.includes("pair isn't available")
   ) {

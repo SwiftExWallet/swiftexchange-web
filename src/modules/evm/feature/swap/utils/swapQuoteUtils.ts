@@ -129,12 +129,16 @@ export function getMinimumReceived(params: MinReceivedParams): string {
     if (source === 'NEAR_INTENT' && data) {
       if (data.minAmountOut) {
         try {
-          return ethers.formatUnits(data.minAmountOut, selectedBuyAsset?.decimals || 18);
+          return ethers.formatUnits(data.minAmountOut, selectedBuyAsset?.decimals || 6);
         } catch {
           return '0.00';
         }
       }
-      return '0.00';
+      const outNum = parseFloat(calculatedBuyAmount || '0');
+      if (outNum > 0 && userSlippageTolerance > 0) {
+        return (outNum * (1 - userSlippageTolerance / 100)).toString();
+      }
+      return calculatedBuyAmount && calculatedBuyAmount !== '0.00' ? calculatedBuyAmount : '0.00';
     }
   }
 

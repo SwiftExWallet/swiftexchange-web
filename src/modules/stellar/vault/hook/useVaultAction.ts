@@ -10,7 +10,21 @@ import type { SingleVaultConfig } from '../config/vault.config';
 import { getVaultEnvironment } from '../config/vault.config';
 import { VaultService } from '../service/vaultService';
 import { getVaultActivityKey, useVaultActivityStore } from '../store/vaultActivityStore';
-import type { VaultTxState } from '../types/vault.types';
+import type { VaultActionMode, VaultTxState } from '../types/vault.types';
+import { formatTokenUnits } from '../utils/vaultFormatters';
+
+function mapVaultTxError(mode: VaultActionMode, rawMsg: string, assetSymbol: string): string {
+  if (rawMsg.includes('User rejected') || rawMsg.includes('cancelled')) {
+    return 'Transaction was cancelled by user.';
+  }
+  if (mode === 'deposit' && (rawMsg.includes('#13') || rawMsg.includes('balance'))) {
+    return `Insufficient balance of ${assetSymbol} in your wallet.`;
+  }
+  if (mode === 'withdraw' && rawMsg.includes('liquidity')) {
+    return 'Underlying pool liquidity is currently constrained. Please try a smaller amount.';
+  }
+  return rawMsg;
+}
 
 export const useVaultAction = (vault: SingleVaultConfig) => {
   const currentNetwork = useWalletStore(state => state.network);
@@ -57,17 +71,17 @@ export const useVaultAction = (vault: SingleVaultConfig) => {
     return null;
   }, [getProvider]);
 
-  /**
-   * Execute Deposit
-   */
-  const executeDeposit = useCallback(
-    async (amountStroops: bigint) => {
+  const executeAction = useCallback(
+    async (mode: VaultActionMode, amountStroops: bigint, displayAmountStroops?: bigint) => {
       if (!stellarAddress) {
         setTxState({ step: 'failed', errorMessage: 'Please connect your Stellar wallet first.' });
         return;
       }
       if (amountStroops <= 0n) {
-        setTxState({ step: 'failed', errorMessage: 'Please enter a valid deposit amount.' });
+        setTxState({
+          step: 'failed',
+          errorMessage: `Please enter a valid ${mode === 'deposit' ? 'deposit' : 'withdrawal'} amount.`,
+        });
         return;
       }
 
@@ -75,29 +89,35 @@ export const useVaultAction = (vault: SingleVaultConfig) => {
 
       try {
         setTxState({ step: 'building' });
-        const { xdr } = await VaultService.buildDepositTransaction(
-          vault,
-          stellarAddress,
-          amountStroops,
-          currentNetwork
-        );
+        const { xdr } =
+          mode === 'deposit'
+            ? await VaultService.buildDepositTransaction(
+                vault,
+                stellarAddress,
+                amountStroops,
+                currentNetwork
+              )
+            : await VaultService.buildWithdrawTransaction(
+                vault,
+                stellarAddress,
+                amountStroops,
+                currentNetwork
+              );
 
         setTxState({ step: 'awaiting_signature' });
         const provider = await getSignerProvider();
-        let signedXdr = '';
-
-        if (provider) {
-          signedXdr = await signStellarTransactionOnly(
-            xdr,
-            env.networkPassphrase,
-            provider,
-            currentNetwork
-          );
-        } else {
+        if (!provider) {
           throw new Error(
             'No compatible Stellar wallet provider found. Please connect Freighter or SwiftEx Extension.'
           );
         }
+
+        const signedXdr = await signStellarTransactionOnly(
+          xdr,
+          env.networkPassphrase,
+          provider,
+          currentNetwork
+        );
 
         setTxState({ step: 'submitting' });
         const hash = await VaultService.submitSignedTransaction(signedXdr, currentNetwork);
@@ -107,16 +127,23 @@ export const useVaultAction = (vault: SingleVaultConfig) => {
 
         const storedKey = `swiftex_vault_principal_${vault.id}_${stellarAddress}`;
         const prev = BigInt(localStorage.getItem(storedKey) || '0');
-        localStorage.setItem(storedKey, (prev + amountStroops).toString());
+        const effectiveUnits = displayAmountStroops ?? amountStroops;
+        const nextPrincipal =
+          mode === 'deposit'
+            ? prev + effectiveUnits
+            : prev > effectiveUnits
+              ? prev - effectiveUnits
+              : 0n;
+        localStorage.setItem(storedKey, nextPrincipal.toString());
 
         const actKey = getVaultActivityKey(currentNetwork, stellarAddress, vault.vaultAddress);
         useVaultActivityStore.getState().addActivity(actKey, {
           id: hash,
-          type: 'deposit',
+          type: mode,
           vaultId: vault.id,
           vaultName: vault.name,
           vaultAddress: vault.vaultAddress,
-          amount: (Number(amountStroops) / 1e7).toFixed(2),
+          amount: formatTokenUnits(effectiveUnits, vault.underlyingAsset.decimals),
           symbol: vault.underlyingAsset.symbol,
           txHash: hash,
           timestamp: Date.now(),
@@ -126,105 +153,27 @@ export const useVaultAction = (vault: SingleVaultConfig) => {
         setTxState({ step: 'success', txHash: hash });
         return hash;
       } catch (err: any) {
-        console.error('[useVaultAction] Deposit error:', err);
+        console.error(`[useVaultAction] ${mode} error:`, err);
         const rawMsg = err?.message || String(err);
-        let humanMsg = rawMsg;
-        if (rawMsg.includes('#13') || rawMsg.includes('balance')) {
-          humanMsg = 'Insufficient balance of USDC in your wallet.';
-        } else if (rawMsg.includes('User rejected') || rawMsg.includes('cancelled')) {
-          humanMsg = 'Transaction was cancelled by user.';
-        }
-        setTxState({ step: 'failed', errorMessage: humanMsg });
+        setTxState({
+          step: 'failed',
+          errorMessage: mapVaultTxError(mode, rawMsg, vault.underlyingAsset.symbol),
+        });
         throw err;
       }
     },
     [vault, stellarAddress, currentNetwork, getSignerProvider]
   );
 
-  /**
-   * Execute Withdraw
-   */
+  const executeDeposit = useCallback(
+    (amountStroops: bigint) => executeAction('deposit', amountStroops),
+    [executeAction]
+  );
+
   const executeWithdraw = useCallback(
-    async (sharesToBurn: bigint) => {
-      if (!stellarAddress) {
-        setTxState({ step: 'failed', errorMessage: 'Please connect your Stellar wallet first.' });
-        return;
-      }
-      if (sharesToBurn <= 0n) {
-        setTxState({ step: 'failed', errorMessage: 'Please enter a valid withdrawal amount.' });
-        return;
-      }
-
-      const env = getVaultEnvironment(currentNetwork);
-
-      try {
-        setTxState({ step: 'building' });
-        const { xdr } = await VaultService.buildWithdrawTransaction(
-          vault,
-          stellarAddress,
-          sharesToBurn,
-          currentNetwork
-        );
-
-        setTxState({ step: 'awaiting_signature' });
-        const provider = await getSignerProvider();
-        let signedXdr = '';
-
-        if (provider) {
-          signedXdr = await signStellarTransactionOnly(
-            xdr,
-            env.networkPassphrase,
-            provider,
-            currentNetwork
-          );
-        } else {
-          throw new Error(
-            'No compatible Stellar wallet provider found. Please connect Freighter or SwiftEx Extension.'
-          );
-        }
-
-        setTxState({ step: 'submitting' });
-        const hash = await VaultService.submitSignedTransaction(signedXdr, currentNetwork);
-
-        setTxState({ step: 'pending', txHash: hash });
-        await VaultService.pollTransactionStatus(hash, currentNetwork);
-
-        const storedKey = `swiftex_vault_principal_${vault.id}_${stellarAddress}`;
-        const prev = BigInt(localStorage.getItem(storedKey) || '0');
-        const remaining = prev > sharesToBurn ? prev - sharesToBurn : 0n;
-        localStorage.setItem(storedKey, remaining.toString());
-
-        const actKey = getVaultActivityKey(currentNetwork, stellarAddress, vault.vaultAddress);
-        useVaultActivityStore.getState().addActivity(actKey, {
-          id: hash,
-          type: 'withdraw',
-          vaultId: vault.id,
-          vaultName: vault.name,
-          vaultAddress: vault.vaultAddress,
-          amount: (Number(sharesToBurn) / 1e7).toFixed(2),
-          symbol: vault.underlyingAsset.symbol,
-          txHash: hash,
-          timestamp: Date.now(),
-          status: 'confirmed',
-        });
-
-        setTxState({ step: 'success', txHash: hash });
-        return hash;
-      } catch (err: any) {
-        console.error('[useVaultAction] Withdraw error:', err);
-        const rawMsg = err?.message || String(err);
-        let humanMsg = rawMsg;
-        if (rawMsg.includes('User rejected') || rawMsg.includes('cancelled')) {
-          humanMsg = 'Transaction was cancelled by user.';
-        } else if (rawMsg.includes('liquidity')) {
-          humanMsg =
-            'Underlying pool liquidity is currently constrained. Please try a smaller amount.';
-        }
-        setTxState({ step: 'failed', errorMessage: humanMsg });
-        throw err;
-      }
-    },
-    [vault, stellarAddress, currentNetwork, getSignerProvider]
+    (sharesToBurn: bigint, underlyingStroops?: bigint) =>
+      executeAction('withdraw', sharesToBurn, underlyingStroops),
+    [executeAction]
   );
 
   return {

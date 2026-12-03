@@ -294,6 +294,10 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
       }
       console.error('Stellar swap execution failed:', err);
       const errMsg = parseSwapError(err);
+      if (errMsg === 'User cancelled the transaction') {
+        resetLoadingState();
+        return;
+      }
       setBridgeErrorMsg(errMsg);
       setBridgeTxStatus('error');
       openModal({
@@ -369,6 +373,10 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
       }
       console.error('Swap execution failed:', err);
       const errMsg = parseSwapError(err);
+      if (errMsg === 'User cancelled the transaction') {
+        resetLoadingState();
+        return;
+      }
       setBridgeErrorMsg(errMsg);
       setBridgeTxStatus('error');
       openModal({
@@ -427,6 +435,8 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
         toChainId
       );
 
+      if (!nearBuyAsset) throw new Error('Could not resolve NEAR Intent destination asset');
+
       const isStellarOrigin = isStellarBlockchain(nearSellAsset.blockchain);
       const isStellarDest = nearBuyAsset ? isStellarBlockchain(nearBuyAsset.blockchain) : false;
 
@@ -448,7 +458,7 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
         slippageTolerance: userSlippageTolerance * 100,
         originAsset: nearSellAsset.assetId,
         depositType: 'ORIGIN_CHAIN',
-        destinationAsset: nearBuyAsset?.assetId || ((quote.data as any)?.destinationAsset ?? ''),
+        destinationAsset: nearBuyAsset.assetId,
         amount: safeParseUnits(sellAmount, nearSellAsset.decimals),
         recipient,
         recipientType: 'DESTINATION_CHAIN' as const,
@@ -457,7 +467,7 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
         deadline: new Date(Date.now() + 900000).toISOString(), // 15 minutes
       };
 
-      const liveQuoteRes = await getNearIntentQuote(liveQuotePayload);
+      const liveQuoteRes = await getNearIntentQuote(liveQuotePayload, currentNetwork);
       const liveQuote = liveQuoteRes.quote;
 
       if (!liveQuote?.depositAddress) {
@@ -505,12 +515,9 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
       if (isStellar(toChainId) && isStellarAccountActive === false) {
         // Hard guard: reject if the live quote doesn't give enough XLM to activate the account
         const MIN_ACTIVATION_XLM = 4;
-        const liveOutFormatted = parseFloat(
-          liveQuote.amountOutFormatted || liveQuote.amountOut || '0'
-        );
-        if (liveOutFormatted < MIN_ACTIVATION_XLM) {
+        if (liveAmountOut < MIN_ACTIVATION_XLM) {
           throw new Error(
-            `Minimum 4 XLM required for wallet activation. You need at least ${MIN_ACTIVATION_XLM} XLM but this swap only gives ${liveOutFormatted.toFixed(4)} XLM. Please increase your input amount.`
+            `Minimum 4 XLM required for wallet activation. You need at least ${MIN_ACTIVATION_XLM} XLM but this swap only gives ${liveAmountOut.toFixed(4)} XLM. Please increase your input amount.`
           );
         }
       }
@@ -521,6 +528,7 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
       setIsWaitingForWallet(true);
 
       const hash = await executeNearIntentDeposit(nearSellAsset, sellAmount, liveQuote);
+      setIsWaitingForWallet(false);
       checkAborted();
 
       if (!isStellarOrigin && evmAddress && hash && hash.startsWith('0x')) {

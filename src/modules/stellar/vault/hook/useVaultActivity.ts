@@ -23,7 +23,6 @@ export function useVaultActivity(
   network: NetworkType = 'testnet'
 ): UseVaultActivityResult {
   const activitiesByVault = useVaultActivityStore(state => state.activitiesByVault);
-  const cursorByVault = useVaultActivityStore(state => state.cursorByVault);
   const isDoneByVault = useVaultActivityStore(state => state.isDoneByVault);
   const isLoading = useVaultActivityStore(state => state.isLoading);
   const isLoadingMore = useVaultActivityStore(state => state.isLoadingMore);
@@ -59,13 +58,14 @@ export function useVaultActivity(
   }, [hasFetchedOnce, isDoneByVault, vaultKey, activitiesByVault]);
 
   const fetchMore = useCallback(async () => {
+    const storeState = useVaultActivityStore.getState();
     if (
       !userAddress ||
       !vault ||
       !vaultKey ||
       fetchingRef.current ||
-      isLoadingMore ||
-      isDoneByVault[vaultKey]
+      storeState.isLoadingMore ||
+      storeState.isDoneByVault[vaultKey]
     )
       return;
 
@@ -73,7 +73,7 @@ export function useVaultActivity(
     setLoadingMore(true);
 
     try {
-      const currentCursor = cursorByVault[vaultKey];
+      const currentCursor = storeState.cursorByVault[vaultKey];
       const res = await VaultService.fetchVaultHistoryFromHorizon(
         userAddress,
         vault,
@@ -90,17 +90,7 @@ export function useVaultActivity(
       fetchingRef.current = false;
       setLoadingMore(false);
     }
-  }, [
-    userAddress,
-    vault,
-    network,
-    vaultKey,
-    cursorByVault,
-    isDoneByVault,
-    isLoadingMore,
-    appendActivities,
-    setLoadingMore,
-  ]);
+  }, [userAddress, vault, network, vaultKey, appendActivities, setLoadingMore]);
 
   const refreshHistory = useCallback(async () => {
     if (!userAddress || !vault || !vaultKey || fetchingRef.current) return;
