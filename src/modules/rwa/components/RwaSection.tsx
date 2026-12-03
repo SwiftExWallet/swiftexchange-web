@@ -81,6 +81,7 @@ export const RwaSection: React.FC<RwaSectionProps> = ({ onBackToTokens }) => {
 
       {selectedGroup ? (
         <RwaTradePanel
+          key={selectedGroup.key}
           group={selectedGroup}
           side={tradeSide}
           holdings={holdings}

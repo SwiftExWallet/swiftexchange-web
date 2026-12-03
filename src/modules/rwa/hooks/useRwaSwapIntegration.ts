@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getCachedPrice, loadPrices } from '../api/prices';
 import { type RwaQuoteResult, getRwaQuote } from '../api/quote';
@@ -68,6 +68,7 @@ export const useRwaSwapIntegration = ({
   const [activeOrder, setActiveOrder] = useState<RwaOrderRecord | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const quoteSeqRef = useRef(0);
 
   useEffect(() => {
     setAttested(hasAttested(evmAddress));
@@ -112,29 +113,46 @@ export const useRwaSwapIntegration = ({
     [activeAsset, side, sellAmount, marketPrice]
   );
 
-  const fetchQuote = useCallback(async () => {
-    if (!isActive || !evmAddress || !activeAsset || !payToken || !amountUnits || ruleCheck.error) {
-      setQuoteState({ loading: false, result: null, quotedAt: null });
-      return;
-    }
-    setQuoteState(prev => ({ ...prev, loading: true }));
-    const res = await getRwaQuote({
-      side,
-      asset: activeAsset,
-      payToken,
-      amountUnits,
-      wallet: evmAddress,
-    });
-    setQuoteState({ loading: false, result: res, quotedAt: res.ok ? Date.now() : null });
-  }, [isActive, evmAddress, activeAsset, payToken, amountUnits, ruleCheck.error, side]);
+  const fetchQuote = useCallback(
+    async (signal?: AbortSignal) => {
+      const reqSeq = ++quoteSeqRef.current;
+      if (
+        !isActive ||
+        !evmAddress ||
+        !activeAsset ||
+        !payToken ||
+        !amountUnits ||
+        ruleCheck.error
+      ) {
+        setQuoteState({ loading: false, result: null, quotedAt: null });
+        return;
+      }
+      setQuoteState(prev => ({ ...prev, loading: true }));
+      const res = await getRwaQuote({
+        side,
+        asset: activeAsset,
+        payToken,
+        amountUnits,
+        wallet: evmAddress,
+        signal,
+      });
+      if (signal?.aborted || reqSeq !== quoteSeqRef.current) return;
+      setQuoteState({ loading: false, result: res, quotedAt: res.ok ? Date.now() : null });
+    },
+    [isActive, evmAddress, activeAsset, payToken, amountUnits, ruleCheck.error, side]
+  );
 
   useEffect(() => {
     if (!isActive || !evmAddress || !amountUnits || ruleCheck.error) {
       setQuoteState({ loading: false, result: null, quotedAt: null });
       return;
     }
-    const t = setTimeout(fetchQuote, QUOTE_DEBOUNCE_MS);
-    return () => clearTimeout(t);
+    const controller = new AbortController();
+    const t = setTimeout(() => fetchQuote(controller.signal), QUOTE_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
   }, [isActive, evmAddress, amountUnits, ruleCheck.error, fetchQuote]);
 
   useEffect(() => {

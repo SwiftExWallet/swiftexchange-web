@@ -767,16 +767,18 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
         return;
       }
 
+      const isSellRwa = Boolean(findEvmRwaAsset(fromChainId, sellAssetAddress));
+
       let currentSellInEvm = swapAssets.find(a =>
         sellAssetAddress ? matchesAddress(a, sellAssetAddress) : a.symbol === sellAssetSymbol
       );
 
-      if (!currentSellInEvm) {
+      if (!currentSellInEvm && !isSellRwa) {
         currentSellInEvm = swapAssets.find(a => a.symbol === sellAssetSymbol);
       }
 
       let finalSell = currentSellInEvm;
-      if (!finalSell) {
+      if (!finalSell && !isSellRwa) {
         const nativeAsset = swapAssets.find(a => a.isNative);
         finalSell = nativeAsset || swapAssets[0];
       }
@@ -787,17 +789,18 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
       }
 
       if (fromChainId === toChainId) {
+        const isBuyRwa = Boolean(findEvmRwaAsset(toChainId, buyAssetAddress));
         let currentBuyInEvm = swapAssets.find(a =>
           buyAssetAddress ? matchesAddress(a, buyAssetAddress) : a.symbol === buyAssetSymbol
         );
 
-        if (!currentBuyInEvm) {
+        if (!currentBuyInEvm && !isBuyRwa) {
           currentBuyInEvm = swapAssets.find(a => a.symbol === buyAssetSymbol);
         }
 
         let bestBuy = currentBuyInEvm;
 
-        if (!bestBuy || (finalSell && isSameAsset(finalSell, bestBuy))) {
+        if (!isBuyRwa && (!bestBuy || (finalSell && isSameAsset(finalSell, bestBuy)))) {
           const nativeAsset = swapAssets.find(a => a.isNative);
 
           bestBuy =
@@ -814,6 +817,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
           if (bestBuy.address !== buyAssetAddress) setBuyAssetAddress(bestBuy.address || '');
         }
       } else {
+        const isBuyRwa = Boolean(findEvmRwaAsset(toChainId, buyAssetAddress));
         let destTokens: any[] = [];
         if (isStellar(toChainId)) {
           destTokens = stellarAssets.length > 0 ? stellarAssets : getAssetsForChain(toChainId);
@@ -821,7 +825,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
           destTokens = getTokensForChain(toChainId);
         }
 
-        if (destTokens.length > 0) {
+        if (destTokens.length > 0 && !isBuyRwa) {
           const currentBuyInDest = destTokens.find(a =>
             buyAssetAddress ? matchesAddress(a, buyAssetAddress) : a.symbol === buyAssetSymbol
           );
@@ -1518,6 +1522,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                         if (!curOk && opts[0]) {
                           setSellAssetSymbol(opts[0].symbol);
                           setSellAssetAddress(opts[0].address);
+                          setToChainId(targetChainId);
                           if (String(fromChainId) !== String(targetChainId)) {
                             showToast({
                               type: 'EVM_SWAP',

@@ -51,10 +51,18 @@ export const getRwaQuote = async (params: {
   payToken: PayToken;
   amountUnits: string;
   wallet: string;
+  signal?: AbortSignal;
 }): Promise<RwaQuoteResult> => {
   const body = buildQuoteRequest(params);
   try {
-    const res = await fetchApiResponseFromProxy<any>('/swap/1inch/getSwapQuote', 'POST', body);
+    const res = await fetchApiResponseFromProxy<any>(
+      '/swap/1inch/getSwapQuote',
+      'POST',
+      body,
+      undefined,
+      false,
+      params.signal
+    );
     const data = res.data?.data || res.data;
     if (
       res.error ||
@@ -68,9 +76,18 @@ export const getRwaQuote = async (params: {
         (typeof res.error === 'string' && res.error) ||
         (typeof data?.error === 'string' && data.error) ||
         'Quote request failed.';
+      const mapped = mapQuoteError({
+        status,
+        code: data?.code,
+        message: serverMsg,
+        chain: body.chain,
+      });
       return {
         ok: false,
-        error: { code: status === 401 ? 'auth' : 'other', text: serverMsg },
+        error:
+          mapped && mapped.code !== 'other'
+            ? mapped
+            : { code: status === 401 ? 'auth' : 'other', text: serverMsg },
         status,
       };
     }
@@ -108,6 +125,15 @@ export const getRwaQuote = async (params: {
       (typeof parsed?.message === 'string' && parsed.message) ||
       extractFusionErrorMessage(parsed) ||
       '';
+    const mapped = mapQuoteError({
+      status,
+      code: parsed?.code,
+      message: serverMsg || rawMsg,
+      chain: body.chain,
+    });
+    if (mapped && mapped.code !== 'other') {
+      return { ok: false, error: mapped, status };
+    }
     if (serverMsg) {
       return {
         ok: false,
@@ -115,7 +141,6 @@ export const getRwaQuote = async (params: {
         status,
       };
     }
-    const mapped = mapQuoteError({ status, message: rawMsg });
     return {
       ok: false,
       error: mapped || {

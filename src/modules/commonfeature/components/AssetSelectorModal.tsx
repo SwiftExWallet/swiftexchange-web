@@ -177,7 +177,11 @@ const AssetSelectorModal: FC = () => {
 
     if (showRwaFilter && assetCategory === 'rwa') {
       result = rwaAssets
-        .filter(a => rwaSubCategory === 'all' || a.category === rwaSubCategory)
+        .filter(
+          a =>
+            (a.chain === 'ETH' || a.chain === 'BSC') &&
+            (rwaSubCategory === 'all' || a.category === rwaSubCategory)
+        )
         .map(a => {
           const cid = a.chain === 'XLM' ? stellarConfig.chainId : a.chainId!;
           const addr = a.chain === 'XLM' ? a.stellarIssuer : a.address;
