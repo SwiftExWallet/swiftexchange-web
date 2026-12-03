@@ -26,11 +26,17 @@ export function setupEVMListeners(ctx: WalletServiceContext, provider: any): voi
       const session = ctx.sessions.get('evm');
       if (!session) return;
 
-      session.evmAddress = accounts[0];
+      const prevAddress = session.evmAddress;
+      const newAddress = accounts[0];
+      session.evmAddress = newAddress;
 
       ctx.sessions.set('evm', session);
       ctx.saveSession();
       ctx.emitState('evm', 'connected');
+
+      if (prevAddress && newAddress && prevAddress.toLowerCase() !== newAddress.toLowerCase()) {
+        ctx.onAccountChanged?.('evm', newAddress, prevAddress);
+      }
     },
     chainChanged: (chainId: string) => {
       const session = ctx.sessions.get('evm');
@@ -104,8 +110,7 @@ export function setupWalletConnectListeners(
     }
   });
 
-  provider.on('session_delete', (event: any) => {
-    console.log('[WC] SESSION DELETE', event);
+  provider.on('session_delete', () => {
     getBoundTypes().forEach(t => handleDisconnect(ctx, t));
   });
   provider.on('session_expire', () => getBoundTypes().forEach(t => handleDisconnect(ctx, t)));

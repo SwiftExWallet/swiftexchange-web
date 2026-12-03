@@ -317,7 +317,7 @@ export async function connectStellarWalletConnectSingle(
   const connectParams =
     ctx.currentNetwork === 'testnet'
       ? { optionalNamespaces: namespaces, requiredNamespaces: {} }
-      : { namespaces };
+      : { requiredNamespaces: namespaces };
 
   return new Promise((resolve, reject) => {
     let sessionResolved = false;
@@ -339,6 +339,7 @@ export async function connectStellarWalletConnectSingle(
       }
     };
 
+    let settled = false;
     const cleanup = () => {
       ctx.cancelActiveConnection = undefined;
       ctx.modals.delete('stellar');
@@ -355,16 +356,22 @@ export async function connectStellarWalletConnectSingle(
       }
     };
 
-    ctx.cancelActiveConnection = (reason = 'Connection cancelled by user') => {
+    const settleReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
       cleanup();
       modal.closeModal();
-      reject(new Error(reason));
+      reject(err);
+    };
+
+    ctx.cancelActiveConnection = (reason = 'Connection cancelled by user') => {
+      provider.abortPairing?.();
+      settleReject(new Error(reason));
     };
 
     const timeout = setTimeout(() => {
-      cleanup();
-      modal.closeModal();
-      reject(new Error('Connection timeout'));
+      provider.abortPairing?.();
+      settleReject(new Error('Connection timeout'));
     }, CONNECTION_TIMEOUT_MS);
 
     const unsubscribe = modal.subscribeModal(state => {
@@ -384,6 +391,8 @@ export async function connectStellarWalletConnectSingle(
     provider
       .connect(connectParams as any)
       .then((session: any) => {
+        if (settled) return;
+        settled = true;
         sessionResolved = true;
         cleanup();
         modal.closeModal();
@@ -428,9 +437,7 @@ export async function connectStellarWalletConnectSingle(
         resolve(stellarSession);
       })
       .catch((error: any) => {
-        cleanup();
-        modal.closeModal();
-        reject(error);
+        settleReject(error instanceof Error ? error : new Error(String(error)));
       });
   });
 }

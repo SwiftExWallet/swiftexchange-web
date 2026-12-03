@@ -307,7 +307,7 @@ export async function submitApproveAgent(params: SubmitApproveAgentParams): Prom
         'Connection timed out while contacting Aster API. Please check your internet connection.'
       );
     }
-    console.warn(`Fetch to ${url} failed`, error);
+    console.warn(`Fetch to ${baseUrl}/fapi/v3/registerAndApproveAgent failed`, err?.message || '');
     throw new Error(err?.message || 'Network error connecting to Aster API');
   } finally {
     clearTimeout(timeoutId);

@@ -4,6 +4,7 @@ import { getStellarConfig } from '../../config/chains';
 import { WALLET_METADATA_MAP } from '../../constants/Wallet';
 import { setupEVMListeners, setupWalletConnectListeners } from './eventListeners';
 import {
+  destroyProvider,
   discoverStellarExtensions,
   getOrCreateProvider,
   isSafeWalletRedirectUrl,
@@ -347,6 +348,22 @@ export function setupCrossTabSync(ctx: WalletServiceContext): () => void {
     if (e.key !== SESSION_STORAGE_KEY) return;
     if (!e.newValue) {
       // Another tab cleared sessions or logged out
+      for (const modal of ctx.modals.values()) {
+        try {
+          modal?.closeModal?.();
+        } catch {
+          // ignore
+        }
+      }
+      ctx.modals.clear();
+      const seen = new Set<any>();
+      for (const provider of ctx.providers.values()) {
+        if (!provider || seen.has(provider)) continue;
+        seen.add(provider);
+        void destroyProvider(provider);
+      }
+      ctx.providers.clear();
+      ctx.registeredProviders.clear();
       ctx.sessions.clear();
       ctx.emitState('evm', 'disconnected');
       ctx.emitState('stellar', 'disconnected');

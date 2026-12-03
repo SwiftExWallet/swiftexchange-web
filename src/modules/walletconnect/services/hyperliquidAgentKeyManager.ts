@@ -75,12 +75,6 @@ export async function deriveHyperliquidAgentKey(
 
   // 2. Generate or retrieve agent key inside isolated vault (Private key never touches main window)
   const agentAddress = await signerIframeBridge.getOrCreateAgentKey(evmAddress);
-
-  console.groupCollapsed('[hyperliquid] deriveHyperliquidAgentKey');
-  console.log('evmAddress (signer):', evmAddress);
-  console.log('agentAddress (isolated):', agentAddress);
-  console.log('isTestnet:', activeTestnet);
-  console.groupEnd();
   const transport = new HttpTransport({ isTestnet: activeTestnet });
 
   try {
@@ -197,9 +191,6 @@ export async function deriveHyperliquidAgentKey(
       msg || 'Failed to approve Hyperliquid agent key. Please check your wallet signature.'
     );
   }
-
-  console.log('[hyperliquid] Agent key successfully approved.');
-  console.groupEnd();
 
   // Store ONLY public agent address
   localStorage.setItem(getAddrKey(activeTestnet), agentAddress);

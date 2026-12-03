@@ -390,10 +390,6 @@ export function discoverStellarExtensions(): DiscoveredExtension[] {
 // WalletConnect Universal Provider creation / caching
 // ---------------------------------------------------------------------------
 
-async function loadUniversalProvider(): Promise<typeof UniversalProviderType> {
-  return UniversalProviderType;
-}
-
 const pendingProviderInits = new Map<string, Promise<any>>();
 
 /**
@@ -508,8 +504,6 @@ export async function getOrCreateProvider(ctx: WalletServiceContext, key: string
 
   const initPromise = (async () => {
     try {
-      const ProviderClass = await loadUniversalProvider();
-
       const core = new Core({
         projectId: WALLETCONNECT_PROJECT_ID,
         customStoragePrefix: `swiftex_${key}`,
@@ -522,7 +516,7 @@ export async function getOrCreateProvider(ctx: WalletServiceContext, key: string
 
       try {
         const provider = await Promise.race([
-          ProviderClass.init({
+          UniversalProviderType.init({
             projectId: WALLETCONNECT_PROJECT_ID,
             metadata: {
               ...WALLETCONNECT_METADATA,
@@ -573,6 +567,7 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
   if (!provider) return;
   let signRequestSeq = 0;
   const activeSignSeq = new Map<WalletType, number>();
+  const parentCallingDepth = new WeakMap<object, number>();
 
   const wrapMethod = (target: any) => {
     if (!target || typeof target.request !== 'function' || target.request.__isWrapped) return;
@@ -580,62 +575,21 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
 
     target.request = async function (this: any, ...args: any[]) {
       let method = typeof args[0] === 'string' ? args[0] : args[0]?.method;
-      let params = typeof args[0] === 'string' ? args[1] : args[0]?.params;
 
       // Handle WalletConnect client.request format: { topic, chainId, request: { id, method, params } }
       if (!method && args[0]?.request?.method) {
         method = args[0].request.method;
-        params = args[0].request.params;
       }
 
       const networkTag = (ctx.currentNetwork || 'mainnet').toUpperCase();
 
       // ─── Chain Approval / Switch Requests ───────────────────────────────────
       if (CHAIN_APPROVAL_METHODS.includes(method)) {
-        if (method === 'wallet_switchEthereumChain') {
-          const chainIdHex = params?.[0]?.chainId ?? params?.[0] ?? 'unknown';
-          const chainIdDec = chainIdHex !== 'unknown' ? parseInt(chainIdHex, 16) : 'unknown';
-          console.group(
-            `%c[ChainRequest:${networkTag}] 🔗 wallet_switchEthereumChain`,
-            'color: #f59e0b; font-weight: bold;'
-          );
-          console.log('  Chain ID (hex)    :', chainIdHex);
-          console.log('  Chain ID (decimal):', chainIdDec);
-          console.log('  Full params       :', params);
-          console.groupEnd();
-        } else if (method === 'wallet_addEthereumChain') {
-          const chainParams = params?.[0] ?? {};
-          const chainIdHex = chainParams.chainId ?? 'unknown';
-          const chainIdDec = chainIdHex !== 'unknown' ? parseInt(chainIdHex, 16) : 'unknown';
-          console.group(
-            `%c[ChainRequest:${networkTag}] ➕ wallet_addEthereumChain`,
-            'color: #10b981; font-weight: bold;'
-          );
-          console.log('  Chain ID (hex)    :', chainIdHex);
-          console.log('  Chain ID (decimal):', chainIdDec);
-          console.log('  Chain Name        :', chainParams.chainName ?? 'unknown');
-          console.log('  RPC URLs          :', chainParams.rpcUrls ?? []);
-          console.log('  Native Currency   :', chainParams.nativeCurrency ?? {});
-          console.log('  Block Explorer    :', chainParams.blockExplorerUrls ?? []);
-          console.log('  Full params       :', chainParams);
-          console.groupEnd();
-        } else {
-          console.group(
-            `%c[ChainRequest:${networkTag}] 📋 ${method}`,
-            'color: #818cf8; font-weight: bold;'
-          );
-          console.log('  Params:', params);
-          console.groupEnd();
-        }
-
         try {
           const result = await originalRequest.apply(this, args);
-          console.info(`[ChainRequest:${networkTag}] ✓ '${method}' approved by wallet`);
           return result;
         } catch (error: any) {
-          if (isUserRejection(error)) {
-            console.warn(`[ChainRequest:${networkTag}] ✕ User rejected '${method}'`);
-          } else {
+          if (!isUserRejection(error)) {
             console.error(
               `[ChainRequest:${networkTag}] ✕ Error during '${method}':`,
               extractErrorMessage(error)
@@ -678,8 +632,8 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
           `[WalletRequest:${networkTag}] ➔ Dispatching '${method}' on ${chainIdentifier} (${activeSession?.walletId || 'wallet'})`
         );
 
-        if (this.__parentCalling) {
-          this.__parentCalling = false;
+        const depth = parentCallingDepth.get(this) ?? 0;
+        if (depth > 0) {
           return originalRequest.apply(this, args);
         }
 
@@ -711,16 +665,13 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
                 : redirect.universal || redirect.native;
 
               if (href && isSafeWalletRedirectUrl(href)) {
-                console.info(`[WalletRequest:${networkTag}] Directing mobile wallet to: ${href}`);
                 try {
                   window.open(href, '_blank', 'noopener');
                 } catch {
                   window.location.href = href;
                 }
               } else if (href) {
-                console.warn(
-                  `[WalletRequest:${networkTag}] Blocked unsafe mobile redirect URL: ${href}`
-                );
+                console.warn(`[WalletRequest:${networkTag}] Blocked unsafe mobile redirect URL`);
               }
             }
           } catch (e) {
@@ -733,7 +684,10 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
           });
 
           if (provider?.client) {
-            provider.client.__parentCalling = true;
+            parentCallingDepth.set(
+              provider.client,
+              (parentCallingDepth.get(provider.client) ?? 0) + 1
+            );
           }
 
           try {
@@ -764,7 +718,9 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
           throw newErr;
         } finally {
           if (provider?.client) {
-            provider.client.__parentCalling = false;
+            const cur = parentCallingDepth.get(provider.client) ?? 0;
+            if (cur <= 1) parentCallingDepth.delete(provider.client);
+            else parentCallingDepth.set(provider.client, cur - 1);
           }
           if (activeSignSeq.get(signingType) === mySeq) {
             ctx.isSignRequestInFlight.set(signingType, false);
@@ -773,11 +729,6 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
       }
 
       // ─── All Other Requests (eth_chainId, eth_accounts, etc.) ───────────────
-      console.debug(
-        `[WalletRequest:${networkTag}] ○ '${method}'`,
-        params !== undefined ? { params } : ''
-      );
-
       return originalRequest.apply(this, args);
     };
     target.request.__isWrapped = true;

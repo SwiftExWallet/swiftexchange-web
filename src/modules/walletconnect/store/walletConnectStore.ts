@@ -290,6 +290,10 @@ export const useWalletStore = create<WalletState & WalletActions>()(
         const nextWallets = { ...get().connectedWallets, [type]: wallet };
         if (getEffectiveAuthToken()) {
           void usePortfolioStore.getState().fetchAssets(nextWallets, get().network, true);
+        } else if (nextWallets.stellar?.address) {
+          void usePortfolioStore
+            .getState()
+            .fetchAssets({ stellar: nextWallets.stellar }, get().network, true);
         }
       } catch (error: any) {
         set(state => ({
@@ -408,6 +412,10 @@ export const useWalletStore = create<WalletState & WalletActions>()(
         const nextWallets = { ...get().connectedWallets, ...walletUpdates };
         if (getEffectiveAuthToken()) {
           void usePortfolioStore.getState().fetchAssets(nextWallets, get().network, true);
+        } else if (nextWallets.stellar?.address) {
+          void usePortfolioStore
+            .getState()
+            .fetchAssets({ stellar: nextWallets.stellar }, get().network, true);
         }
       } catch (error: any) {
         set(state => ({
@@ -836,6 +844,10 @@ export const useWalletStore = create<WalletState & WalletActions>()(
 
         if (Object.keys(wallets).length > 0 && getEffectiveAuthToken()) {
           void usePortfolioStore.getState().fetchAssets(wallets, get().network, false);
+        } else if (wallets.stellar?.address) {
+          void usePortfolioStore
+            .getState()
+            .fetchAssets({ stellar: wallets.stellar }, get().network, false);
         }
 
         const tryRestoreSwiftExDeviceAuth = (): boolean => {
@@ -896,7 +908,9 @@ export const useWalletStore = create<WalletState & WalletActions>()(
           set({ isAuthenticated: false, authenticatedChain: null, linkedChains: [] });
         }
       } catch {
-        set({ isRestoringSession: false });
+        // ignore — finally ensures flags are reset
+      } finally {
+        set({ isRestoringSession: false, hasRestoredSessions: true });
       }
     },
 
@@ -985,6 +999,9 @@ export const initWalletListener = async () => {
     walletService.onStateChange((type: WalletType, state: ConnectionState) => {
       try {
         if (state === 'disconnected' || state === 'failed') {
+          if (state === 'disconnected' && useWalletStore.getState().isDisconnecting) {
+            return;
+          }
           const disconnectedAddress = useWalletStore.getState().connectedWallets[type]?.address;
 
           useWalletStore.setState(prev => {

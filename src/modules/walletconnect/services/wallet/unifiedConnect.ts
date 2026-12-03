@@ -82,8 +82,10 @@ export async function connectUnified(
         }
       };
 
+      let settled = false;
       const cleanup = () => {
         ctx.cancelActiveConnection = undefined;
+        ctx.modals.delete('unified');
         clearTimeout(timeout);
         unsubscribe();
         try {
@@ -97,19 +99,25 @@ export async function connectUnified(
         }
       };
 
-      ctx.cancelActiveConnection = (reason = 'Connection cancelled by user') => {
+      const settleReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
         cleanup();
         modal!.closeModal();
-        reject(new Error(reason));
+        reject(err);
+      };
+
+      ctx.cancelActiveConnection = (reason = 'Connection cancelled by user') => {
+        provider.abortPairing?.();
+        settleReject(new Error(reason));
       };
 
       const timeout = setTimeout(() => {
         console.warn(
           `[WalletConnect:${networkTag}] Connection timed out after ${CONNECTION_TIMEOUT_MS / 1000}s`
         );
-        cleanup();
-        modal!.closeModal();
-        reject(new Error('Connection timeout'));
+        provider.abortPairing?.();
+        settleReject(new Error('Connection timeout'));
       }, CONNECTION_TIMEOUT_MS);
 
       const unsubscribe = modal!.subscribeModal(state => {
@@ -139,6 +147,8 @@ export async function connectUnified(
       provider
         .connect({ ...namespaces })
         .then((s: any) => {
+          if (settled) return;
+          settled = true;
           sessionResolved = true;
           console.info(
             `[WalletConnect:${networkTag}] ✓ provider.connect() resolved — session established`
@@ -152,9 +162,7 @@ export async function connectUnified(
             `[WalletConnect:${networkTag}] ✕ provider.connect() failed:`,
             err?.message ?? err
           );
-          cleanup();
-          modal!.closeModal();
-          reject(err);
+          settleReject(err instanceof Error ? err : new Error(String(err)));
         });
     });
 
@@ -226,12 +234,19 @@ export async function connectUnified(
       ctx.emitState('stellar', 'idle');
     }
 
-    console.info(`[WalletConnect:${networkTag}] ✓ Unified session established:`, {
+    if (!result.evm && !result.stellar) {
+      try {
+        await provider.disconnect?.();
+      } catch {
+        // ignore
+      }
+      throw new Error('Wallet approved session without any supported EVM or Stellar accounts');
+    }
+
+    console.info(`[WalletConnect:${networkTag}] ✓ Unified session established`, {
       peer: meta.peerName,
-      evm: result.evm ? `${result.evm.evmAddress} (Chain ${result.evm.evmChainId})` : 'none',
-      stellar: result.stellar
-        ? `${result.stellar.stellarAddress} (${result.stellar.stellarChainId})`
-        : 'none',
+      evmChainId: result.evm?.evmChainId ?? 'none',
+      stellarChainId: result.stellar?.stellarChainId ?? 'none',
     });
 
     if (result.evm) {

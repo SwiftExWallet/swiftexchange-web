@@ -147,11 +147,9 @@ export const useEVMWallet = () => {
 
   const connectWallet = useWalletStore(state => state.connectWallet);
   const disconnect = useWalletStore(state => state.disconnect);
-  const isConnected = useWalletStore(state => state.isConnected);
-  const isConnecting = useWalletStore(state => state.isConnecting);
 
-  const connected = useMemo(() => isConnected('evm'), [isConnected]);
-  const connecting = useMemo(() => isConnecting('evm'), [isConnecting]);
+  const connected = Boolean(wallet?.address);
+  const connecting = ['connecting', 'signing', 'deriving'].includes(status?.state ?? '');
 
   const connect = useCallback(
     async (walletId: string) => {
@@ -190,11 +188,9 @@ export const useStellarWallet = () => {
 
   const connectWallet = useWalletStore(state => state.connectWallet);
   const disconnect = useWalletStore(state => state.disconnect);
-  const isConnected = useWalletStore(state => state.isConnected);
-  const isConnecting = useWalletStore(state => state.isConnecting);
 
-  const connected = useMemo(() => isConnected('stellar'), [isConnected]);
-  const connecting = useMemo(() => isConnecting('stellar'), [isConnecting]);
+  const connected = Boolean(wallet?.address);
+  const connecting = ['connecting', 'signing', 'deriving'].includes(status?.state ?? '');
 
   const connect = useCallback(
     async (walletId: string) => {
@@ -232,7 +228,7 @@ export const useIsAnyWalletConnected = () => {
 };
 
 export const useInstalledWallets = () => {
-  return useMemo(() => walletService.getInstalledWallets(), []);
+  return useExtensionDetector().installedWallets;
 };
 
 export const useWalletNetwork = () => {
@@ -271,17 +267,19 @@ export const useWalletModal = () => {
 };
 
 export const useWalletConnectionStatus = (type: WalletType) => {
+  const wallet = useWalletStore(selectConnectedWallet(type));
   const status = useWalletStore(selectConnectionStatus(type));
-  const isConnected = useWalletStore(state => state.isConnected);
-  const isConnecting = useWalletStore(state => state.isConnecting);
+
+  const isConnected = Boolean(wallet?.address);
+  const isConnecting = ['connecting', 'signing', 'deriving'].includes(status?.state ?? '');
 
   return useMemo(
     () => ({
       status: status || { state: 'idle' as const },
-      isConnected: isConnected(type),
-      isConnecting: isConnecting(type),
+      isConnected,
+      isConnecting,
     }),
-    [status, isConnected, isConnecting, type]
+    [status, isConnected, isConnecting]
   );
 };
 
