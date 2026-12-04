@@ -317,7 +317,7 @@ export async function connectStellarWalletConnectSingle(
   const connectParams =
     ctx.currentNetwork === 'testnet'
       ? { optionalNamespaces: namespaces, requiredNamespaces: {} }
-      : { requiredNamespaces: namespaces };
+      : { namespaces };
 
   return new Promise((resolve, reject) => {
     let sessionResolved = false;
