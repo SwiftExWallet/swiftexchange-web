@@ -12,9 +12,6 @@ export class HyperliquidClient implements PerpExchange {
   private readonly orderBookApi: HyperliquidOrderBook;
   private readonly wsClient: HyperliquidWebSocket;
   public readonly signer: HyperliquidSigner;
-  private l2FallbackTimers = new Map<string, ReturnType<typeof setInterval>>();
-  private l2FallbackInFlight = new Set<string>();
-  private l2AbortControllers = new Map<string, AbortController>();
 
   constructor(network: PerpNetwork = 'mainnet') {
     this.network = network;
@@ -30,15 +27,6 @@ export class HyperliquidClient implements PerpExchange {
   }
 
   public async disconnect(): Promise<void> {
-    for (const timer of this.l2FallbackTimers.values()) {
-      clearInterval(timer);
-    }
-    this.l2FallbackTimers.clear();
-    this.l2FallbackInFlight.clear();
-    for (const ctrl of this.l2AbortControllers.values()) {
-      ctrl.abort();
-    }
-    this.l2AbortControllers.clear();
     this.wsClient.disconnect();
   }
 
@@ -57,54 +45,17 @@ export class HyperliquidClient implements PerpExchange {
     _callback?: (ob: OrderBook) => void
   ): Promise<void> {
     const coin = this.extractCoinFromSymbol(symbol);
-    // 1. Subscribe to real-time L2 + BBO WS streams
+    // 1. Subscribe to real-time L2 + BBO WS streams (no REST polling loop)
     this.wsClient.subscribeL2Book(coin);
 
-    // 2. Concurrently fetch instant REST L2 snapshot to eliminate any render delay
+    // 2. Single initial REST L2 snapshot for instant first paint
     this.orderBookApi.getOrderBook(coin).catch(err => {
       console.warn('[HyperliquidClient] HTTP initial L2 snapshot fallback error:', err);
     });
-
-    // 3. Lightweight 1s fallback depth refresh when public l2Book WS is quiet
-    if (!this.l2FallbackTimers.has(coin)) {
-      const timer = setInterval(() => {
-        if (typeof document !== 'undefined' && document.hidden) return;
-        if (this.l2FallbackInFlight.has(coin)) return;
-        const lastWsAt = this.wsClient.getLastL2BookAt(coin);
-        if (Date.now() - lastWsAt < 950) return;
-
-        this.l2FallbackInFlight.add(coin);
-        const ctrl = new AbortController();
-        this.l2AbortControllers.set(coin, ctrl);
-        this.orderBookApi
-          .getOrderBook(coin, ctrl.signal)
-          .catch(() => {
-            // ignore transient fallback errors
-          })
-          .finally(() => {
-            this.l2FallbackInFlight.delete(coin);
-            if (this.l2AbortControllers.get(coin) === ctrl) {
-              this.l2AbortControllers.delete(coin);
-            }
-          });
-      }, 1000);
-      this.l2FallbackTimers.set(coin, timer);
-    }
   }
 
   public async unsubscribeOrderBook(symbol: string): Promise<void> {
     const coin = this.extractCoinFromSymbol(symbol);
-    const timer = this.l2FallbackTimers.get(coin);
-    if (timer !== undefined) {
-      clearInterval(timer);
-      this.l2FallbackTimers.delete(coin);
-    }
-    const ctrl = this.l2AbortControllers.get(coin);
-    if (ctrl) {
-      ctrl.abort();
-      this.l2AbortControllers.delete(coin);
-    }
-    this.l2FallbackInFlight.delete(coin);
     this.wsClient.unsubscribeL2Book(coin);
   }
 
