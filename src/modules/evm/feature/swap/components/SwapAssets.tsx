@@ -1320,6 +1320,12 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                   openAssetSelector(actionType, {
                     defaultNetwork: fromChainId,
                     pairedChainId: toChainId,
+                    ...(rwa.isActive && rwa.side === 'buy' && rwa.activeAsset?.chainId
+                      ? {
+                          forceNetwork: rwa.activeAsset.chainId,
+                          allowedAddresses: payOptionsFor(rwa.activeAsset).map(t => t.address),
+                        }
+                      : {}),
                     onSelect: async (a: any) => {
                       const stellarTargetId = getStellarConfig(currentNetwork).chainId;
                       const targetChainId = isStellar(a.chainId)
@@ -1497,6 +1503,12 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                   openAssetSelector(actionType, {
                     defaultNetwork: toChainId,
                     pairedChainId: fromChainId,
+                    ...(rwa.isActive && rwa.side === 'sell' && rwa.activeAsset?.chainId
+                      ? {
+                          forceNetwork: rwa.activeAsset.chainId,
+                          allowedAddresses: payOptionsFor(rwa.activeAsset).map(t => t.address),
+                        }
+                      : {}),
                     onSelect: (a: any) => {
                       const stellarTargetId = getStellarConfig(currentNetwork).chainId;
                       const targetChainId = isStellar(a.chainId)

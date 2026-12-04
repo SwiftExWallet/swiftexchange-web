@@ -9,6 +9,7 @@ export interface AssetSelectorState {
   forceNetwork: string | number | null;
   pairedChainId: string | number | null;
   showAllStellarAssets: boolean;
+  allowedAddresses: string[] | null;
   onSelect: ((asset: any) => void) | null;
 }
 
@@ -18,6 +19,7 @@ export interface OpenOptions {
   forceNetwork?: string | number;
   pairedChainId?: string | number;
   showAllStellarAssets?: boolean;
+  allowedAddresses?: string[];
 }
 
 export interface AssetSelectorDispatch {
@@ -37,6 +39,7 @@ export const initialAssetSelectorState: AssetSelectorState = {
   forceNetwork: null,
   pairedChainId: null,
   showAllStellarAssets: false,
+  allowedAddresses: null,
   onSelect: null,
 };
 
@@ -53,6 +56,7 @@ export function assetSelectorReducer(
         forceNetwork: action.options?.forceNetwork ?? null,
         pairedChainId: action.options?.pairedChainId ?? null,
         showAllStellarAssets: !!action.options?.showAllStellarAssets,
+        allowedAddresses: action.options?.allowedAddresses ?? null,
         onSelect: action.options?.onSelect ?? null,
       };
     case 'CLOSE':

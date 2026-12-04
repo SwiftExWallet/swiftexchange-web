@@ -48,6 +48,7 @@ const AssetSelectorModal: FC = () => {
     forceNetwork,
     pairedChainId,
     showAllStellarAssets,
+    allowedAddresses,
     onSelect,
     closeAssetSelector,
   } = useAssetSelectorModal();
@@ -173,6 +174,7 @@ const AssetSelectorModal: FC = () => {
     const showRwaFilter =
       rwaVisible &&
       currentNetwork === 'mainnet' &&
+      !allowedAddresses?.length &&
       (effectiveActionType === 'SWAP' || effectiveActionType === 'BRIDGE');
 
     if (showRwaFilter && assetCategory === 'rwa') {
@@ -211,6 +213,11 @@ const AssetSelectorModal: FC = () => {
             balance: bal,
           };
         });
+
+      if (allowedAddresses && allowedAddresses.length > 0) {
+        const allowedSet = new Set(allowedAddresses.map(a => a.toLowerCase()));
+        result = result.filter(a => a.address && allowedSet.has(String(a.address).toLowerCase()));
+      }
 
       if (selectedNetwork !== 'all') {
         result = result.filter(a => String(a.chainId) === String(selectedNetwork));
@@ -489,6 +496,11 @@ const AssetSelectorModal: FC = () => {
       });
     }
 
+    if (allowedAddresses && allowedAddresses.length > 0) {
+      const allowedSet = new Set(allowedAddresses.map(a => a.toLowerCase()));
+      result = result.filter(a => a.address && allowedSet.has(String(a.address).toLowerCase()));
+    }
+
     if (selectedNetwork !== 'all') {
       result = result.filter(
         a =>
@@ -532,6 +544,7 @@ const AssetSelectorModal: FC = () => {
     rwaAssets,
     assetCategory,
     rwaSubCategory,
+    allowedAddresses,
   ]);
 
   const handleSelect = useCallback(
@@ -728,6 +741,7 @@ const AssetSelectorModal: FC = () => {
 
               {rwaVisible &&
                 currentNetwork === 'mainnet' &&
+                !allowedAddresses?.length &&
                 (effectiveActionType === 'SWAP' || effectiveActionType === 'BRIDGE') && (
                   <div className="space-y-2">
                     <div className="flex items-center gap-5 border-b border-divider/60 px-1">
