@@ -6,12 +6,74 @@ import { WebSocketManager } from '../../core/websocket/manager';
 import { HyperliquidMapper } from './mapper';
 
 export class HyperliquidWebSocket extends WebSocketManager {
+  private pendingL2Books = new Map<
+    string,
+    { symbol: string; bids: any[]; asks: any[]; updateId: number }
+  >();
+  private pendingBbo = new Map<
+    string,
+    {
+      symbol: string;
+      bestBid: { price: string; size: string } | null;
+      bestAsk: { price: string; size: string } | null;
+      updateId: number;
+    }
+  >();
+  private lastL2BookAt = new Map<string, number>();
+  private l2RafId: number | null = null;
+
   constructor(url: string = 'wss://api.hyperliquid.xyz/ws') {
     super({
       url,
       pingIntervalMs: 50000,
       reconnectBaseDelayMs: 1000,
     });
+  }
+
+  private clearPendingL2(): void {
+    if (this.l2RafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.l2RafId);
+    }
+    this.l2RafId = null;
+    this.pendingL2Books.clear();
+    this.pendingBbo.clear();
+  }
+
+  private flushPendingBooks = (): void => {
+    this.l2RafId = null;
+    this.pendingL2Books.forEach(book => {
+      orderBookStore.applySnapshot(book.symbol, book.bids, book.asks, book.updateId);
+    });
+    this.pendingL2Books.clear();
+
+    this.pendingBbo.forEach(bbo => {
+      orderBookStore.applyTopOfBook(bbo.symbol, bbo.bestBid, bbo.bestAsk, bbo.updateId);
+    });
+    this.pendingBbo.clear();
+  };
+
+  private scheduleBookFlush(): void {
+    if (typeof requestAnimationFrame === 'function') {
+      if (this.l2RafId === null) {
+        this.l2RafId = requestAnimationFrame(this.flushPendingBooks);
+      }
+    } else {
+      this.flushPendingBooks();
+    }
+  }
+
+  public getLastL2BookAt(coin: string): number {
+    return this.lastL2BookAt.get(coin) ?? 0;
+  }
+
+  public override disconnect(): void {
+    this.clearPendingL2();
+    super.disconnect();
+  }
+
+  protected override handleClose(event: CloseEvent): void {
+    this.clearPendingL2();
+    super.handleClose(event);
   }
 
   protected ping(): void {
@@ -25,6 +87,9 @@ export class HyperliquidWebSocket extends WebSocketManager {
       if (topicId.startsWith('l2Book:')) {
         const coin = topicId.split(':')[1];
         this.send({ method: 'subscribe', subscription: { type: 'l2Book', coin } });
+      } else if (topicId.startsWith('bbo:')) {
+        const coin = topicId.split(':')[1];
+        this.send({ method: 'subscribe', subscription: { type: 'bbo', coin } });
       } else if (topicId.startsWith('trades:')) {
         const coin = topicId.split(':')[1];
         this.send({ method: 'subscribe', subscription: { type: 'trades', coin } });
@@ -41,11 +106,19 @@ export class HyperliquidWebSocket extends WebSocketManager {
   public subscribeL2Book(coin: string): void {
     const topicId = `l2Book:${coin}`;
     this.subscribe(topicId, { method: 'subscribe', subscription: { type: 'l2Book', coin } });
+    this.subscribe(`bbo:${coin}`, { method: 'subscribe', subscription: { type: 'bbo', coin } });
   }
 
   public unsubscribeL2Book(coin: string): void {
     const topicId = `l2Book:${coin}`;
     this.unsubscribe(topicId, { method: 'unsubscribe', subscription: { type: 'l2Book', coin } });
+    this.unsubscribe(`bbo:${coin}`, {
+      method: 'unsubscribe',
+      subscription: { type: 'bbo', coin },
+    });
+    this.lastL2BookAt.delete(coin);
+    this.pendingL2Books.delete(`${coin}-USDC`);
+    this.pendingBbo.delete(`${coin}-USDC`);
   }
 
   public subscribeTrades(coin: string): void {
@@ -97,13 +170,37 @@ export class HyperliquidWebSocket extends WebSocketManager {
       if (data.channel === 'pong') return;
 
       if (data.channel === 'l2Book' && data.data) {
+        if (data.data.coin) {
+          this.lastL2BookAt.set(data.data.coin, Date.now());
+        }
         const mappedBook = HyperliquidMapper.mapOrderBook(data.data);
-        orderBookStore.applySnapshot(
-          mappedBook.symbol,
-          mappedBook.bids,
-          mappedBook.asks,
-          mappedBook.updateId ?? data.data.time ?? 0
-        );
+        const updateId = mappedBook.updateId ?? data.data.time ?? 0;
+        this.pendingL2Books.set(mappedBook.symbol, {
+          symbol: mappedBook.symbol,
+          bids: mappedBook.bids,
+          asks: mappedBook.asks,
+          updateId,
+        });
+        this.scheduleBookFlush();
+      }
+
+      if (data.channel === 'bbo' && data.data) {
+        const { coin, time, bbo } = data.data;
+        if (coin && Array.isArray(bbo)) {
+          const [rawBid, rawAsk] = bbo;
+          const symbol = `${coin}-USDC`;
+          this.pendingBbo.set(symbol, {
+            symbol,
+            bestBid: rawBid?.px
+              ? { price: String(rawBid.px), size: String(rawBid.sz ?? '0') }
+              : null,
+            bestAsk: rawAsk?.px
+              ? { price: String(rawAsk.px), size: String(rawAsk.sz ?? '0') }
+              : null,
+            updateId: Number(time ?? 0),
+          });
+          this.scheduleBookFlush();
+        }
       }
 
       if (data.channel === 'trades' && data.data) {
