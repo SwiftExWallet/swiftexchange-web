@@ -644,6 +644,11 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
           setBridgeTxStatus('idle');
           return;
         }
+        if (quoteSnapshot.source === 'FUSION_PLUS' && quoteSnapshot.data && !quoteSnapshot.error) {
+          setShowFusionScreen(true);
+          setBridgeTxStatus('idle');
+          return;
+        }
         setIsFusionLoading(true);
         try {
           const { get1InchFusionQuote } = await import('../services/fusionOrderService');

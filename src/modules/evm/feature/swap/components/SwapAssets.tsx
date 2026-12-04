@@ -534,7 +534,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const isSameAssetSelected = useMemo(() => {
     return (
       actionType === 'SWAP' &&
-      fromChainId === toChainId &&
+      String(fromChainId) === String(toChainId) &&
       isSameAsset(selectedSellAsset, selectedBuyAsset) &&
       !!selectedSellAsset
     );
@@ -1614,7 +1614,11 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                       <div className="flex flex-col items-end gap-1.5 py-1">
                         <div className="w-32 sm:w-44 h-8 sm:h-9 rounded-xl animate-shimmer-brand" />
                       </div>
-                    ) : currentQuote.data && !currentQuote.error && !isSameAssetSelected ? (
+                    ) : currentQuote.data &&
+                      (!currentQuote.error ||
+                        currentQuote.error === 'Trustline required' ||
+                        currentQuote.error === 'Account activation required') &&
+                      !isSameAssetSelected ? (
                       <span>{calculatedBuyAmount}</span>
                     ) : (
                       '--'
