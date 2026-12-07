@@ -10,6 +10,7 @@ import type { SwapQuote } from '../types/ammSwap.types';
 import {
   extractHashFromResult,
   extractSignedXdrFromResult,
+  normalizeStellarHash,
   pollHorizonForConfirmation,
 } from '../utils/transactionService';
 import { StellarBaseService } from './StellarBaseService';
@@ -574,9 +575,10 @@ export class SoroswapService {
 
       await notifySign();
 
-      const computedHash = new StellarSDK.Transaction(preparedXdr, this.networkPassphrase)
-        .hash()
-        .toString('hex');
+      const computedHash =
+        normalizeStellarHash(
+          new StellarSDK.Transaction(preparedXdr, this.networkPassphrase).hash()
+        ) || '';
 
       const reqPromise = (async () => {
         try {
@@ -630,9 +632,10 @@ export class SoroswapService {
     } else if (typeof walletProvider?.request === 'function') {
       await notifySign();
 
-      const computedHash = new StellarSDK.Transaction(preparedXdr, this.networkPassphrase)
-        .hash()
-        .toString('hex');
+      const computedHash =
+        normalizeStellarHash(
+          new StellarSDK.Transaction(preparedXdr, this.networkPassphrase).hash()
+        ) || '';
 
       const reqPromise = (async () => {
         try {
@@ -705,10 +708,15 @@ export class SoroswapService {
     try {
       const broadcastRes = await this.broadcastSwap(signedXdr, userAddress);
       const txHash =
-        broadcastRes.hash ||
-        broadcastRes.txHash ||
-        (broadcastRes.result && (broadcastRes.result.hash || broadcastRes.result.id)) ||
-        new StellarSDK.Transaction(signedXdr, this.networkPassphrase).hash().toString('hex');
+        normalizeStellarHash(
+          broadcastRes.hash ||
+            broadcastRes.txHash ||
+            (broadcastRes.result && (broadcastRes.result.hash || broadcastRes.result.id))
+        ) ||
+        normalizeStellarHash(
+          new StellarSDK.Transaction(signedXdr, this.networkPassphrase).hash()
+        ) ||
+        '';
 
       if (userAddress) {
         StellarBaseService.invalidateAccountCache(userAddress, this.networkPassphrase);

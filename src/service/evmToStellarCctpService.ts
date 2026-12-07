@@ -6,25 +6,23 @@ import { fetchApiResponseFromProxy } from './apiService';
 
 export type CctpBridgeDirection = 'EVM_TO_STELLAR' | 'STELLAR_TO_EVM';
 
+export interface CctpEvmNetworkConfig {
+  chainId: number;
+  displayName: string;
+  sourceChainKey: string;
+  explorerUrl: string;
+  rpcUrl: string;
+  circleDomain: number;
+  enabled: boolean;
+}
+
 export interface CctpEvmChainConfig {
   id: string;
   name: string;
   symbol: string;
   logo: string;
-  mainnet: {
-    chainId: number;
-    displayName: string;
-    sourceChainKey: string;
-    explorerUrl: string;
-    rpcUrl: string;
-  };
-  testnet: {
-    chainId: number;
-    displayName: string;
-    sourceChainKey: string;
-    explorerUrl: string;
-    rpcUrl: string;
-  };
+  mainnet: CctpEvmNetworkConfig;
+  testnet: CctpEvmNetworkConfig;
 }
 
 /**
@@ -43,6 +41,8 @@ export const CCTP_SUPPORTED_EVM_CHAINS: CctpEvmChainConfig[] = [
       sourceChainKey: 'ethereum',
       explorerUrl: 'https://etherscan.io',
       rpcUrl: 'https://eth.llamarpc.com',
+      circleDomain: 0,
+      enabled: false,
     },
     testnet: {
       chainId: 11155111,
@@ -50,6 +50,8 @@ export const CCTP_SUPPORTED_EVM_CHAINS: CctpEvmChainConfig[] = [
       sourceChainKey: 'sepolia',
       explorerUrl: 'https://sepolia.etherscan.io',
       rpcUrl: 'https://ethereum-sepolia-rpc.publicnode.com',
+      circleDomain: 0,
+      enabled: true,
     },
   },
   {
@@ -63,6 +65,8 @@ export const CCTP_SUPPORTED_EVM_CHAINS: CctpEvmChainConfig[] = [
       sourceChainKey: 'arbitrum',
       explorerUrl: 'https://arbiscan.io',
       rpcUrl: 'https://arb1.arbitrum.io/rpc',
+      circleDomain: 3,
+      enabled: true,
     },
     testnet: {
       chainId: 421614,
@@ -70,6 +74,8 @@ export const CCTP_SUPPORTED_EVM_CHAINS: CctpEvmChainConfig[] = [
       sourceChainKey: 'arbitrum_sepolia',
       explorerUrl: 'https://sepolia.arbiscan.io',
       rpcUrl: 'https://sepolia-rollup.arbitrum.io/rpc',
+      circleDomain: 3,
+      enabled: true,
     },
   },
   {
@@ -83,6 +89,8 @@ export const CCTP_SUPPORTED_EVM_CHAINS: CctpEvmChainConfig[] = [
       sourceChainKey: 'base',
       explorerUrl: 'https://basescan.org',
       rpcUrl: 'https://mainnet.base.org',
+      circleDomain: 6,
+      enabled: false,
     },
     testnet: {
       chainId: 84532,
@@ -90,6 +98,8 @@ export const CCTP_SUPPORTED_EVM_CHAINS: CctpEvmChainConfig[] = [
       sourceChainKey: 'base_sepolia',
       explorerUrl: 'https://sepolia.basescan.org',
       rpcUrl: 'https://sepolia.base.org',
+      circleDomain: 6,
+      enabled: true,
     },
   },
   {
@@ -103,6 +113,8 @@ export const CCTP_SUPPORTED_EVM_CHAINS: CctpEvmChainConfig[] = [
       sourceChainKey: 'optimism',
       explorerUrl: 'https://optimistic.etherscan.io',
       rpcUrl: 'https://mainnet.optimism.io',
+      circleDomain: 2,
+      enabled: false,
     },
     testnet: {
       chainId: 11155420,
@@ -110,6 +122,8 @@ export const CCTP_SUPPORTED_EVM_CHAINS: CctpEvmChainConfig[] = [
       sourceChainKey: 'optimism_sepolia',
       explorerUrl: 'https://sepolia-optimism.etherscan.io',
       rpcUrl: 'https://sepolia.optimism.io',
+      circleDomain: 2,
+      enabled: true,
     },
   },
   {
@@ -123,6 +137,8 @@ export const CCTP_SUPPORTED_EVM_CHAINS: CctpEvmChainConfig[] = [
       sourceChainKey: 'avalanche',
       explorerUrl: 'https://snowtrace.io',
       rpcUrl: 'https://api.avax.network/ext/bc/C/rpc',
+      circleDomain: 1,
+      enabled: false,
     },
     testnet: {
       chainId: 43113,
@@ -130,9 +146,16 @@ export const CCTP_SUPPORTED_EVM_CHAINS: CctpEvmChainConfig[] = [
       sourceChainKey: 'avalanche_fuji',
       explorerUrl: 'https://testnet.snowtrace.io',
       rpcUrl: 'https://api.avax-test.network/ext/bc/C/rpc',
+      circleDomain: 1,
+      enabled: true,
     },
   },
 ];
+
+export function getEnabledCctpChains(network?: 'mainnet' | 'testnet'): CctpEvmChainConfig[] {
+  const current = network || getCurrentNetwork();
+  return CCTP_SUPPORTED_EVM_CHAINS.filter(c => c[current].enabled);
+}
 
 export interface CctpBridgeQuoteRequest {
   direction?: CctpBridgeDirection;
@@ -339,6 +362,7 @@ export function getCctpChainConfig(
       nativeChainKey: matched.symbol,
       chainId: matched[current].chainId,
       sourceChainKey: matched[current].sourceChainKey,
+      circleDomain: matched[current].circleDomain,
       network: current,
       name: matched.name,
       explorerUrl: matched[current].explorerUrl,
@@ -346,18 +370,16 @@ export function getCctpChainConfig(
     };
   }
 
-  // Default to Ethereum / Sepolia
+  const fallback = getEnabledCctpChains(current)[0] || CCTP_SUPPORTED_EVM_CHAINS[0];
   return {
-    nativeChainKey: 'ETH',
-    chainId: current === 'testnet' ? 11155111 : 1,
-    sourceChainKey: current === 'testnet' ? 'sepolia' : 'ethereum',
+    nativeChainKey: fallback.symbol,
+    chainId: fallback[current].chainId,
+    sourceChainKey: fallback[current].sourceChainKey,
+    circleDomain: fallback[current].circleDomain,
     network: current,
-    name: current === 'testnet' ? 'Sepolia' : 'Ethereum',
-    explorerUrl: current === 'testnet' ? 'https://sepolia.etherscan.io' : 'https://etherscan.io',
-    rpcUrl:
-      current === 'testnet'
-        ? 'https://ethereum-sepolia-rpc.publicnode.com'
-        : 'https://eth.llamarpc.com',
+    name: fallback[current].displayName,
+    explorerUrl: fallback[current].explorerUrl,
+    rpcUrl: fallback[current].rpcUrl,
   };
 }
 
@@ -375,16 +397,25 @@ export async function getCctpBridgeQuote(
   if (!amountVal.valid) throw new Error(amountVal.error);
 
   const isStellarSource = params.direction === 'STELLAR_TO_EVM';
-  const defaultEvmChain = getCurrentNetwork() === 'testnet' ? 'sepolia' : 'ethereum';
+  const defaultEvmChain =
+    getEnabledCctpChains()[0]?.[getCurrentNetwork()].sourceChainKey || 'sepolia';
 
   const payload: Record<string, any> = {
     direction: params.direction || 'EVM_TO_STELLAR',
     evmAddress: evmVal.normalized || params.evmAddress.trim(),
     stellarAddress: params.stellarAddress.trim(),
     amount: params.amount.trim(),
-    sourceChain: params.sourceChain || params.destinationChain || defaultEvmChain,
     fast: isStellarSource ? false : params.fast !== undefined ? params.fast : false,
   };
+
+  if (isStellarSource) {
+    payload.destinationChain =
+      params.destinationChain ||
+      (params.sourceChain && params.sourceChain !== 'stellar' ? params.sourceChain : undefined) ||
+      defaultEvmChain;
+  } else {
+    payload.sourceChain = params.sourceChain || params.destinationChain || defaultEvmChain;
+  }
 
   const res = await fetchApiResponseFromProxy<CctpBridgeQuote>(
     '/bridge/quote',
@@ -410,21 +441,28 @@ export async function createCctpBridge(
   if (!amountVal.valid) throw new Error(amountVal.error);
 
   const isStellarSource = params.direction === 'STELLAR_TO_EVM';
-  const defaultEvmChain = getCurrentNetwork() === 'testnet' ? 'sepolia' : 'ethereum';
+  const defaultEvmChain =
+    getEnabledCctpChains()[0]?.[getCurrentNetwork()].sourceChainKey || 'sepolia';
 
   const payload: Record<string, any> = {
     direction: params.direction || 'EVM_TO_STELLAR',
     evmAddress: evmVal.normalized || params.evmAddress.trim(),
     stellarAddress: params.stellarAddress.trim(),
     amount: params.amount.trim(),
-    sourceChain: params.sourceChain || params.destinationChain || defaultEvmChain,
     fast: isStellarSource ? false : params.fast !== undefined ? params.fast : false,
   };
 
   if (isStellarSource) {
+    payload.destinationChain =
+      params.destinationChain ||
+      (params.sourceChain && params.sourceChain !== 'stellar' ? params.sourceChain : undefined) ||
+      defaultEvmChain;
     payload.idempotencyKey = params.idempotencyKey || generateCctpIdempotencyKey();
-  } else if (params.idempotencyKey) {
-    payload.idempotencyKey = params.idempotencyKey;
+  } else {
+    payload.sourceChain = params.sourceChain || params.destinationChain || defaultEvmChain;
+    if (params.idempotencyKey) {
+      payload.idempotencyKey = params.idempotencyKey;
+    }
   }
 
   const res = await fetchApiResponseFromProxy<CctpBridgeTransfer>('/bridge', 'POST', payload);
@@ -441,37 +479,6 @@ export async function submitCctpSourceTx(
 ): Promise<CctpBridgeTransfer> {
   const res = await fetchApiResponseFromProxy<CctpBridgeTransfer>(
     `/bridge/${transferId}/source-tx`,
-    'POST',
-    {
-      txHash,
-    }
-  );
-  return res.data;
-}
-
-export async function submitCctpApprovalTx(
-  transferId: string,
-  txHash: string
-): Promise<CctpBridgeTransfer> {
-  const res = await fetchApiResponseFromProxy<CctpBridgeTransfer>(
-    `/bridge/${transferId}/approval-tx`,
-    'POST',
-    {
-      txHash,
-    }
-  );
-  return res.data;
-}
-
-/**
- * Informs backend that the destination chain transaction (e.g. Stellar mint) has been broadcasted by the client wallet.
- */
-export async function submitCctpDestinationTx(
-  transferId: string,
-  txHash: string
-): Promise<CctpBridgeTransfer> {
-  const res = await fetchApiResponseFromProxy<CctpBridgeTransfer>(
-    `/bridge/${transferId}/destination-tx`,
     'POST',
     {
       txHash,

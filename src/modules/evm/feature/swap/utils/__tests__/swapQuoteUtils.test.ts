@@ -81,6 +81,18 @@ describe('getCalculatedBuyAmount', () => {
     expect(getCalculatedBuyAmount(params)).toBe('5.0');
   });
 
+  it('returns formatted fusion output for gasless SWAP even when showFusionScreen is false', () => {
+    const params = {
+      ...baseSwapParams,
+      isGasless: true,
+      showFusionScreen: false,
+      activeQuoteSource: 'FUSION_PLUS' as any,
+      activeQuoteData: { toTokenAmount: '10019818511862944' },
+      selectedBuyAsset: ETH_ASSET,
+    };
+    expect(getCalculatedBuyAmount(params)).toBe('0.010019818511862944');
+  });
+
   it('returns formatted fusion_plus output for cross-chain BRIDGE', () => {
     const params = {
       ...baseSwapParams,
@@ -160,6 +172,22 @@ describe('getMinimumReceived', () => {
       selectedBuyAsset: USDC_ASSET,
     };
     expect(getMinimumReceived(params)).toBe('0.99');
+  });
+
+  it('returns preset auctionEndAmount for same-chain SWAP with FUSION_PLUS source', () => {
+    const params = {
+      ...baseParams,
+      actionType: 'SWAP' as const,
+      activeQuoteSource: 'FUSION_PLUS' as any,
+      activeQuoteData: {
+        recommended_preset: 'fast',
+        presets: {
+          fast: { auctionEndAmount: '9938943019303629' },
+        },
+      },
+      selectedBuyAsset: ETH_ASSET,
+    };
+    expect(getMinimumReceived(params)).toBe('0.009938943019303629');
   });
 
   it('returns bridge minAmountOut for BRIDGE with NEAR_INTENT source', () => {

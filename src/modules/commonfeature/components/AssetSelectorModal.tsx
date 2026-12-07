@@ -49,6 +49,8 @@ const AssetSelectorModal: FC = () => {
     pairedChainId,
     showAllStellarAssets,
     allowedAddresses,
+    allowedNetworks,
+    allowedSymbols,
     onSelect,
     closeAssetSelector,
   } = useAssetSelectorModal();
@@ -98,12 +100,14 @@ const AssetSelectorModal: FC = () => {
 
   useEffect(() => {
     if (isOpen) {
-      setSelectedNetwork(forceNetwork || defaultNetwork || 'all');
+      setSelectedNetwork(
+        forceNetwork || defaultNetwork || (allowedNetworks?.length ? allowedNetworks[0] : 'all')
+      );
       setSearchQuery('');
       setAssetCategory('tokens');
       setRwaSubCategory('all');
     }
-  }, [isOpen, defaultNetwork, forceNetwork]);
+  }, [isOpen, defaultNetwork, forceNetwork, allowedNetworks]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
@@ -138,9 +142,14 @@ const AssetSelectorModal: FC = () => {
       } as any,
     ];
 
+    const allowedNetSet = allowedNetworks?.length
+      ? new Set(allowedNetworks.map(id => String(id)))
+      : null;
+
     return allNetworks.filter(net => {
       if (forceNetwork && net.id !== forceNetwork) return false;
-      if (net.id === 'all' && forceNetwork) return false;
+      if (net.id === 'all' && (forceNetwork || allowedNetSet)) return false;
+      if (allowedNetSet && !allowedNetSet.has(String(net.id))) return false;
       if (net.id === 'all') return true;
       // On testnet, always show ALL chains in every action type —
       // testnet EVM chains have swapEnable/bridgeEnable: false to avoid production routing,
@@ -152,10 +161,10 @@ const AssetSelectorModal: FC = () => {
       if (actionType === 'BRIDGE') return net.bridgeEnable;
       return true;
     });
-  }, [currentNetwork, actionType, forceNetwork]);
+  }, [currentNetwork, actionType, forceNetwork, allowedNetworks]);
 
-  const allNetworkOption = networks[0];
-  const chainNetworks = networks.slice(1);
+  const allNetworkOption = networks.find(n => n.id === 'all') || null;
+  const chainNetworks = networks.filter(n => n.id !== 'all');
 
   const effectiveActionType = useMemo(() => {
     if (selectedNetwork === 'all') return actionType;
@@ -175,6 +184,7 @@ const AssetSelectorModal: FC = () => {
       rwaVisible &&
       currentNetwork === 'mainnet' &&
       !allowedAddresses?.length &&
+      !allowedSymbols?.length &&
       (effectiveActionType === 'SWAP' || effectiveActionType === 'BRIDGE');
 
     if (showRwaFilter && assetCategory === 'rwa') {
@@ -501,6 +511,11 @@ const AssetSelectorModal: FC = () => {
       result = result.filter(a => a.address && allowedSet.has(String(a.address).toLowerCase()));
     }
 
+    if (allowedSymbols && allowedSymbols.length > 0) {
+      const allowedSymSet = new Set(allowedSymbols.map(s => s.toUpperCase()));
+      result = result.filter(a => a.symbol && allowedSymSet.has(String(a.symbol).toUpperCase()));
+    }
+
     if (selectedNetwork !== 'all') {
       result = result.filter(
         a =>
@@ -545,6 +560,7 @@ const AssetSelectorModal: FC = () => {
     assetCategory,
     rwaSubCategory,
     allowedAddresses,
+    allowedSymbols,
   ]);
 
   const handleSelect = useCallback(
@@ -742,6 +758,7 @@ const AssetSelectorModal: FC = () => {
               {rwaVisible &&
                 currentNetwork === 'mainnet' &&
                 !allowedAddresses?.length &&
+                !allowedSymbols?.length &&
                 (effectiveActionType === 'SWAP' || effectiveActionType === 'BRIDGE') && (
                   <div className="space-y-2">
                     <div className="flex items-center gap-5 border-b border-divider/60 px-1">
@@ -903,20 +920,22 @@ const AssetSelectorModal: FC = () => {
                 </button>
               </div>
               <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1">
-                <button
-                  type="button"
-                  onClick={() => setSelectedNetwork(allNetworkOption.id)}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-xs font-semibold transition-all ${
-                    selectedNetwork === 'all'
-                      ? 'bg-white/10 text-text-primary'
-                      : 'text-text-secondary hover:text-text-primary hover:bg-white/5'
-                  }`}
-                >
-                  <span>All networks</span>
-                  {selectedNetwork === 'all' && (
-                    <Check size={14} className="shrink-0 text-text-primary" />
-                  )}
-                </button>
+                {allNetworkOption && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedNetwork(allNetworkOption.id)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-xs font-semibold transition-all ${
+                      selectedNetwork === 'all'
+                        ? 'bg-white/10 text-text-primary'
+                        : 'text-text-secondary hover:text-text-primary hover:bg-white/5'
+                    }`}
+                  >
+                    <span>All networks</span>
+                    {selectedNetwork === 'all' && (
+                      <Check size={14} className="shrink-0 text-text-primary" />
+                    )}
+                  </button>
+                )}
                 {chainNetworks
                   .filter(net => assetCategory !== 'rwa' || rwaNetworkIds.has(String(net.id)))
                   .map(net => {

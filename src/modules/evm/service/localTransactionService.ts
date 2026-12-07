@@ -1,4 +1,5 @@
 import { getCurrentNetwork } from '../../../service/apiConfig';
+import { normalizeStellarHash } from '../../stellar/utils/transactionService';
 
 const STORAGE_KEY = 'swiftex_local_transactions';
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -29,6 +30,7 @@ export const addLocalTransaction = (tx: LocalTransaction): void => {
     const filtered = transactions.filter(t => t.hash.toLowerCase() !== tx.hash.toLowerCase());
     const enrichedTx: LocalTransaction = {
       ...tx,
+      hash: normalizeStellarHash(tx.hash) || tx.hash,
       network: tx.network || getCurrentNetwork(),
     };
     filtered.unshift(enrichedTx);
@@ -50,17 +52,22 @@ export const getLocalTransactions = (
     const now = Date.now();
     const activeNetwork = network || getCurrentNetwork();
 
-    const validTransactions = transactions.filter(tx => {
-      const isExpired = now - tx.timestamp >= MAX_AGE_MS;
-      if (isExpired) return false;
+    const validTransactions = transactions
+      .map(tx => {
+        const normalizedHash = normalizeStellarHash(tx.hash);
+        return normalizedHash && normalizedHash !== tx.hash ? { ...tx, hash: normalizedHash } : tx;
+      })
+      .filter(tx => {
+        const isExpired = now - tx.timestamp >= MAX_AGE_MS;
+        if (isExpired) return false;
 
-      const isStellar =
-        tx.chainId === 'stellar' || tx.chainId === 'pubnet' || tx.chainId === 'testnet';
-      if (isStellar && tx.type !== 'bridge' && tx.type !== 'crosschain-swap') {
-        return false;
-      }
-      return true;
-    });
+        const isStellar =
+          tx.chainId === 'stellar' || tx.chainId === 'pubnet' || tx.chainId === 'testnet';
+        if (isStellar && tx.type !== 'bridge' && tx.type !== 'crosschain-swap') {
+          return false;
+        }
+        return true;
+      });
 
     let filteredTransactions = validTransactions;
     if (walletAddresses && walletAddresses.length > 0) {

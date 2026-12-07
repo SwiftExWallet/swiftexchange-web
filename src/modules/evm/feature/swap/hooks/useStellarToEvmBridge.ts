@@ -426,7 +426,9 @@ export function useStellarToEvmBridge({
     if (
       transfer?.attestation ||
       transfer?.status === 'DESTINATION_PENDING' ||
-      transfer?.status === 'COMPLETED'
+      transfer?.status === 'COMPLETED' ||
+      transfer?.status === 'FAILED' ||
+      transfer?.status === 'CANCELLED'
     ) {
       return;
     }
@@ -436,7 +438,7 @@ export function useStellarToEvmBridge({
       currentNetwork === 'testnet'
         ? 'https://iris-api-sandbox.circle.com'
         : 'https://iris-api.circle.com';
-    const irisUrl = `${irisBase}/v2/messages/0?transactionHash=${txHash}`;
+    const irisUrl = `${irisBase}/v2/messages/27?transactionHash=${txHash}`;
 
     const checkIris = async () => {
       try {

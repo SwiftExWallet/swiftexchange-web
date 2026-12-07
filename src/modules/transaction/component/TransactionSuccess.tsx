@@ -1,7 +1,7 @@
 import { CheckCircle2, Copy, ExternalLink } from 'lucide-react';
 
 interface TransactionSuccessProps {
-  txHash?: any;
+  txHash?: string;
   explorerUrl?: string;
   assetType?: 'evm' | 'stellar';
   onCopyHash: (hash: string) => void;

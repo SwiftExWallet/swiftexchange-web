@@ -498,10 +498,32 @@ const EvmTransactionHistory: React.FC = () => {
     ]
   );
 
-  // 12-second TTL auto-refresh controller with screen active and tab visibility detection
+  // Initial / stale fetch when screen mounts or refresh dependencies change
   useEffect(() => {
+    if (document.visibilityState !== 'visible') return;
+    const elapsed = Date.now() - globalLastFetchTime;
+    if (elapsed >= REFRESH_TTL_MS || globalLastFetchTime === 0) {
+      performRefresh(false);
+    }
+  }, [performRefresh]);
+
+  // Poll with setInterval ONLY while there are pending transactions; stop as soon as all settle
+  useEffect(() => {
+    if (!hasPending) return;
+
     let initialTimeout: ReturnType<typeof setTimeout> | null = null;
     let intervalTimer: ReturnType<typeof setInterval> | null = null;
+
+    const clearTimers = () => {
+      if (intervalTimer) {
+        clearInterval(intervalTimer);
+        intervalTimer = null;
+      }
+      if (initialTimeout) {
+        clearTimeout(initialTimeout);
+        initialTimeout = null;
+      }
+    };
 
     const startPolling = () => {
       if (intervalTimer) clearInterval(intervalTimer);
@@ -512,13 +534,15 @@ const EvmTransactionHistory: React.FC = () => {
       }, REFRESH_TTL_MS);
     };
 
-    if (document.visibilityState === 'visible') {
+    const schedulePolling = () => {
+      if (document.visibilityState !== 'visible') return;
       const elapsed = Date.now() - globalLastFetchTime;
       if (elapsed >= REFRESH_TTL_MS || globalLastFetchTime === 0) {
-        performRefresh(false);
+        performRefresh(true);
         startPolling();
       } else {
         const remaining = REFRESH_TTL_MS - elapsed;
+        if (initialTimeout) clearTimeout(initialTimeout);
         initialTimeout = setTimeout(() => {
           if (document.visibilityState === 'visible') {
             performRefresh(true);
@@ -526,44 +550,25 @@ const EvmTransactionHistory: React.FC = () => {
           }
         }, remaining);
       }
-    }
+    };
+
+    schedulePolling();
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        if (intervalTimer) {
-          clearInterval(intervalTimer);
-          intervalTimer = null;
-        }
-        if (initialTimeout) {
-          clearTimeout(initialTimeout);
-          initialTimeout = null;
-        }
+        clearTimers();
       } else if (document.visibilityState === 'visible') {
-        const elapsed = Date.now() - globalLastFetchTime;
-        if (elapsed >= REFRESH_TTL_MS) {
-          performRefresh(true);
-          startPolling();
-        } else {
-          const remaining = REFRESH_TTL_MS - elapsed;
-          if (initialTimeout) clearTimeout(initialTimeout);
-          initialTimeout = setTimeout(() => {
-            if (document.visibilityState === 'visible') {
-              performRefresh(true);
-              startPolling();
-            }
-          }, remaining);
-        }
+        schedulePolling();
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      if (intervalTimer) clearInterval(intervalTimer);
-      if (initialTimeout) clearTimeout(initialTimeout);
+      clearTimers();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [performRefresh]);
+  }, [hasPending, performRefresh]);
 
   const clearTxHashFromUrl = () => {
     setSearchParams(

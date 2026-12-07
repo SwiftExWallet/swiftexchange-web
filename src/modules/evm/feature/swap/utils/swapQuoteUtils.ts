@@ -15,7 +15,6 @@ export function getCalculatedBuyAmount(params: BuyAmountParams): string {
   const {
     actionType,
     isGasless,
-    showFusionScreen,
     selectedBuyAsset,
     activeQuoteSource,
     activeQuoteData,
@@ -33,17 +32,16 @@ export function getCalculatedBuyAmount(params: BuyAmountParams): string {
   const source = activeQuoteSource ? String(activeQuoteSource).toUpperCase() : null;
 
   if (actionType === 'SWAP') {
-    if (
-      isGasless &&
-      (source === 'FUSION_PLUS' || source === 'FUSION' || fusionQuote) &&
-      (showFusionScreen || fusionQuote)
-    ) {
+    if (source === 'FUSION_PLUS' || source === 'FUSION' || (isGasless && fusionQuote)) {
       const fusionData = fusionQuote || data;
       const decimals = selectedBuyAsset?.decimals || 18;
-      return ethers.formatUnits(
-        fusionData.toTokenAmount || fusionData.outputAmount || '0',
-        decimals
-      );
+      const amtRaw =
+        fusionData.toTokenAmount || fusionData.dstTokenAmount || fusionData.outputAmount || '0';
+      try {
+        return ethers.formatUnits(amtRaw, decimals);
+      } catch {
+        return '0.00';
+      }
     }
     if (source === 'STELLAR_SWAP' || source === 'STELLAR') {
       return data?.estimatedOutput || data?.outputAmount || '0.00';
@@ -109,22 +107,23 @@ export function getMinimumReceived(params: MinReceivedParams): string {
 
   const source = activeQuoteSource ? String(activeQuoteSource).toUpperCase() : null;
 
+  if ((source === 'FUSION_PLUS' || source === 'FUSION') && data) {
+    const q = data;
+    const preset = (q.recommended_preset || 'fast') as 'fast' | 'medium' | 'slow';
+    const presetData = q.presets?.[preset];
+    if (presetData?.auctionEndAmount) {
+      const decimals = selectedBuyAsset?.decimals || 18;
+      try {
+        return ethers.formatUnits(presetData.auctionEndAmount, decimals);
+      } catch {
+        return '0.00';
+      }
+    }
+  }
+
   if (actionType === 'BRIDGE') {
     if (source === 'BRIDGE' && data.minimumAmountOut) {
       return data.minimumAmountOut;
-    }
-    if ((source === 'FUSION_PLUS' || source === 'FUSION') && data) {
-      const q = data;
-      const preset = (q.recommended_preset || 'fast') as 'fast' | 'medium' | 'slow';
-      const presetData = q.presets?.[preset];
-      if (presetData) {
-        const decimals = selectedBuyAsset?.decimals || 18;
-        try {
-          return ethers.formatUnits(presetData.auctionEndAmount, decimals);
-        } catch {
-          return '0.00';
-        }
-      }
     }
     if (source === 'NEAR_INTENT' && data) {
       if (data.minAmountOut) {
