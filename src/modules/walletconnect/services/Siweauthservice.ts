@@ -253,14 +253,12 @@ export async function verifySiwe(
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        console.error('[auth] Backend verify error response:', errData);
         throw new Error(
           errData.message || errData.error || 'Signature verification failed on server'
         );
       }
 
       const data = await res.json();
-      console.log('[auth] Backend verify success response:', data);
 
       if (data.valid === false) {
         throw new Error(
@@ -301,7 +299,7 @@ export async function verifySiwe(
       const refreshToken = data.refreshToken || data.data?.refreshToken;
 
       if (!accessToken) {
-        console.warn('[auth] No access token found in response!', data);
+        console.warn('[auth] No access token found in response');
       }
 
       if (options?.address) {
@@ -441,7 +439,7 @@ export async function verifyStellarPayload(
       const refreshToken = data.refreshToken || data.data?.refreshToken;
 
       if (!accessToken) {
-        console.warn('[auth] No access token found in response!', data);
+        console.warn('[auth] No access token found in response');
       }
 
       if (options?.address) {

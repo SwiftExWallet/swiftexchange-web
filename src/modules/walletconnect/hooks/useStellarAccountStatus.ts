@@ -89,6 +89,7 @@ export function useStellarAccountStatus(customAddress?: string): UseStellarAccou
       return;
     }
 
+    setIsActive(null);
     checkStatus(false);
   }, [address, currentNetwork, checkStatus]);
 

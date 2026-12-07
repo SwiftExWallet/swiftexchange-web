@@ -45,6 +45,7 @@ export const WalletListModal: React.FC = () => {
   );
   const [error, setError] = useState<string | null>(null);
   const connectTimeoutRef = useRef<number | null>(null);
+  const errorTimeoutRef = useRef<number | null>(null);
   const { isInstalled, discoveredExtensions } = useExtensionDetector();
 
   const dynamicEvmWallets = useMemo(() => {
@@ -193,6 +194,7 @@ export const WalletListModal: React.FC = () => {
   useEffect(() => {
     return () => {
       if (connectTimeoutRef.current) window.clearTimeout(connectTimeoutRef.current);
+      if (errorTimeoutRef.current) window.clearTimeout(errorTimeoutRef.current);
     };
   }, []);
 
@@ -203,7 +205,15 @@ export const WalletListModal: React.FC = () => {
     }
   }, []);
 
+  const clearErrorTimeout = useCallback(() => {
+    if (errorTimeoutRef.current) {
+      window.clearTimeout(errorTimeoutRef.current);
+      errorTimeoutRef.current = null;
+    }
+  }, []);
+
   const startConnectTimeout = () => {
+    clearConnectTimeout();
     connectTimeoutRef.current = window.setTimeout(() => {
       setConnectingWallet(null);
       setError('Connection timed out. Please try again.');
@@ -211,8 +221,12 @@ export const WalletListModal: React.FC = () => {
   };
 
   const showError = (message: string) => {
+    clearErrorTimeout();
     setError(message);
-    setTimeout(() => setError(null), 5000);
+    errorTimeoutRef.current = window.setTimeout(() => {
+      setError(null);
+      errorTimeoutRef.current = null;
+    }, 5000);
   };
 
   const handleUnifiedConnect = useCallback(async () => {
@@ -356,6 +370,7 @@ export const WalletListModal: React.FC = () => {
     )
       return;
     clearConnectTimeout();
+    clearErrorTimeout();
     setConnectingWallet(null);
     setError(null);
     setViewMode('wallets');
@@ -365,6 +380,7 @@ export const WalletListModal: React.FC = () => {
     activeAgent.deriveState,
     cancelConnection,
     clearConnectTimeout,
+    clearErrorTimeout,
     closeModal,
     connectionStatus.evm?.state,
     disconnectingType,

@@ -98,9 +98,7 @@ export async function connectChainWallet(
       peerRedirect,
     };
 
-    console.info(
-      `[WalletConnect:${networkTag}] ✓ EVM Wallet connected: ${evmAddress} on Chain ${evmChainId}`
-    );
+    console.info(`[WalletConnect:${networkTag}] ✓ EVM Wallet connected on Chain ${evmChainId}`);
 
     ctx.sessions.set(type, session);
     ctx.providers.set(type, provider);
@@ -214,6 +212,7 @@ export async function connectWalletConnectSingle(
       }
     };
 
+    let settled = false;
     const cleanup = () => {
       ctx.cancelActiveConnection = undefined;
       ctx.modals.delete('evm');
@@ -230,17 +229,23 @@ export async function connectWalletConnectSingle(
       }
     };
 
-    ctx.cancelActiveConnection = (reason = 'Connection cancelled by user') => {
+    const settleReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
       cleanup();
       modal.closeModal();
-      reject(new Error(reason));
+      reject(err);
+    };
+
+    ctx.cancelActiveConnection = (reason = 'Connection cancelled by user') => {
+      provider.abortPairing?.();
+      settleReject(new Error(reason));
     };
 
     const timeout = setTimeout(() => {
       console.warn('[WalletConnect:EVM] Connection timed out');
-      cleanup();
-      modal.closeModal();
-      reject(new Error('Connection timeout'));
+      provider.abortPairing?.();
+      settleReject(new Error('Connection timeout'));
     }, CONNECTION_TIMEOUT_MS);
 
     const unsubscribe = modal.subscribeModal(state => {
@@ -266,6 +271,8 @@ export async function connectWalletConnectSingle(
     provider
       .connect(connectParams as any)
       .then((session: any) => {
+        if (settled) return;
+        settled = true;
         sessionResolved = true;
         console.info('[WalletConnect:EVM] ✓ provider.connect() resolved — session established');
         cleanup();
@@ -306,9 +313,7 @@ export async function connectWalletConnectSingle(
       })
       .catch((error: any) => {
         console.error('[WalletConnect:EVM] ✕ provider.connect() failed:', error?.message ?? error);
-        cleanup();
-        modal.closeModal();
-        reject(error);
+        settleReject(error instanceof Error ? error : new Error(String(error)));
       });
   });
 }

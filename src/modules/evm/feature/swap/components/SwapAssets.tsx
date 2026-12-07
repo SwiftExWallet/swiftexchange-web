@@ -80,7 +80,6 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const stellarAddress = stellarWallet?.address || '';
   const currentChainId = evmWallet?.chainId || null;
   const currentNetwork = useWalletStore((state: any) => state.network) as 'mainnet' | 'testnet';
-  const isTestnet = currentNetwork === 'testnet';
 
   const fromChainId = useSwapStore(s => s.fromChainId);
   const setFromChainId = useSwapStore(s => s.setFromChainId);
@@ -123,12 +122,6 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const [crossChainWarning, setCrossChainWarning] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [swapTab, setSwapTab] = useState<'swap' | 'cctp'>('swap');
-
-  useEffect(() => {
-    if (!isTestnet && swapTab === 'cctp') {
-      setSwapTab('swap');
-    }
-  }, [isTestnet, swapTab]);
 
   const rwa = useRwaSwapIntegration({
     fromChainId,
@@ -534,7 +527,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const isSameAssetSelected = useMemo(() => {
     return (
       actionType === 'SWAP' &&
-      fromChainId === toChainId &&
+      String(fromChainId) === String(toChainId) &&
       isSameAsset(selectedSellAsset, selectedBuyAsset) &&
       !!selectedSellAsset
     );
@@ -767,16 +760,18 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
         return;
       }
 
+      const isSellRwa = Boolean(findEvmRwaAsset(fromChainId, sellAssetAddress));
+
       let currentSellInEvm = swapAssets.find(a =>
         sellAssetAddress ? matchesAddress(a, sellAssetAddress) : a.symbol === sellAssetSymbol
       );
 
-      if (!currentSellInEvm) {
+      if (!currentSellInEvm && !isSellRwa) {
         currentSellInEvm = swapAssets.find(a => a.symbol === sellAssetSymbol);
       }
 
       let finalSell = currentSellInEvm;
-      if (!finalSell) {
+      if (!finalSell && !isSellRwa) {
         const nativeAsset = swapAssets.find(a => a.isNative);
         finalSell = nativeAsset || swapAssets[0];
       }
@@ -787,17 +782,18 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
       }
 
       if (fromChainId === toChainId) {
+        const isBuyRwa = Boolean(findEvmRwaAsset(toChainId, buyAssetAddress));
         let currentBuyInEvm = swapAssets.find(a =>
           buyAssetAddress ? matchesAddress(a, buyAssetAddress) : a.symbol === buyAssetSymbol
         );
 
-        if (!currentBuyInEvm) {
+        if (!currentBuyInEvm && !isBuyRwa) {
           currentBuyInEvm = swapAssets.find(a => a.symbol === buyAssetSymbol);
         }
 
         let bestBuy = currentBuyInEvm;
 
-        if (!bestBuy || (finalSell && isSameAsset(finalSell, bestBuy))) {
+        if (!isBuyRwa && (!bestBuy || (finalSell && isSameAsset(finalSell, bestBuy)))) {
           const nativeAsset = swapAssets.find(a => a.isNative);
 
           bestBuy =
@@ -814,6 +810,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
           if (bestBuy.address !== buyAssetAddress) setBuyAssetAddress(bestBuy.address || '');
         }
       } else {
+        const isBuyRwa = Boolean(findEvmRwaAsset(toChainId, buyAssetAddress));
         let destTokens: any[] = [];
         if (isStellar(toChainId)) {
           destTokens = stellarAssets.length > 0 ? stellarAssets : getAssetsForChain(toChainId);
@@ -821,7 +818,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
           destTokens = getTokensForChain(toChainId);
         }
 
-        if (destTokens.length > 0) {
+        if (destTokens.length > 0 && !isBuyRwa) {
           const currentBuyInDest = destTokens.find(a =>
             buyAssetAddress ? matchesAddress(a, buyAssetAddress) : a.symbol === buyAssetSymbol
           );
@@ -1134,45 +1131,39 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
   return (
     <PageLayout
-      title={isTestnet && swapTab === 'cctp' ? 'Circle CCTP Bridge' : 'Token Swap'}
-      subtitle={
-        isTestnet && swapTab === 'cctp'
-          ? 'Native Cross-Chain USDC (EVM ↔ Stellar)'
-          : 'Swap & Bridge'
-      }
+      title={swapTab === 'cctp' ? 'Circle CCTP Bridge' : 'Token Swap'}
+      subtitle={swapTab === 'cctp' ? 'Native Cross-Chain USDC (EVM ↔ Stellar)' : 'Swap & Bridge'}
       onBack={onClose}
       showBackButton={!!onClose}
       maxWidth="lg"
       isBeta
       betaMessage="This feature is in Beta. Please double-check the network and address crypto transactions can't be reversed."
     >
-      {isTestnet && (
-        <div className="flex items-center gap-1.5 p-1 bg-secondary/80 rounded-xl border border-divider/40 w-fit mb-4">
-          <button
-            type="button"
-            onClick={() => setSwapTab('swap')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              swapTab === 'swap' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'
-            }`}
-          >
-            Swap &amp; Bridge
-          </button>
-          <button
-            type="button"
-            onClick={() => setSwapTab('cctp')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-              swapTab === 'cctp' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'
-            }`}
-          >
-            <span>Circle CCTP</span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/20 text-white font-extrabold uppercase">
-              USDC
-            </span>
-          </button>
-        </div>
-      )}
+      <div className="flex items-center gap-1.5 p-1 bg-secondary/80 rounded-xl border border-divider/40 w-fit mb-4">
+        <button
+          type="button"
+          onClick={() => setSwapTab('swap')}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            swapTab === 'swap' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'
+          }`}
+        >
+          Swap &amp; Bridge
+        </button>
+        <button
+          type="button"
+          onClick={() => setSwapTab('cctp')}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+            swapTab === 'cctp' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'
+          }`}
+        >
+          <span>Circle CCTP</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/20 text-white font-extrabold uppercase">
+            USDC
+          </span>
+        </button>
+      </div>
 
-      {isTestnet && swapTab === 'cctp' ? (
+      {swapTab === 'cctp' ? (
         <CctpBridgeComponent
           currentNetwork={currentNetwork}
           onBackToSwap={() => setSwapTab('swap')}
@@ -1316,6 +1307,12 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                   openAssetSelector(actionType, {
                     defaultNetwork: fromChainId,
                     pairedChainId: toChainId,
+                    ...(rwa.isActive && rwa.side === 'buy' && rwa.activeAsset?.chainId
+                      ? {
+                          forceNetwork: rwa.activeAsset.chainId,
+                          allowedAddresses: payOptionsFor(rwa.activeAsset).map(t => t.address),
+                        }
+                      : {}),
                     onSelect: async (a: any) => {
                       const stellarTargetId = getStellarConfig(currentNetwork).chainId;
                       const targetChainId = isStellar(a.chainId)
@@ -1493,6 +1490,12 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                   openAssetSelector(actionType, {
                     defaultNetwork: toChainId,
                     pairedChainId: fromChainId,
+                    ...(rwa.isActive && rwa.side === 'sell' && rwa.activeAsset?.chainId
+                      ? {
+                          forceNetwork: rwa.activeAsset.chainId,
+                          allowedAddresses: payOptionsFor(rwa.activeAsset).map(t => t.address),
+                        }
+                      : {}),
                     onSelect: (a: any) => {
                       const stellarTargetId = getStellarConfig(currentNetwork).chainId;
                       const targetChainId = isStellar(a.chainId)
@@ -1518,6 +1521,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                         if (!curOk && opts[0]) {
                           setSellAssetSymbol(opts[0].symbol);
                           setSellAssetAddress(opts[0].address);
+                          setToChainId(targetChainId);
                           if (String(fromChainId) !== String(targetChainId)) {
                             showToast({
                               type: 'EVM_SWAP',
@@ -1597,7 +1601,11 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                       <div className="flex flex-col items-end gap-1.5 py-1">
                         <div className="w-32 sm:w-44 h-8 sm:h-9 rounded-xl animate-shimmer-brand" />
                       </div>
-                    ) : currentQuote.data && !currentQuote.error && !isSameAssetSelected ? (
+                    ) : currentQuote.data &&
+                      (!currentQuote.error ||
+                        currentQuote.error === 'Trustline required' ||
+                        currentQuote.error === 'Account activation required') &&
+                      !isSameAssetSelected ? (
                       <span>{calculatedBuyAmount}</span>
                     ) : (
                       '--'

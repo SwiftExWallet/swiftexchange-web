@@ -19,6 +19,7 @@ export interface OrderBookState {
   bids: { price: string; size: string }[];
   asks: { price: string; size: string }[];
   lastUpdateId: number;
+  lastSnapshotId?: number;
   isReady: boolean;
   isSyncing: boolean;
 }
@@ -34,6 +35,12 @@ interface OrderbookStoreState {
     symbol: string,
     bids: OrderBookLevel[],
     asks: OrderBookLevel[],
+    lastUpdateId: number
+  ) => void;
+  applyTopOfBook: (
+    symbol: string,
+    bestBid: OrderBookLevel | null,
+    bestAsk: OrderBookLevel | null,
     lastUpdateId: number
   ) => void;
   applyDiff: (
@@ -179,6 +186,19 @@ export const useOrderbookStore = create<OrderbookStoreState>((set, get) => ({
   applySnapshot: (symbol, bids, asks, lastUpdateId) => {
     const state = get();
     const altKey = getAlternateSymbolKey(symbol);
+    const existing = state.books[symbol] || state.books[altKey];
+
+    const prevSnapId = existing?.lastSnapshotId ?? existing?.lastUpdateId ?? 0;
+    if (
+      lastUpdateId > 0 &&
+      existing &&
+      !existing.isSyncing &&
+      prevSnapId > lastUpdateId &&
+      existing.bids.length >= 11 &&
+      existing.asks.length >= 11
+    ) {
+      return;
+    }
 
     let bidMap = state._bidMaps[symbol] || state._bidMaps[altKey];
     let askMap = state._askMaps[symbol] || state._askMaps[altKey];
@@ -203,14 +223,14 @@ export const useOrderbookStore = create<OrderbookStoreState>((set, get) => ({
     const formattedBids = sortedBids(bidMap, 50);
     const formattedAsks = sortedAsks(askMap, 50);
 
-    const existing = state.books[symbol] || state.books[altKey];
     const bookEntry: OrderBookState = {
       symbol,
       bids: formattedBids,
       asks: formattedAsks,
       lastUpdateId,
+      lastSnapshotId: lastUpdateId,
       isReady: true,
-      isSyncing: existing?.isSyncing ?? true,
+      isSyncing: existing?.isSyncing ?? false,
     };
 
     set(s => ({
@@ -222,6 +242,80 @@ export const useOrderbookStore = create<OrderbookStoreState>((set, get) => ({
         [altKey]: { ...bookEntry, symbol: altKey },
       },
     }));
+  },
+
+  applyTopOfBook: (symbol, bestBid, bestAsk, lastUpdateId) => {
+    const state = get();
+    const altKey = getAlternateSymbolKey(symbol);
+    const book = state.books[symbol] || state.books[altKey];
+    if (!book?.isReady || book.isSyncing) return;
+    if (lastUpdateId > 0 && lastUpdateId < book.lastUpdateId) return;
+
+    const bidMap = state._bidMaps[symbol] || state._bidMaps[altKey];
+    const askMap = state._askMaps[symbol] || state._askMaps[altKey];
+    if (!bidMap || !askMap) return;
+
+    if (bestBid) {
+      const bPx = Number(bestBid.price);
+      if (Number.isFinite(bPx) && bPx > 0) {
+        let remaining = 0;
+        for (const k of bidMap.keys()) {
+          if (Number(k) <= bPx) remaining++;
+        }
+        // Never prune a full book down to a partial (<11 row) book — wait for next l2Book snapshot
+        if (remaining < 11) return;
+        for (const k of bidMap.keys()) {
+          if (Number(k) > bPx) bidMap.delete(k);
+        }
+        if (bestBid.size === '0' || parseFloat(bestBid.size) === 0) {
+          bidMap.delete(bestBid.price);
+        } else {
+          bidMap.set(bestBid.price, bestBid.size);
+        }
+      }
+    }
+
+    if (bestAsk) {
+      const aPx = Number(bestAsk.price);
+      if (Number.isFinite(aPx) && aPx > 0) {
+        let remaining = 0;
+        for (const k of askMap.keys()) {
+          if (Number(k) >= aPx) remaining++;
+        }
+        if (remaining < 11) return;
+        for (const k of askMap.keys()) {
+          if (Number(k) < aPx) askMap.delete(k);
+        }
+        if (bestAsk.size === '0' || parseFloat(bestAsk.size) === 0) {
+          askMap.delete(bestAsk.price);
+        } else {
+          askMap.set(bestAsk.price, bestAsk.size);
+        }
+      }
+    }
+
+    if (lastUpdateId > book.lastUpdateId) {
+      book.lastUpdateId = lastUpdateId;
+    }
+
+    if (!isPageVisible) {
+      pendingFlushes.add(symbol);
+      hasBackgroundPending = true;
+      return;
+    }
+
+    pendingFlushes.add(symbol);
+    if (!rafPending) {
+      rafPending = true;
+      requestAnimationFrame(() => {
+        rafPending = false;
+        if (!isPageVisible) return;
+        pendingFlushes.forEach(sym => {
+          get().flushToState(sym);
+        });
+        pendingFlushes.clear();
+      });
+    }
   },
 
   applyDiff: (symbol, bids, asks, u, U, pu) => {
@@ -360,6 +454,7 @@ export const useOrderbookStore = create<OrderbookStoreState>((set, get) => ({
       bids: sortedBids(bidMap, 50),
       asks: sortedAsks(askMap, 50),
       lastUpdateId: currentBook?.lastUpdateId ?? 0,
+      lastSnapshotId: currentBook?.lastSnapshotId,
       isReady: true,
       isSyncing: currentBook?.isSyncing ?? false,
     };
@@ -398,7 +493,11 @@ export const useOrderbookStore = create<OrderbookStoreState>((set, get) => ({
     return state.books[symbol] || state.books[altKey];
   },
 
-  clear: () => set({ books: {}, syncBuffers: {}, _bidMaps: {}, _askMaps: {} }),
+  clear: () => {
+    pendingFlushes.clear();
+    hasBackgroundPending = false;
+    set({ books: {}, syncBuffers: {}, _bidMaps: {}, _askMaps: {} });
+  },
 }));
 
 export const orderBookStore = {
@@ -409,6 +508,12 @@ export const orderBookStore = {
     asks: OrderBookLevel[],
     lastUpdateId: number
   ) => useOrderbookStore.getState().applySnapshot(symbol, bids, asks, lastUpdateId),
+  applyTopOfBook: (
+    symbol: string,
+    bestBid: OrderBookLevel | null,
+    bestAsk: OrderBookLevel | null,
+    lastUpdateId: number
+  ) => useOrderbookStore.getState().applyTopOfBook(symbol, bestBid, bestAsk, lastUpdateId),
   applyDiff: (
     symbol: string,
     bids: OrderBookLevel[],

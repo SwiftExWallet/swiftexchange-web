@@ -27,6 +27,7 @@ export class StellarPortfolioProvider implements IPortfolioProvider {
         const account = await server.loadAccount(stellarAddress);
 
         for (const b of account.balances) {
+          if (b.asset_type === 'liquidity_pool_shares') continue;
           const isNative = b.asset_type === 'native';
           const symbol = 'asset_code' in b ? b.asset_code : 'XLM';
           const issuer = ('asset_issuer' in b ? b.asset_issuer : undefined) ?? undefined;
@@ -132,6 +133,7 @@ export class StellarPortfolioProvider implements IPortfolioProvider {
             const server = new StellarSdk.Horizon.Server(config.horizonUrl);
             const account = await server.loadAccount(stellarAddress);
             for (const b of account.balances) {
+              if (b.asset_type === 'liquidity_pool_shares') continue;
               const isNative = b.asset_type === 'native';
               const symbol = 'asset_code' in b ? b.asset_code : 'XLM';
               const issuer = ('asset_issuer' in b ? b.asset_issuer : undefined) ?? undefined;

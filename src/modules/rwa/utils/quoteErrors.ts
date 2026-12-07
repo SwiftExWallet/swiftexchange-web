@@ -15,10 +15,19 @@ export interface MappedQuoteError {
 }
 
 export const mapQuoteError = (
-  err: { status?: number; message?: string | string[] } | null | undefined
+  err:
+    | {
+        status?: number;
+        code?: string;
+        message?: string | string[];
+        chain?: string;
+      }
+    | null
+    | undefined
 ): MappedQuoteError | null => {
   if (!err) return null;
   const status = Number(err.status) || 0;
+  const code = String(err.code || '').toUpperCase();
   const msg = Array.isArray(err.message) ? err.message.join(' ') : String(err.message || '');
   if (
     status === 451 ||
@@ -54,6 +63,15 @@ export const mapQuoteError = (
   }
   if (has(msg, /amount.*(too (small|low))|min(imum)? (amount|order)/i)) {
     return { code: 'min', text: 'Amount is too small for this asset.' };
+  }
+  if (code === 'PROVIDER_BAD_RESPONSE' || has(msg, /provider rejected/i)) {
+    return {
+      code: 'min',
+      text:
+        err.chain === 'ETH'
+          ? 'Quote unavailable for this amount on Ethereum. Try a larger amount or switch to BNB Chain.'
+          : 'Quote unavailable for this amount or pair right now. Try a larger amount or try again shortly.',
+    };
   }
   if (status === 0)
     return { code: 'network', text: 'Network error — check your connection and try again.' };

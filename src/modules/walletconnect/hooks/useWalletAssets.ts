@@ -30,19 +30,30 @@ export function useWalletAssets(network: string): UseWalletAssetsReturn {
 
   useEffect(() => {
     const hasAuth = isAuthenticated || Boolean(getEffectiveAuthToken());
-    if (hasAuth && (connectedWallets.evm || connectedWallets.stellar)) {
-      fetchAssets(connectedWallets, network);
+    const canFetchEvm = hasAuth && Boolean(connectedWallets.evm?.address);
+    const canFetchStellar = Boolean(connectedWallets.stellar?.address);
+
+    if (canFetchEvm || canFetchStellar) {
+      const walletsToFetch = {
+        ...(canFetchEvm ? { evm: connectedWallets.evm } : {}),
+        ...(canFetchStellar ? { stellar: connectedWallets.stellar } : {}),
+      };
+      fetchAssets(walletsToFetch, network);
     }
 
     const interval = setInterval(() => {
+      const currentWallets = useWalletStore.getState().connectedWallets;
       const hasIntervalAuth =
         useWalletStore.getState().isAuthenticated || Boolean(getEffectiveAuthToken());
-      if (
-        hasIntervalAuth &&
-        document.visibilityState === 'visible' &&
-        (connectedWallets.evm || connectedWallets.stellar)
-      ) {
-        fetchAssets(connectedWallets, network);
+      const canIntervalEvm = hasIntervalAuth && Boolean(currentWallets.evm?.address);
+      const canIntervalStellar = Boolean(currentWallets.stellar?.address);
+
+      if (document.visibilityState === 'visible' && (canIntervalEvm || canIntervalStellar)) {
+        const walletsToFetch = {
+          ...(canIntervalEvm ? { evm: currentWallets.evm } : {}),
+          ...(canIntervalStellar ? { stellar: currentWallets.stellar } : {}),
+        };
+        fetchAssets(walletsToFetch, network);
       }
     }, 30000);
 
@@ -54,8 +65,18 @@ export function useWalletAssets(network: string): UseWalletAssetsReturn {
   }, [storeAssets]);
 
   const refetch = useCallback(async () => {
-    await refreshAssets(connectedWallets, network);
-  }, [connectedWallets, network, refreshAssets]);
+    const hasAuth = isAuthenticated || Boolean(getEffectiveAuthToken());
+    const canFetchEvm = hasAuth && Boolean(connectedWallets.evm?.address);
+    const canFetchStellar = Boolean(connectedWallets.stellar?.address);
+    if (!canFetchEvm && !canFetchStellar) return;
+    await refreshAssets(
+      {
+        ...(canFetchEvm ? { evm: connectedWallets.evm } : {}),
+        ...(canFetchStellar ? { stellar: connectedWallets.stellar } : {}),
+      },
+      network
+    );
+  }, [connectedWallets, isAuthenticated, network, refreshAssets]);
 
   return {
     assets: storeAssets,

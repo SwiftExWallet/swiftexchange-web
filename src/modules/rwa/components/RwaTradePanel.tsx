@@ -107,6 +107,7 @@ export const RwaTradePanel: React.FC<RwaTradePanelProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const routePickedRef = useRef(false);
+  const quoteSeqRef = useRef(0);
 
   const activeAsset = group.byChain[chain] || group.primary;
   const payOpts = payOptionsByChain[chain] || [];
@@ -131,11 +132,14 @@ export const RwaTradePanel: React.FC<RwaTradePanelProps> = ({
     if (group.issuer === 'xstocks') {
       loadXStatuses([group.symbol]).then(() => alive && setPriceTick(t => t + 1));
     }
+    return () => {
+      alive = false;
+    };
+  }, [activeAsset, chain, group.issuer, group.symbol]);
 
-    if (!evmAddress || isStellarOnly)
-      return () => {
-        alive = false;
-      };
+  useEffect(() => {
+    if (!evmAddress || isStellarOnly) return;
+    let alive = true;
     (async () => {
       const nextBals: Partial<Record<RwaChain, Record<string, number>>> = {};
       await Promise.all(
@@ -175,7 +179,8 @@ export const RwaTradePanel: React.FC<RwaTradePanelProps> = ({
     return () => {
       alive = false;
     };
-  }, [evmAddress, evmChains, group, payOptionsByChain, side, activeAsset, chain, isStellarOnly]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [evmAddress, evmChains, group, payOptionsByChain, isStellarOnly]);
 
   useEffect(() => {
     if (!evmAddress || isStellarOnly) return;
@@ -224,29 +229,39 @@ export const RwaTradePanel: React.FC<RwaTradePanelProps> = ({
 
   const quoteWallet = evmAddress || '0x000000000000000000000000000000000000dEaD';
 
-  const fetchQuote = useCallback(async () => {
-    if (!payToken || !amountUnits || ruleCheck.error || isStellarOnly) {
-      setQuoteState({ loading: false, result: null, quotedAt: null });
-      return;
-    }
-    setQuoteState(prev => ({ ...prev, loading: true }));
-    const res = await getRwaQuote({
-      side,
-      asset: activeAsset,
-      payToken,
-      amountUnits,
-      wallet: quoteWallet,
-    });
-    setQuoteState({ loading: false, result: res, quotedAt: res.ok ? Date.now() : null });
-  }, [quoteWallet, payToken, amountUnits, ruleCheck.error, side, activeAsset, isStellarOnly]);
+  const fetchQuote = useCallback(
+    async (signal?: AbortSignal) => {
+      const reqSeq = ++quoteSeqRef.current;
+      if (!payToken || !amountUnits || ruleCheck.error || isStellarOnly) {
+        setQuoteState({ loading: false, result: null, quotedAt: null });
+        return;
+      }
+      setQuoteState(prev => ({ ...prev, loading: true }));
+      const res = await getRwaQuote({
+        side,
+        asset: activeAsset,
+        payToken,
+        amountUnits,
+        wallet: quoteWallet,
+        signal,
+      });
+      if (signal?.aborted || reqSeq !== quoteSeqRef.current) return;
+      setQuoteState({ loading: false, result: res, quotedAt: res.ok ? Date.now() : null });
+    },
+    [quoteWallet, payToken, amountUnits, ruleCheck.error, side, activeAsset, isStellarOnly]
+  );
 
   useEffect(() => {
     if (!amountUnits || ruleCheck.error || isStellarOnly) {
       setQuoteState({ loading: false, result: null, quotedAt: null });
       return;
     }
-    const t = setTimeout(fetchQuote, QUOTE_DEBOUNCE_MS);
-    return () => clearTimeout(t);
+    const controller = new AbortController();
+    const t = setTimeout(() => fetchQuote(controller.signal), QUOTE_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
   }, [amountUnits, ruleCheck.error, fetchQuote, isStellarOnly]);
 
   useEffect(() => {
@@ -591,7 +606,7 @@ export const RwaTradePanel: React.FC<RwaTradePanelProps> = ({
                       }) || '—'}
                       <button
                         type="button"
-                        onClick={fetchQuote}
+                        onClick={() => void fetchQuote()}
                         className="text-muted hover:text-primary"
                         title="Refresh quote"
                       >

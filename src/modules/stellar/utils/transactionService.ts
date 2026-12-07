@@ -44,25 +44,68 @@ export async function submitToHorizon(signedXdr: string, horizonUrl: string): Pr
   return json.hash;
 }
 
+export const STELLAR_HASH_REGEX = /^[0-9a-fA-F]{64}$/;
+
+export function isValidStellarHash(hash?: string): boolean {
+  return typeof hash === 'string' && STELLAR_HASH_REGEX.test(hash.trim());
+}
+
+/**
+ * Normalizes a Stellar transaction hash from Uint8Array, Buffer, comma-separated
+ * byte string ("206,35,38,..."), or hex string into a lowercase 64-char hex string.
+ */
+export function normalizeStellarHash(raw: unknown): string | undefined {
+  if (!raw) return undefined;
+
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    if (STELLAR_HASH_REGEX.test(trimmed)) {
+      return trimmed.toLowerCase();
+    }
+    // Recover from Uint8Array.prototype.toString() ("206,35,38,...")
+    if (/^\d{1,3}(,\d{1,3}){31}$/.test(trimmed)) {
+      const bytes = trimmed.split(',').map(Number);
+      if (bytes.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) {
+        return bytes.map(b => b.toString(16).padStart(2, '0')).join('');
+      }
+    }
+    return trimmed;
+  }
+
+  if (raw instanceof Uint8Array || Array.isArray(raw)) {
+    return Array.from(raw, b => Number(b).toString(16).padStart(2, '0')).join('');
+  }
+
+  if (typeof raw === 'object' && typeof (raw as any).toString === 'function') {
+    const str = (raw as any).toString('hex');
+    if (typeof str === 'string' && str !== '[object Object]') {
+      return normalizeStellarHash(str);
+    }
+  }
+
+  return undefined;
+}
+
 export function extractHashFromResult(res: any, fallbackHash?: string): string | undefined {
   if (!res) return undefined;
   if (typeof res === 'string') {
-    const trimmed = res.trim();
-    return trimmed || undefined;
+    return normalizeStellarHash(res);
   }
   if (typeof res === 'object') {
     const candidate =
-      res.hash ||
-      res.txHash ||
-      res.transactionHash ||
-      res.result?.hash ||
-      res.result?.txHash ||
+      res.hash ??
+      res.txHash ??
+      res.transactionHash ??
+      res.result?.hash ??
+      res.result?.txHash ??
       res.result?.transactionHash;
-    if (typeof candidate === 'string' && candidate.trim()) {
-      return candidate.trim();
+    const normalized = normalizeStellarHash(candidate);
+    if (normalized) {
+      return normalized;
     }
     if ((res.status === 'success' || res.success === true) && fallbackHash) {
-      return fallbackHash;
+      return normalizeStellarHash(fallbackHash);
     }
   }
   return undefined;
@@ -99,14 +142,19 @@ export async function pollHorizonForConfirmation(
   timeoutMs = 60000,
   intervalMs = 2000
 ): Promise<string | null> {
+  const normalizedHash = normalizeStellarHash(txHash);
+  if (!isValidStellarHash(normalizedHash)) {
+    return null;
+  }
+
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
-      const res = await fetch(`${horizonUrl}/transactions/${txHash}`);
+      const res = await fetch(`${horizonUrl}/transactions/${normalizedHash}`);
       if (res.ok) {
         const data = await res.json();
         if (data.successful !== false) {
-          return txHash;
+          return normalizedHash!;
         }
       }
     } catch {
@@ -376,10 +424,8 @@ export const signAndSubmitTransaction = async (
       return { success: true, hash };
     }
 
-    const computedHash = Array.from(
-      new StellarSDK.Transaction(finalXdr, canonicalPassphrase).hash(),
-      b => b.toString(16).padStart(2, '0')
-    ).join('');
+    const computedHash =
+      normalizeStellarHash(new StellarSDK.Transaction(finalXdr, canonicalPassphrase).hash()) || '';
 
     if (provider?.client && provider?.session) {
       const stellarNetwork = config.chainId;

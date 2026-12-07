@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ethers } from 'ethers';
 
+import { isValidStellarHash, normalizeStellarHash } from '../../stellar/utils/transactionService';
 import { WalletType } from '../../walletconnect/constants/Wallet';
 import { useWalletConnect } from '../../walletconnect/hooks/useWalletConnect';
 import { useWalletStore } from '../../walletconnect/store/walletConnectStore';
@@ -79,13 +80,19 @@ export const useLocalTransactions = (): UseLocalTransactionsReturn => {
           providerUpper === 'ONEINCH_FUSION_PLUS' ||
           providerUpper === 'RANGO';
         if (tx.chainId === 'pubnet' || tx.chainId === 'testnet' || tx.chainId === 'stellar') {
-          /* Commented out for now to avoid polling Horizon for Stellar transactions
+          if (tx.status && tx.status !== 'pending') {
+            return { ...tx, status: tx.status };
+          }
+          const normalizedHash = normalizeStellarHash(tx.hash);
+          if (!isValidStellarHash(normalizedHash)) {
+            return { ...tx, status: tx.status || 'success' };
+          }
           try {
-            const horizonBase = currentNetwork === 'mainnet'
-              ? 'https://horizon.stellar.org'
-              : 'https://horizon-testnet.stellar.org';
-            const res = await fetch(`${horizonBase}/transactions/${tx.hash}`);
-
+            const isTestnet = tx.chainId === 'testnet' || currentNetwork === 'testnet';
+            const horizonBase = isTestnet
+              ? 'https://horizon-testnet.stellar.org'
+              : 'https://horizon.stellar.org';
+            const res = await fetch(`${horizonBase}/transactions/${normalizedHash}`);
             if (res.ok) {
               const data = await res.json();
               newStatus = data.successful ? 'success' : 'failed';
@@ -97,8 +104,6 @@ export const useLocalTransactions = (): UseLocalTransactionsReturn => {
             console.error('Stellar polling failed:', e);
             newStatus = 'pending';
           }
-          */
-          return { ...tx, status: tx.status || 'success' };
         } else if (isBypassed) {
           // Skip polling on-chain for UNISWAP/EVMTX/ONEINCH/RANGO; status updates come from the backend.
           // Keeping code for future use.
@@ -246,18 +251,18 @@ export const useLocalTransactions = (): UseLocalTransactionsReturn => {
     loadTransactions();
   }, [loadTransactions]);
 
-  useEffect(() => {
-    const hasPending = transactions.some(
-      tx =>
-        tx.status === 'pending' ||
-        (tx.type === 'bridge' && tx.status !== 'failed' && !tx.destinationHash)
-    );
+  const hasPendingToPoll = transactions.some(
+    tx =>
+      tx.status === 'pending' ||
+      (tx.type === 'bridge' && tx.status !== 'failed' && !tx.destinationHash)
+  );
 
-    if (hasPending && !intervalRef.current) {
+  useEffect(() => {
+    if (hasPendingToPoll && !intervalRef.current) {
       intervalRef.current = setInterval(() => {
         loadTransactions();
       }, REFRESH_INTERVAL);
-    } else if (!hasPending && intervalRef.current) {
+    } else if (!hasPendingToPoll && intervalRef.current) {
       clearInterval(intervalRef.current);
       intervalRef.current = null;
     }
@@ -268,7 +273,7 @@ export const useLocalTransactions = (): UseLocalTransactionsReturn => {
         intervalRef.current = null;
       }
     };
-  }, [transactions, loadTransactions]);
+  }, [hasPendingToPoll, loadTransactions]);
 
   const hasPendingTransactions = transactions.some(tx => tx.status === 'pending');
 

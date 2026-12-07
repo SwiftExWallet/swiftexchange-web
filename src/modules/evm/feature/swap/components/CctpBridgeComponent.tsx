@@ -4,16 +4,18 @@ import {
   ArrowUpDown,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   ExternalLink,
   Info,
-  Layers,
   Loader2,
   RefreshCw,
+  X,
   Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useAssetSelectorModal } from '../../../../commonfeature/components/useAssetSelectorModal';
 import { WalletType } from '../../../../walletconnect/constants/Wallet';
 import { useWalletAssets } from '../../../../walletconnect/hooks/useWalletAssets';
 import { useWalletConnect } from '../../../../walletconnect/hooks/useWalletConnect';
@@ -32,6 +34,7 @@ interface CctpBridgeComponentProps {
 
 export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ currentNetwork }) => {
   const { connectedWallets, getProvider, openModal } = useWalletConnect();
+  const { openAssetSelector } = useAssetSelectorModal();
   const evmWallet = connectedWallets[WalletType.EVM];
   const stellarWallet = connectedWallets[WalletType.STELLAR];
 
@@ -92,7 +95,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
   });
 
   const selectedChainId = selectedEvmChain[currentNetwork].chainId;
-  const nativeGasSymbol = selectedEvmChain.symbol;
+  const nativeGasSymbol = isAvax ? 'AVAX' : 'ETH';
 
   useEffect(() => {
     hasFetchedRef.current = false;
@@ -150,8 +153,12 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
   const sourceNativeSymbol = direction === 'EVM_TO_STELLAR' ? nativeGasSymbol : 'XLM';
   const isBalanceLoading =
     assetsLoading || assetsRefreshing || isRefreshingBalance || !hasFetchedRef.current;
+  const minGasThreshold =
+    direction === 'EVM_TO_STELLAR' && ['arbitrum', 'base', 'optimism'].includes(selectedEvmChain.id)
+      ? 0.00005
+      : 0.001;
   const hasLowGas =
-    !isBalanceLoading && sourceNativeBalance !== null && sourceNativeBalance < 0.001;
+    !isBalanceLoading && sourceNativeBalance !== null && sourceNativeBalance < minGasThreshold;
 
   const handleCopy = (text: string, field: string) => {
     navigator.clipboard.writeText(text);
@@ -193,7 +200,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
     number: number;
     title: string;
     description: string;
-    status: 'completed' | 'active' | 'pending';
+    status: 'completed' | 'active' | 'failed' | 'cancelled' | 'pending';
     statusLabel: string;
     txHash?: string | null;
     txUrl?: string | null;
@@ -206,10 +213,17 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
   const verticalSteps = useMemo<TimelineStep[]>(() => {
     if (!transfer) return [];
 
+    const terminalState: 'failed' | 'cancelled' | null =
+      status === 'FAILED' ? 'failed' : status === 'CANCELLED' ? 'cancelled' : null;
+    const errLower = (error || transfer.error || '').toLowerCase();
+    const isApprovalError =
+      errLower.includes('approv') || transfer.signingRequest?.purpose === 'APPROVAL';
+
     if (direction === 'EVM_TO_STELLAR') {
-      // Step 1: Approval
       const isApproveDone = Boolean(
         transfer.approvalTxHash ||
+        transfer.sourceTxHash ||
+        transfer.attestation ||
         [
           'BRIDGE_SIGNATURE_REQUIRED',
           'SOURCE_PENDING',
@@ -221,13 +235,20 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
       );
       const isApproveAction = status === 'APPROVAL_SIGNATURE_REQUIRED' && !transfer.approvalTxHash;
       const isApprovePending = status === 'APPROVAL_PENDING';
-      const step1Status: 'completed' | 'active' | 'pending' = isApproveDone
+      const isStep1Terminal = Boolean(
+        terminalState &&
+        !isApproveDone &&
+        !transfer.sourceTxHash &&
+        (isApprovalError || !transfer.approvalTxHash)
+      );
+      const step1Status: TimelineStep['status'] = isApproveDone
         ? 'completed'
-        : isApproveAction || isApprovePending
-          ? 'active'
-          : 'pending';
+        : isStep1Terminal && terminalState
+          ? terminalState
+          : isApproveAction || isApprovePending
+            ? 'active'
+            : 'pending';
 
-      // Step 2: Deposit
       const isDepositDone = Boolean(
         transfer.attestation ||
         [
@@ -235,42 +256,63 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           'STELLAR_SIGNATURE_REQUIRED',
           'DESTINATION_PENDING',
           'COMPLETED',
-        ].includes(status)
+        ].includes(status) ||
+        (Boolean(transfer.sourceTxHash) && !terminalState)
       );
       const isDepositAction = status === 'BRIDGE_SIGNATURE_REQUIRED' && !transfer.sourceTxHash;
       const isDepositPending =
         Boolean(transfer.sourceTxHash && !transfer.attestation && status === 'SOURCE_PENDING') ||
         (status === 'BRIDGE_SIGNATURE_REQUIRED' && Boolean(transfer.sourceTxHash));
-      const step2Status: 'completed' | 'active' | 'pending' = isDepositDone
-        ? 'completed'
-        : isDepositAction || isDepositPending || Boolean(transfer.sourceTxHash)
-          ? 'active'
-          : 'pending';
+      const isStep2Terminal = Boolean(
+        terminalState &&
+        !isStep1Terminal &&
+        !transfer.attestation &&
+        !transfer.destinationTxHash &&
+        (!transfer.sourceTxHash ||
+          errLower.includes('revert') ||
+          errLower.includes('deposit') ||
+          errLower.includes('burn'))
+      );
+      const step2Status: TimelineStep['status'] =
+        isDepositDone || (Boolean(transfer.sourceTxHash) && !isStep2Terminal && terminalState)
+          ? 'completed'
+          : isStep2Terminal && terminalState
+            ? terminalState
+            : isDepositAction || isDepositPending || Boolean(transfer.sourceTxHash)
+              ? 'active'
+              : 'pending';
 
-      // Step 3: Attestation
       const isAttestationDone = Boolean(
         transfer.attestation ||
         ['STELLAR_SIGNATURE_REQUIRED', 'DESTINATION_PENDING', 'COMPLETED'].includes(status)
       );
       const isAttestationPending =
         !isAttestationDone &&
+        !terminalState &&
         (status === 'ATTESTATION_PENDING' ||
           (Boolean(transfer.sourceTxHash) && !transfer.attestation));
-      const step3Status: 'completed' | 'active' | 'pending' = isAttestationDone
+      const isStep3Terminal = Boolean(
+        terminalState && !isStep1Terminal && !isStep2Terminal && !isAttestationDone
+      );
+      const step3Status: TimelineStep['status'] = isAttestationDone
         ? 'completed'
-        : isAttestationPending
-          ? 'active'
-          : 'pending';
+        : isStep3Terminal && terminalState
+          ? terminalState
+          : isAttestationPending
+            ? 'active'
+            : 'pending';
 
-      // Step 4: Mint
       const isMintDone = status === 'COMPLETED' || Boolean(transfer.destinationTxHash);
       const isMintAction = status === 'STELLAR_SIGNATURE_REQUIRED' && !transfer.destinationTxHash;
       const isMintPending = status === 'DESTINATION_PENDING';
-      const step4Status: 'completed' | 'active' | 'pending' = isMintDone
+      const isStep4Terminal = Boolean(terminalState && !isMintDone && isAttestationDone);
+      const step4Status: TimelineStep['status'] = isMintDone
         ? 'completed'
-        : isMintAction || isMintPending
-          ? 'active'
-          : 'pending';
+        : isStep4Terminal && terminalState
+          ? terminalState
+          : isMintAction || isMintPending
+            ? 'active'
+            : 'pending';
 
       return [
         {
@@ -281,11 +323,15 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           status: step1Status,
           statusLabel: isApproveDone
             ? 'Approved'
-            : isApproveAction
-              ? 'Action Required'
-              : isApprovePending
-                ? 'Confirming...'
-                : 'Pending',
+            : step1Status === 'failed'
+              ? 'Failed'
+              : step1Status === 'cancelled'
+                ? 'Cancelled'
+                : isApproveAction
+                  ? 'Action Required'
+                  : isApprovePending
+                    ? 'Confirming...'
+                    : 'Pending',
           txHash: transfer.approvalTxHash,
           txUrl: transfer.approvalTxHash ? `${evmExplorerUrl}/tx/${transfer.approvalTxHash}` : null,
           requiresAction: isApproveAction,
@@ -298,13 +344,18 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           title: 'Deposit & Burn USDC',
           description: `Burn USDC on ${selectedChainDisplayName} via Circle CCTP contract`,
           status: step2Status,
-          statusLabel: isDepositDone
-            ? 'Burn Confirmed'
-            : isDepositAction
-              ? 'Action Required'
-              : Boolean(transfer.sourceTxHash) || isDepositPending
-                ? 'Confirming On-Chain...'
-                : 'Pending',
+          statusLabel:
+            step2Status === 'completed'
+              ? 'Burn Confirmed'
+              : step2Status === 'failed'
+                ? 'Failed'
+                : step2Status === 'cancelled'
+                  ? 'Cancelled'
+                  : isDepositAction
+                    ? 'Action Required'
+                    : Boolean(transfer.sourceTxHash) || isDepositPending
+                      ? 'Confirming On-Chain...'
+                      : 'Pending',
           txHash: transfer.sourceTxHash,
           txUrl: transfer.sourceTxHash ? `${evmExplorerUrl}/tx/${transfer.sourceTxHash}` : null,
           requiresAction: isDepositAction,
@@ -319,9 +370,13 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           status: step3Status,
           statusLabel: isAttestationDone
             ? 'Attestation Verified'
-            : isAttestationPending
-              ? 'Verifying (~1-2 min)...'
-              : 'Pending',
+            : step3Status === 'failed'
+              ? 'Failed'
+              : step3Status === 'cancelled'
+                ? 'Cancelled'
+                : isAttestationPending
+                  ? 'Verifying (~1-2 min)...'
+                  : 'Pending',
           extraNote: transfer.attestation
             ? `Proof: ${transfer.attestation.slice(0, 10)}...${transfer.attestation.slice(-6)}`
             : null,
@@ -334,11 +389,15 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           status: step4Status,
           statusLabel: isMintDone
             ? 'Mint Completed'
-            : isMintAction
-              ? 'Action Required'
-              : isMintPending
-                ? 'Submitting to Stellar...'
-                : 'Pending',
+            : step4Status === 'failed'
+              ? 'Failed'
+              : step4Status === 'cancelled'
+                ? 'Cancelled'
+                : isMintAction
+                  ? 'Action Required'
+                  : isMintPending
+                    ? 'Submitting to Stellar...'
+                    : 'Pending',
           txHash: transfer.destinationTxHash,
           txUrl: transfer.destinationTxHash
             ? `${stellarExplorerBase}/${transfer.destinationTxHash}`
@@ -349,10 +408,11 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
         },
       ];
     } else {
-      // STELLAR_TO_EVM
-      // Step 1: Stellar Approval
       const isApproveDone = Boolean(
         transfer.approvalTxHash ||
+        transfer.forwarded ||
+        transfer.sourceTxHash ||
+        transfer.attestation ||
         [
           'BURN_SIGNATURE_REQUIRED',
           'BRIDGE_SIGNATURE_REQUIRED',
@@ -364,21 +424,24 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
       );
       const isApproveAction = status === 'APPROVAL_SIGNATURE_REQUIRED' && !transfer.approvalTxHash;
       const isApprovePending = status === 'APPROVAL_PENDING';
-      const step1Status: 'completed' | 'active' | 'pending' = isApproveDone
+      const isStep1Terminal = Boolean(terminalState && !isApproveDone);
+      const step1Status: TimelineStep['status'] = isApproveDone
         ? 'completed'
-        : isApproveAction || isApprovePending
-          ? 'active'
-          : 'pending';
+        : isStep1Terminal && terminalState
+          ? terminalState
+          : isApproveAction || isApprovePending
+            ? 'active'
+            : 'pending';
 
-      // Step 2: Stellar Burn
       const isBurnDone = Boolean(
-        transfer.sourceTxHash ||
+        transfer.attestation ||
         [
           'ATTESTATION_PENDING',
           'MINT_SIGNATURE_REQUIRED',
           'DESTINATION_PENDING',
           'COMPLETED',
-        ].includes(status)
+        ].includes(status) ||
+        (Boolean(transfer.sourceTxHash) && !terminalState)
       );
       const isBurnAction =
         !transfer.sourceTxHash &&
@@ -388,36 +451,52 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           'STELLAR_SIGNATURE_REQUIRED',
         ].includes(status) ||
           (status === 'APPROVAL_SIGNATURE_REQUIRED' && Boolean(transfer.approvalTxHash)));
-      const step2Status: 'completed' | 'active' | 'pending' = isBurnDone
-        ? 'completed'
-        : isBurnAction || (Boolean(transfer.sourceTxHash) && !transfer.attestation)
-          ? 'active'
-          : 'pending';
+      const isStep2Terminal = Boolean(
+        terminalState &&
+        !isStep1Terminal &&
+        !transfer.attestation &&
+        !transfer.destinationTxHash &&
+        (!transfer.sourceTxHash ||
+          errLower.includes('revert') ||
+          errLower.includes('burn') ||
+          errLower.includes('rejected'))
+      );
+      const step2Status: TimelineStep['status'] =
+        isBurnDone || (Boolean(transfer.sourceTxHash) && !isStep2Terminal && terminalState)
+          ? 'completed'
+          : isStep2Terminal && terminalState
+            ? terminalState
+            : isBurnAction || (Boolean(transfer.sourceTxHash) && !transfer.attestation)
+              ? 'active'
+              : 'pending';
 
-      // Step 3: Attestation
       const isAttestDone = Boolean(
         transfer.attestation ||
         ['MINT_SIGNATURE_REQUIRED', 'DESTINATION_PENDING', 'COMPLETED'].includes(status)
       );
-      const isAttestPending = !isAttestDone && status === 'ATTESTATION_PENDING';
-      const step3Status: 'completed' | 'active' | 'pending' = isAttestDone
+      const isAttestPending = !isAttestDone && !terminalState && status === 'ATTESTATION_PENDING';
+      const isStep3Terminal = Boolean(
+        terminalState && !isStep1Terminal && !isStep2Terminal && !isAttestDone
+      );
+      const step3Status: TimelineStep['status'] = isAttestDone
         ? 'completed'
-        : isAttestPending
-          ? 'active'
-          : 'pending';
+        : isStep3Terminal && terminalState
+          ? terminalState
+          : isAttestPending
+            ? 'active'
+            : 'pending';
 
-      // Step 4: EVM Mint
       const isMintDone = status === 'COMPLETED' || Boolean(transfer.destinationTxHash);
-      const isMintAction =
-        !isMintDone &&
-        (status === 'MINT_SIGNATURE_REQUIRED' ||
-          (status === 'DESTINATION_PENDING' && !transfer.destinationTxHash));
-      const isMintPending = status === 'DESTINATION_PENDING' && Boolean(transfer.destinationTxHash);
-      const step4Status: 'completed' | 'active' | 'pending' = isMintDone
+      const isMintAction = status === 'MINT_SIGNATURE_REQUIRED' && !transfer.destinationTxHash;
+      const isMintPending = status === 'DESTINATION_PENDING';
+      const isStep4Terminal = Boolean(terminalState && !isMintDone && isAttestDone);
+      const step4Status: TimelineStep['status'] = isMintDone
         ? 'completed'
-        : isMintAction || isMintPending
-          ? 'active'
-          : 'pending';
+        : isStep4Terminal && terminalState
+          ? terminalState
+          : isMintAction || isMintPending
+            ? 'active'
+            : 'pending';
 
       return [
         {
@@ -428,11 +507,15 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           status: step1Status,
           statusLabel: isApproveDone
             ? 'Approved'
-            : isApproveAction
-              ? 'Action Required'
-              : isApprovePending
-                ? 'Confirming on Stellar...'
-                : 'Pending',
+            : step1Status === 'failed'
+              ? 'Failed'
+              : step1Status === 'cancelled'
+                ? 'Cancelled'
+                : isApproveAction
+                  ? 'Action Required'
+                  : isApprovePending
+                    ? 'Confirming on Stellar...'
+                    : 'Pending',
           txHash: transfer.approvalTxHash,
           txUrl: transfer.approvalTxHash
             ? `${stellarExplorerBase}/${transfer.approvalTxHash}`
@@ -447,13 +530,18 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           title: 'Burn USDC on Stellar',
           description: 'Initiate CCTP transfer on Stellar network via Circle TokenMessenger',
           status: step2Status,
-          statusLabel: isBurnDone
-            ? 'Burn Confirmed'
-            : isBurnAction
-              ? 'Action Required'
-              : transfer.sourceTxHash
-                ? 'Confirming On-Chain...'
-                : 'Pending',
+          statusLabel:
+            step2Status === 'completed'
+              ? 'Burn Confirmed'
+              : step2Status === 'failed'
+                ? 'Failed'
+                : step2Status === 'cancelled'
+                  ? 'Cancelled'
+                  : isBurnAction
+                    ? 'Action Required'
+                    : transfer.sourceTxHash
+                      ? 'Confirming On-Chain...'
+                      : 'Pending',
           txHash: transfer.sourceTxHash,
           txUrl: transfer.sourceTxHash ? `${stellarExplorerBase}/${transfer.sourceTxHash}` : null,
           requiresAction: isBurnAction,
@@ -471,9 +559,13 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           status: step3Status,
           statusLabel: isAttestDone
             ? 'Attestation Verified'
-            : isAttestPending
-              ? 'Verifying...'
-              : 'Pending',
+            : step3Status === 'failed'
+              ? 'Failed'
+              : step3Status === 'cancelled'
+                ? 'Cancelled'
+                : isAttestPending
+                  ? 'Verifying...'
+                  : 'Pending',
           extraNote: transfer.attestation
             ? `Proof: ${transfer.attestation.slice(0, 10)}...${transfer.attestation.slice(-6)}`
             : null,
@@ -486,11 +578,15 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           status: step4Status,
           statusLabel: isMintDone
             ? 'Mint Completed'
-            : isMintAction
-              ? 'Action Required'
-              : isMintPending
-                ? 'Submitting to EVM...'
-                : 'Pending',
+            : step4Status === 'failed'
+              ? 'Failed'
+              : step4Status === 'cancelled'
+                ? 'Cancelled'
+                : isMintAction
+                  ? 'Action Required'
+                  : isMintPending
+                    ? 'Submitting to EVM...'
+                    : 'Pending',
           txHash: transfer.destinationTxHash,
           txUrl: transfer.destinationTxHash
             ? `${evmExplorerUrl}/tx/${transfer.destinationTxHash}`
@@ -509,91 +605,42 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
     evmExplorerUrl,
     stellarExplorerBase,
     stellarAddress,
+    error,
     retrySignature,
   ]);
 
-  const sortedSupportedChains = useMemo(() => {
-    return [...supportedEvmChains].sort((a, b) => {
-      if (a.id === selectedEvmChain.id) return -1;
-      if (b.id === selectedEvmChain.id) return 1;
-      return 0;
+  const allowedCctpNetworks = useMemo(() => {
+    return supportedEvmChains
+      .filter(
+        c => direction === 'EVM_TO_STELLAR' || currentNetwork === 'mainnet' || c.id === 'ethereum'
+      )
+      .map(c => c[currentNetwork].chainId);
+  }, [supportedEvmChains, direction, currentNetwork]);
+
+  const openEvmChainSelector = useCallback(() => {
+    if (transfer) return;
+    openAssetSelector('BRIDGE', {
+      defaultNetwork: selectedChainId,
+      allowedNetworks: allowedCctpNetworks,
+      allowedSymbols: ['USDC'],
+      onSelect: (asset: any) => {
+        if (asset?.chainId) {
+          setSelectedEvmChainId(Number(asset.chainId));
+          setQuote(null);
+        }
+      },
     });
-  }, [supportedEvmChains, selectedEvmChain.id]);
+  }, [
+    transfer,
+    openAssetSelector,
+    selectedChainId,
+    allowedCctpNetworks,
+    setSelectedEvmChainId,
+    setQuote,
+  ]);
 
   return (
     <div className="mx-auto w-full max-w-full overflow-hidden space-y-3 font-sans">
-      {/* EVM Chain Selection Bar */}
-      <div className="bg-secondary/40 backdrop-blur-sm rounded-2xl p-2.5 sm:p-3 border border-divider/40 space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <span className="text-[11px] font-bold text-muted uppercase tracking-wider flex items-center gap-1.5">
-            <Layers size={13} className="text-brand shrink-0" />
-            {isEvmSource ? 'Select Source EVM Chain' : 'Select Destination EVM Chain'}
-          </span>
-          {!isEvmSource && (
-            <span className="text-[10px] text-amber-400 font-semibold bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
-              {currentNetwork === 'testnet' ? 'Sepolia only' : 'Ethereum only'}
-            </span>
-          )}
-        </div>
-        <div className="relative -mx-1 px-1">
-          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar scroll-smooth py-1 px-0.5">
-            {sortedSupportedChains.map(chain => {
-              const isSupportedForDirection = isEvmSource || chain.id === 'ethereum';
-              const isSelected = chain.id === selectedEvmChain.id;
-              const chainDisplayName = chain[currentNetwork]?.displayName || chain.symbol;
-              const isChainAvax = chain.id === 'avalanche' || chain.symbol === 'AVAX';
-
-              return (
-                <button
-                  key={chain.id}
-                  type="button"
-                  onClick={() => {
-                    if (transfer || !isSupportedForDirection) return;
-                    setSelectedEvmChainId(chain[currentNetwork].chainId);
-                    setQuote(null);
-                  }}
-                  disabled={Boolean(transfer) || !isSupportedForDirection}
-                  className={`shrink-0 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs whitespace-nowrap transition-all duration-200 relative ${
-                    isSelected
-                      ? 'bg-brand text-white shadow-md shadow-brand/20 font-bold scale-[1.02] ring-1 ring-brand/50'
-                      : isSupportedForDirection
-                        ? 'bg-secondary/80 border border-divider/40 text-muted hover:text-primary hover:bg-secondary font-semibold active:scale-[0.98]'
-                        : 'bg-secondary/30 border border-divider/20 text-muted/30 cursor-not-allowed opacity-40'
-                  } ${transfer ? 'opacity-50 cursor-not-allowed' : ''}`}
-                  title={
-                    !isSupportedForDirection
-                      ? `Stellar to EVM is currently supported for ${currentNetwork === 'testnet' ? 'Sepolia' : 'Ethereum'} only`
-                      : chain.name
-                  }
-                >
-                  <img
-                    src={chain.logo}
-                    alt={chain.name}
-                    className={`w-4 h-4 rounded-full object-contain shrink-0 ${!isSupportedForDirection ? 'opacity-30 grayscale' : ''}`}
-                    onError={e => {
-                      (e.target as HTMLElement).style.display = 'none';
-                    }}
-                  />
-                  <span>{chainDisplayName}</span>
-                  {isSelected && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-white shrink-0 shadow-sm animate-pulse" />
-                  )}
-                  {isChainAvax && (
-                    <span
-                      className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider ${
-                        isSelected ? 'bg-white/20 text-white' : 'bg-amber-500/20 text-amber-300'
-                      }`}
-                    >
-                      Std
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
       {/* Avalanche Informational Alert Banner (Clean & Non-Crowded) */}
       {isAvax && (
         <div className="flex items-center gap-2 p-2.5 sm:p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-200 text-xs animate-fade-in">
@@ -642,32 +689,66 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
             </div>
 
             <div className="flex items-center gap-3 sm:gap-4">
-              {/* Token Selector Pill matching native swap UI */}
-              <div
-                className="flex items-center gap-2 bg-secondary rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 relative group flex-[0_0_auto] min-w-0"
-                style={{ width: 'clamp(120px, 32vw, 160px)' }}
-              >
-                <div className="relative min-w-[36px] sm:min-w-[40px]">
-                  <img
-                    src={USDC_LOGO}
-                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-tertiary object-cover shadow-sm"
-                    alt="USDC"
+              {isEvmSource ? (
+                <button
+                  type="button"
+                  onClick={openEvmChainSelector}
+                  disabled={Boolean(transfer)}
+                  className="flex items-center gap-2 bg-secondary rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 hover:bg-hover active:scale-[0.98] transition-all relative group flex-[0_0_auto] min-w-0 disabled:opacity-60 disabled:cursor-not-allowed"
+                  style={{ width: 'clamp(120px, 32vw, 160px)' }}
+                >
+                  <div className="relative min-w-[36px] sm:min-w-[40px]">
+                    <img
+                      src={USDC_LOGO}
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-tertiary object-cover shadow-sm"
+                      alt="USDC"
+                    />
+                    <img
+                      src={selectedEvmChain.logo}
+                      className="absolute -bottom-1 -right-1 w-4 h-4 sm:w-4.5 sm:h-4.5 rounded-full border-2 border-secondary bg-secondary object-contain"
+                      alt={selectedChainDisplayName}
+                    />
+                  </div>
+                  <div className="flex flex-col items-start pr-1 min-w-0 overflow-hidden">
+                    <span className="font-bold text-[13px] sm:text-[15px] leading-tight truncate w-full text-primary">
+                      USDC
+                    </span>
+                    <span className="text-[8px] sm:text-[9px] text-muted font-bold tracking-tight truncate w-full uppercase">
+                      {selectedChainDisplayName}
+                    </span>
+                  </div>
+                  <ChevronDown
+                    size={13}
+                    className="text-muted group-hover:text-primary transition-all ml-auto flex-shrink-0"
                   />
-                  <img
-                    src={isEvmSource ? selectedEvmChain.logo : STELLAR_LOGO}
-                    className="absolute -bottom-1 -right-1 w-4 h-4 sm:w-4.5 sm:h-4.5 rounded-full border-2 border-secondary bg-secondary object-contain"
-                    alt={isEvmSource ? selectedChainDisplayName : 'Stellar'}
-                  />
+                </button>
+              ) : (
+                <div
+                  className="flex items-center gap-2 bg-secondary rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 relative group flex-[0_0_auto] min-w-0"
+                  style={{ width: 'clamp(120px, 32vw, 160px)' }}
+                >
+                  <div className="relative min-w-[36px] sm:min-w-[40px]">
+                    <img
+                      src={USDC_LOGO}
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-tertiary object-cover shadow-sm"
+                      alt="USDC"
+                    />
+                    <img
+                      src={STELLAR_LOGO}
+                      className="absolute -bottom-1 -right-1 w-4 h-4 sm:w-4.5 sm:h-4.5 rounded-full border-2 border-secondary bg-secondary object-contain"
+                      alt="Stellar"
+                    />
+                  </div>
+                  <div className="flex flex-col items-start pr-1 min-w-0 overflow-hidden">
+                    <span className="font-bold text-[13px] sm:text-[15px] leading-tight truncate w-full text-primary">
+                      USDC
+                    </span>
+                    <span className="text-[8px] sm:text-[9px] text-muted font-bold tracking-tight truncate w-full uppercase">
+                      STELLAR
+                    </span>
+                  </div>
                 </div>
-                <div className="flex flex-col items-start pr-1 min-w-0 overflow-hidden">
-                  <span className="font-bold text-[13px] sm:text-[15px] leading-tight truncate w-full text-primary">
-                    USDC
-                  </span>
-                  <span className="text-[8px] sm:text-[9px] text-muted font-bold tracking-tight truncate w-full uppercase">
-                    {isEvmSource ? selectedChainDisplayName : 'STELLAR'}
-                  </span>
-                </div>
-              </div>
+              )}
 
               {/* Amount Input */}
               <div className="flex-1 w-0 min-w-0">
@@ -795,44 +876,74 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
               <label className="text-xs font-black uppercase tracking-[0.15em] text-muted opacity-90">
                 You Receive
               </label>
-              <span className="text-[10px] font-bold text-muted">
-                {!isEvmSource
-                  ? quote?.estimatedTime
-                    ? String(quote.estimatedTime)
-                    : '~50s – 1m'
-                  : isAvax
-                    ? 'Standard Finality (~15-20m)'
-                    : '⚡ Fast Transfer (~1-2m)'}
-              </span>
+              {quote?.estimatedTime && (
+                <span className="text-[10px] font-bold text-muted">
+                  {String(quote.estimatedTime)}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-3 sm:gap-4">
-              {/* Token Selector Pill matching native swap UI */}
-              <div
-                className="flex items-center gap-2 bg-secondary rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 relative group flex-[0_0_auto] min-w-0"
-                style={{ width: 'clamp(120px, 32vw, 160px)' }}
-              >
-                <div className="relative min-w-[36px] sm:min-w-[40px]">
-                  <img
-                    src={USDC_LOGO}
-                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-tertiary object-cover shadow-sm"
-                    alt="USDC"
+              {!isEvmSource ? (
+                <button
+                  type="button"
+                  onClick={openEvmChainSelector}
+                  disabled={Boolean(transfer)}
+                  className="flex items-center gap-2 bg-secondary rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 hover:bg-hover active:scale-[0.98] transition-all relative group flex-[0_0_auto] min-w-0 disabled:opacity-60 disabled:cursor-not-allowed"
+                  style={{ width: 'clamp(120px, 32vw, 160px)' }}
+                >
+                  <div className="relative min-w-[36px] sm:min-w-[40px]">
+                    <img
+                      src={USDC_LOGO}
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-tertiary object-cover shadow-sm"
+                      alt="USDC"
+                    />
+                    <img
+                      src={selectedEvmChain.logo}
+                      className="absolute -bottom-1 -right-1 w-4 h-4 sm:w-4.5 sm:h-4.5 rounded-full border-2 border-secondary bg-secondary object-contain"
+                      alt={selectedChainDisplayName}
+                    />
+                  </div>
+                  <div className="flex flex-col items-start pr-1 min-w-0 overflow-hidden">
+                    <span className="font-bold text-[13px] sm:text-[15px] leading-tight truncate w-full text-primary">
+                      USDC
+                    </span>
+                    <span className="text-[8px] sm:text-[9px] text-muted font-bold tracking-tight truncate w-full uppercase">
+                      {selectedChainDisplayName}
+                    </span>
+                  </div>
+                  <ChevronDown
+                    size={13}
+                    className="text-muted group-hover:text-primary transition-all ml-auto flex-shrink-0"
                   />
-                  <img
-                    src={!isEvmSource ? selectedEvmChain.logo : STELLAR_LOGO}
-                    className="absolute -bottom-1 -right-1 w-4 h-4 sm:w-4.5 sm:h-4.5 rounded-full border-2 border-secondary bg-secondary object-contain"
-                    alt={!isEvmSource ? selectedChainDisplayName : 'Stellar'}
-                  />
+                </button>
+              ) : (
+                <div
+                  className="flex items-center gap-2 bg-secondary rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 relative group flex-[0_0_auto] min-w-0"
+                  style={{ width: 'clamp(120px, 32vw, 160px)' }}
+                >
+                  <div className="relative min-w-[36px] sm:min-w-[40px]">
+                    <img
+                      src={USDC_LOGO}
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-tertiary object-cover shadow-sm"
+                      alt="USDC"
+                    />
+                    <img
+                      src={STELLAR_LOGO}
+                      className="absolute -bottom-1 -right-1 w-4 h-4 sm:w-4.5 sm:h-4.5 rounded-full border-2 border-secondary bg-secondary object-contain"
+                      alt="Stellar"
+                    />
+                  </div>
+                  <div className="flex flex-col items-start pr-1 min-w-0 overflow-hidden">
+                    <span className="font-bold text-[13px] sm:text-[15px] leading-tight truncate w-full text-primary">
+                      USDC
+                    </span>
+                    <span className="text-[8px] sm:text-[9px] text-muted font-bold tracking-tight truncate w-full uppercase">
+                      STELLAR
+                    </span>
+                  </div>
                 </div>
-                <div className="flex flex-col items-start pr-1 min-w-0 overflow-hidden">
-                  <span className="font-bold text-[13px] sm:text-[15px] leading-tight truncate w-full text-primary">
-                    USDC
-                  </span>
-                  <span className="text-[8px] sm:text-[9px] text-muted font-bold tracking-tight truncate w-full uppercase">
-                    {!isEvmSource ? selectedChainDisplayName : 'STELLAR'}
-                  </span>
-                </div>
-              </div>
+              )}
 
               {/* Output Display */}
               <div className="flex-1 w-0 min-w-0 flex flex-col items-end">
@@ -852,20 +963,14 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                       </div>
                     ) : quote ? (
                       <span>{quote.minimumReceived}</span>
-                    ) : amount && parseFloat(amount) > 0 ? (
-                      <span>{(parseFloat(amount) * 0.995).toFixed(4)}</span>
                     ) : (
                       '0.00'
                     )}
                   </div>
                 </div>
-                {amount && parseFloat(amount) > 0 && (
+                {quote && parseFloat(quote.minimumReceived) > 0 && (
                   <div className="text-[11px] font-bold text-muted/60 mt-1">
-                    ≈ $
-                    {quote
-                      ? parseFloat(quote.minimumReceived).toFixed(2)
-                      : (parseFloat(amount) * 0.995).toFixed(2)}{' '}
-                    USD
+                    ≈ ${parseFloat(quote.minimumReceived).toFixed(2)} USD
                   </div>
                 )}
               </div>
@@ -934,24 +1039,16 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                 </span>
               </div>
 
-              <div className="flex items-center justify-between py-2 border-b border-white/5">
-                <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                  Transfer Time
-                </span>
-                <span
-                  className={`text-[11px] font-bold ${
-                    !isEvmSource ? 'text-primary' : isAvax ? 'text-amber-400' : 'text-emerald-400'
-                  }`}
-                >
-                  {!isEvmSource
-                    ? quote?.estimatedTime
-                      ? String(quote.estimatedTime)
-                      : '~50s – 1m'
-                    : isAvax
-                      ? 'Standard Finality (~15-20m)'
-                      : '⚡ Fast Transfer (~1-2m)'}
-                </span>
-              </div>
+              {quote?.estimatedTime && (
+                <div className="flex items-center justify-between py-2 border-b border-white/5">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-muted">
+                    Transfer Time
+                  </span>
+                  <span className="text-[11px] font-bold text-primary">
+                    {String(quote.estimatedTime)}
+                  </span>
+                </div>
+              )}
 
               {quote && (
                 <>
@@ -968,7 +1065,9 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                     <span className="text-[10px] font-black uppercase tracking-widest text-muted">
                       Circle Network Fee
                     </span>
-                    <span className="text-[11px] font-bold text-primary">{quote.maxFee} USDC</span>
+                    <span className="text-[11px] font-bold text-primary">
+                      {Number(quote.forwardFee) > 0 ? quote.forwardFee : quote.maxFee} USDC
+                    </span>
                   </div>
 
                   <div className="flex items-center justify-between py-2">
@@ -999,18 +1098,19 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
 
           {/* ACTION BUTTON */}
           <div className="pt-3">
-            {!quote ? (
+            {!evmAddress || !stellarAddress ? (
+              <button
+                type="button"
+                onClick={() => openModal?.()}
+                className="w-full py-4 px-4 rounded-2xl bg-brand text-white font-bold text-sm hover:opacity-95 active:scale-[0.99] transition-all flex items-center justify-center gap-2 shadow-lg shadow-brand/20"
+              >
+                <span>{!evmAddress ? 'Connect EVM Wallet' : 'Connect Stellar Wallet'}</span>
+              </button>
+            ) : !quote ? (
               <button
                 type="button"
                 onClick={() => getQuote()}
-                disabled={
-                  loading ||
-                  isFetchingQuote ||
-                  !amount ||
-                  parseFloat(amount) <= 0 ||
-                  !evmAddress ||
-                  !stellarAddress
-                }
+                disabled={loading || isFetchingQuote || !amount || parseFloat(amount) <= 0}
                 className="w-full py-4 px-4 rounded-2xl bg-brand text-white font-bold text-sm hover:opacity-95 active:scale-[0.99] disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 shadow-lg shadow-brand/20"
               >
                 {isFetchingQuote ? (
@@ -1020,8 +1120,6 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                   </>
                 ) : !amount || parseFloat(amount) <= 0 ? (
                   <span>Enter USDC Amount</span>
-                ) : !evmAddress || !stellarAddress ? (
-                  <span>Connect Both Wallets to Bridge</span>
                 ) : (
                   <span>Get Bridge Quote</span>
                 )}
@@ -1116,87 +1214,103 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
             </span>
           </div>
 
-          {/* Vertical Modern Step Timeline */}
-          <div className="space-y-3 py-1">
+          <div className="space-y-2.5 py-1">
             {verticalSteps.map((step, idx) => {
               const isLast = idx === verticalSteps.length - 1;
               const isCompleted = step.status === 'completed';
               const isActive = step.status === 'active';
+              const isFailed = step.status === 'failed';
+              const isCancelled = step.status === 'cancelled';
 
               return (
-                <div key={step.id} className="relative flex gap-3.5">
-                  {/* Left Vertical Node & Track */}
+                <div key={step.id} className="relative flex gap-3">
                   <div className="flex flex-col items-center">
-                    <div className="relative flex items-center justify-center">
-                      {isActive && (
-                        <span
-                          className={`absolute -inset-1 rounded-full ${
-                            step.requiresAction ? 'bg-amber-500/30' : 'bg-brand/30'
-                          } animate-ping opacity-75`}
-                        />
+                    <div
+                      className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold transition-colors shrink-0 ${
+                        isCompleted
+                          ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-400'
+                          : isFailed
+                            ? 'bg-red-500/15 border border-red-500/40 text-red-400'
+                            : isCancelled
+                              ? 'bg-amber-500/15 border border-amber-500/40 text-amber-400'
+                              : isActive
+                                ? step.requiresAction
+                                  ? 'bg-amber-500/15 border border-amber-500/50 text-amber-400'
+                                  : 'bg-brand/15 border border-brand/50 text-brand'
+                                : 'bg-secondary border border-divider/50 text-muted/60'
+                      }`}
+                    >
+                      {isCompleted ? (
+                        <Check size={13} className="stroke-[2.5]" />
+                      ) : isFailed || isCancelled ? (
+                        <X size={13} className="stroke-[2.5]" />
+                      ) : isActive && !step.requiresAction ? (
+                        <Loader2 size={12} className="animate-spin text-brand" />
+                      ) : (
+                        <span>{step.number}</span>
                       )}
-                      <div
-                        className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all duration-300 shrink-0 z-10 ${
-                          isCompleted
-                            ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-400 shadow-sm shadow-emerald-500/20'
-                            : isActive
-                              ? step.requiresAction
-                                ? 'bg-amber-500/20 border border-amber-500/60 text-amber-400 ring-2 ring-amber-500/30 shadow-md shadow-amber-500/20'
-                                : 'bg-brand/20 border border-brand/60 text-brand ring-2 ring-brand/30 shadow-md shadow-brand/20'
-                              : 'bg-secondary border border-divider/40 text-muted/50'
-                        }`}
-                      >
-                        {isCompleted ? (
-                          <Check size={14} className="stroke-[3]" />
-                        ) : isActive && !step.requiresAction ? (
-                          <Loader2 size={13} className="animate-spin text-brand" />
-                        ) : (
-                          <span>{step.number}</span>
-                        )}
-                      </div>
                     </div>
                     {!isLast && (
                       <div
-                        className={`w-0.5 flex-1 my-1 transition-all duration-500 ${
+                        className={`w-px flex-1 my-1 transition-colors ${
                           isCompleted
-                            ? 'bg-emerald-500/50 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
-                            : isActive
-                              ? 'bg-gradient-to-b from-brand/50 to-divider/30 animate-pulse'
-                              : 'bg-divider/30'
+                            ? 'bg-emerald-500/40'
+                            : isFailed
+                              ? 'bg-red-500/30'
+                              : isCancelled
+                                ? 'bg-amber-500/30'
+                                : isActive
+                                  ? 'bg-brand/40'
+                                  : 'bg-divider/30'
                         }`}
                       />
                     )}
                   </div>
 
-                  {/* Step Card */}
                   <div
-                    className={`flex-1 rounded-xl p-3 border transition-all duration-300 ${
-                      isActive
-                        ? step.requiresAction
-                          ? 'bg-gradient-to-r from-amber-500/10 via-secondary/95 to-secondary/90 border-amber-500/40 shadow-md shadow-amber-500/5 ring-1 ring-amber-500/20'
-                          : 'bg-gradient-to-r from-brand/10 via-secondary/95 to-secondary/90 border-brand/40 shadow-md shadow-brand/5 ring-1 ring-brand/20'
-                        : isCompleted
-                          ? 'bg-secondary/70 border-emerald-500/20'
-                          : 'bg-secondary/30 border-divider/20 opacity-60'
+                    className={`flex-1 rounded-xl p-3 border transition-colors ${
+                      isFailed
+                        ? 'bg-red-500/5 border-red-500/30'
+                        : isCancelled
+                          ? 'bg-amber-500/5 border-amber-500/30'
+                          : isActive
+                            ? step.requiresAction
+                              ? 'bg-secondary border-amber-500/40'
+                              : 'bg-secondary border-brand/40'
+                            : isCompleted
+                              ? 'bg-secondary/60 border-divider/40'
+                              : 'bg-secondary/30 border-divider/25 opacity-60'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <h4
-                        className={`text-xs font-bold ${
-                          isActive ? 'text-primary' : isCompleted ? 'text-primary/90' : 'text-muted'
+                        className={`text-xs font-semibold ${
+                          isFailed
+                            ? 'text-red-400'
+                            : isCancelled
+                              ? 'text-amber-400'
+                              : isActive
+                                ? 'text-primary'
+                                : isCompleted
+                                  ? 'text-primary/90'
+                                  : 'text-muted'
                         }`}
                       >
                         {step.title}
                       </h4>
                       <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                        className={`text-[10px] font-medium px-2 py-0.5 rounded-md shrink-0 ${
                           isCompleted
-                            ? 'bg-emerald-500/15 text-emerald-400'
-                            : isActive
-                              ? step.requiresAction
-                                ? 'bg-amber-500/15 text-amber-400 animate-pulse'
-                                : 'bg-brand/15 text-brand'
-                              : 'bg-secondary text-muted/60'
+                            ? 'bg-emerald-500/10 text-emerald-400'
+                            : isFailed
+                              ? 'bg-red-500/10 text-red-400'
+                              : isCancelled
+                                ? 'bg-amber-500/10 text-amber-400'
+                                : isActive
+                                  ? step.requiresAction
+                                    ? 'bg-amber-500/10 text-amber-400'
+                                    : 'bg-brand/10 text-brand'
+                                  : 'bg-secondary text-muted/60'
                         }`}
                       >
                         {step.statusLabel}
@@ -1254,9 +1368,8 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                           type="button"
                           onClick={step.onAction}
                           disabled={isSigning}
-                          className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-brand to-brand/90 hover:from-brand/95 hover:to-brand text-white font-bold text-xs hover:opacity-95 active:scale-[0.99] disabled:opacity-50 transition-all flex items-center justify-center gap-2 shadow-md shadow-brand/25 relative overflow-hidden group"
+                          className="w-full py-2.5 px-3 rounded-lg bg-brand hover:bg-brand/90 text-white font-semibold text-xs disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
                         >
-                          <span className="absolute inset-0 w-full h-full bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
                           {isSigning ? (
                             <>
                               <Loader2 size={13} className="animate-spin" />
@@ -1264,7 +1377,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                             </>
                           ) : (
                             <>
-                              <Zap size={13} className="fill-current text-white animate-pulse" />
+                              <Zap size={13} className="fill-current text-white" />
                               <span>{step.actionLabel}</span>
                             </>
                           )}
@@ -1395,13 +1508,15 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                     : 'An error occurred during transfer execution.')}
               </p>
               <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={retrySignature}
-                  className="flex-1 py-2 rounded-xl bg-brand text-white font-bold text-xs hover:opacity-90 transition-all"
-                >
-                  Retry Signing
-                </button>
+                {status === 'CANCELLED' && (
+                  <button
+                    type="button"
+                    onClick={retrySignature}
+                    className="flex-1 py-2 rounded-lg bg-brand hover:bg-brand/90 text-white font-semibold text-xs transition-colors"
+                  >
+                    Retry Signing
+                  </button>
+                )}
                 {status === 'FAILED' && transfer?.sourceTxHash && !transfer?.destinationTxHash && (
                   <button
                     type="button"
@@ -1417,7 +1532,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                         selectedChainId
                       )
                     }
-                    className="flex-1 py-2 rounded-xl bg-amber-500/20 border border-amber-500/40 hover:bg-amber-500/30 text-amber-300 font-bold text-xs transition-all disabled:opacity-50"
+                    className="flex-1 py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 hover:bg-amber-500/25 text-amber-300 font-semibold text-xs transition-colors disabled:opacity-50"
                   >
                     {recovery?.phase === 'CHECKING' ? 'Checking...' : 'Check & Claim'}
                   </button>
@@ -1425,9 +1540,9 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                 <button
                   type="button"
                   onClick={reset}
-                  className="flex-1 py-2 rounded-xl bg-secondary border border-divider/50 hover:bg-hover text-primary font-bold text-xs transition-all"
+                  className="flex-1 py-2 rounded-lg bg-secondary border border-divider/50 hover:bg-hover text-primary font-semibold text-xs transition-colors"
                 >
-                  Reset
+                  {status === 'FAILED' ? 'Start New Transfer' : 'Dismiss'}
                 </button>
               </div>
 

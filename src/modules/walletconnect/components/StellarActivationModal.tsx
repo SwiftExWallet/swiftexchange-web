@@ -12,7 +12,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { ROUTES } from '../../../constants/routes';
@@ -67,6 +67,13 @@ export const StellarActivationModal: React.FC<StellarActivationModalProps> = ({
 
   const [isFundingFriendbot, setIsFundingFriendbot] = useState(false);
   const [friendbotError, setFriendbotError] = useState<string | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let timer: NodeJS.Timeout;
@@ -136,7 +143,8 @@ export const StellarActivationModal: React.FC<StellarActivationModalProps> = ({
       }
       setActivationSuccess(true);
       await checkStatus(true);
-      setTimeout(() => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = setTimeout(() => {
         if (onActivated) onActivated();
         onClose();
       }, 1200);
@@ -151,7 +159,8 @@ export const StellarActivationModal: React.FC<StellarActivationModalProps> = ({
     const active = await checkStatus(true);
     if (active) {
       setActivationSuccess(true);
-      setTimeout(() => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = setTimeout(() => {
         if (onActivated) onActivated();
         onClose();
       }, 1200);
