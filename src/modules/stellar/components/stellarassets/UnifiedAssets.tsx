@@ -160,7 +160,9 @@ const UnifiedAssets: React.FC<UnifiedAssetsProps> = ({
           isStellar: true,
         });
 
-        refetch();
+        await refetch();
+        window.dispatchEvent(new Event('stellar-trustline-added'));
+        window.dispatchEvent(new Event('stellar-balance-changed'));
       } else {
         throw new Error(result.error);
       }
@@ -280,9 +282,16 @@ const UnifiedAssets: React.FC<UnifiedAssetsProps> = ({
                       <span className="font-semibold text-[13px] text-text-primary truncate">
                         {asset.name || asset.code}
                       </span>
-                      {asset.isTrusted && (
-                        <CheckCircle2 size={10} className="text-green-500 shrink-0" />
-                      )}
+                      {asset.isTrusted ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 text-[9px] font-semibold uppercase tracking-wide shrink-0">
+                          <CheckCircle2 size={10} className="shrink-0" />
+                          Active
+                        </span>
+                      ) : stellarAddress ? (
+                        <span className="px-1.5 py-0.5 rounded bg-secondary text-muted/70 text-[9px] font-medium uppercase tracking-wide shrink-0">
+                          Inactive
+                        </span>
+                      ) : null}
                       {asset.isLowLiquidity && (
                         <span className="px-1 py-0.5 rounded bg-yellow-500/10 text-yellow-500 text-[8px] font-bold uppercase tracking-wider scale-90 shrink-0">
                           Low Liquidity
@@ -321,12 +330,16 @@ const UnifiedAssets: React.FC<UnifiedAssetsProps> = ({
                                 setConfirmModal({ isOpen: true, type: 'remove', asset });
                               }}
                               disabled={isProcessing}
-                              className="p-1.5 text-muted/50 hover:text-danger hover:bg-danger/10 rounded-md transition-colors active:scale-95"
+                              title="Revoke Trustline (reclaim 0.5 XLM)"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 rounded-md transition-colors disabled:opacity-50 cursor-pointer"
                             >
                               {isProcessing ? (
-                                <Loader2 size={14} className="animate-spin text-primary" />
+                                <Loader2 size={12} className="animate-spin" />
                               ) : (
-                                <Trash2 size={14} />
+                                <>
+                                  <Trash2 size={12} />
+                                  <span>Revoke</span>
+                                </>
                               )}
                             </button>
                           </ActionGuard>
@@ -341,9 +354,14 @@ const UnifiedAssets: React.FC<UnifiedAssetsProps> = ({
                           setConfirmModal({ isOpen: true, type: 'add', asset });
                         }}
                         disabled={isProcessing}
-                        className="px-2.5 py-1 rounded-md bg-primary/10 hover:bg-primary/15 text-primary text-[11px] font-semibold transition-colors disabled:opacity-50 active:scale-95 cursor-pointer"
+                        title="Add Trustline (reserves 0.5 XLM)"
+                        className="px-2.5 py-1 rounded-md bg-primary/10 hover:bg-primary/20 border border-primary/20 text-primary text-[11px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                       >
-                        {isProcessing ? <Loader2 size={12} className="animate-spin" /> : 'Add'}
+                        {isProcessing ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          'Add Trustline'
+                        )}
                       </button>
                     ) : null}
                   </div>
@@ -364,18 +382,20 @@ const UnifiedAssets: React.FC<UnifiedAssetsProps> = ({
 
       <ConfirmationModal
         isOpen={confirmModal.isOpen}
-        title={confirmModal.type === 'add' ? 'Add Trustline' : 'Remove Trustline'}
+        title={confirmModal.type === 'add' ? 'Add Trustline' : 'Revoke Trustline'}
         message={
           <div className="space-y-2">
             <p>
               {confirmModal.type === 'add'
-                ? `Add a trustline for ${confirmModal.asset?.code}? This reserves 0.5 XLM.`
-                : `Remove the trustline for ${confirmModal.asset?.code}? This reclaims 0.5 XLM.`}
+                ? `Activate a Stellar trustline for ${confirmModal.asset?.code}? This reserves 0.5 XLM so your wallet can hold and swap ${confirmModal.asset?.code}.`
+                : `Revoke the trustline for ${confirmModal.asset?.code}? Your ${confirmModal.asset?.code} balance is 0, so revoking will deactivate this asset and reclaim 0.5 XLM.`}
             </p>
-            <p className="text-xs opacity-60">You'll need to sign in your wallet.</p>
+            <p className="text-xs opacity-60">
+              You will be prompted to sign the trustline transaction in your Stellar wallet.
+            </p>
           </div>
         }
-        confirmText={confirmModal.type === 'add' ? 'Add Now' : 'Remove Now'}
+        confirmText={confirmModal.type === 'add' ? 'Add Trustline' : 'Revoke Trustline'}
         confirmButtonType={confirmModal.type === 'add' ? 'primary' : 'danger'}
         onConfirm={() => {
           if (confirmModal.asset) {

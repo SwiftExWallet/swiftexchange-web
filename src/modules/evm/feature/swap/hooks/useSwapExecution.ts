@@ -785,19 +785,25 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
           window.dispatchEvent(new Event('stellar-trustline-added'));
           window.dispatchEvent(new Event('stellar-balance-changed'));
 
-          resetLoadingState();
+          const shouldAutoSwap = actionType === 'SWAP' && isStellar(fromChainId);
           showToast({
             type: 'STELLAR',
             title: 'Trustline Added',
-            message: `Trustline created for ${rawCode}. You can now execute your swap!`,
+            message: shouldAutoSwap
+              ? `Trustline created for ${rawCode}. Proceeding with your swap...`
+              : `Trustline created for ${rawCode}. You can now execute your swap!`,
           });
-          openModal({
-            status: 'success',
-            type: 'Trustline',
-            hash: trustlineResult.transactionHash,
-            isStellar: true,
-          });
-          return;
+
+          if (!shouldAutoSwap) {
+            resetLoadingState();
+            openModal({
+              status: 'success',
+              type: 'Trustline',
+              hash: trustlineResult.transactionHash,
+              isStellar: true,
+            });
+            return;
+          }
         } catch (err: any) {
           setIsWaitingForWallet(false);
           if ((err as any)?.name === 'AbortError') throw err;

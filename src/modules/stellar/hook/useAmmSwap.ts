@@ -11,6 +11,7 @@ import { AquariusService } from '../service/aquariusService';
 import { SoroswapService } from '../service/soroswapService';
 import { useAmmSwapStore } from '../store/ammSwapStore';
 import type { SwapQuote, TokenInfo } from '../types/ammSwap.types';
+import { buildTrustlineTransaction, signAndSubmitTrustline } from '../utils/assetUtils/assetUtils';
 
 const homeDomainCache = new Map<string, string>();
 
@@ -59,7 +60,11 @@ export const useAmmSwap = ({ userAddress }: UseAmmSwapProps) => {
       console.error('Failed to initialize AMM/Soroswap/Aquarius services:', err);
       setError('Failed to connect to Stellar network');
     }
-  }, [currentStellarConfig]);
+  }, [
+    currentStellarConfig.horizonUrl,
+    currentStellarConfig.networkPassphrase,
+    currentStellarConfig.chainId,
+  ]);
   const fetchTokens = useCallback(
     async (isRefresh = false) => {
       if (!service) return;
@@ -253,14 +258,10 @@ export const useAmmSwap = ({ userAddress }: UseAmmSwapProps) => {
         // Tier 1: Soroswap
         if (soroswapService) {
           try {
-            swapQuote = await soroswapService.getQuote(
-              (fromToken as any)?.contract || fromToken.asset,
-              (toToken as any)?.contract || toToken.asset,
-              fromAmount,
-              {
-                slippageTolerance,
-              }
-            );
+            swapQuote = await soroswapService.getQuote(fromToken, toToken, fromAmount, {
+              slippageTolerance,
+              userAddress,
+            });
             if (swapQuote) swapQuote.source = 'SOROSWAP';
           } catch (err: any) {
             console.warn(
@@ -346,14 +347,10 @@ export const useAmmSwap = ({ userAddress }: UseAmmSwapProps) => {
       // Tier 1: Soroswap
       if (soroswapService) {
         try {
-          swapQuote = await soroswapService.getQuote(
-            (fromToken as any)?.contract || fromToken.asset,
-            (toToken as any)?.contract || toToken.asset,
-            fromAmount,
-            {
-              slippageTolerance,
-            }
-          );
+          swapQuote = await soroswapService.getQuote(fromToken, toToken, fromAmount, {
+            slippageTolerance,
+            userAddress,
+          });
           if (swapQuote) swapQuote.source = 'SOROSWAP';
         } catch (soroErr) {
           console.warn('[useAmmSwap] Soroswap refresh failed, checking Aquarius:', soroErr);
@@ -451,6 +448,60 @@ export const useAmmSwap = ({ userAddress }: UseAmmSwapProps) => {
     }
   }, [timeLeft, refreshQuote]);
 
+  const ensureToTokenTrustline = useCallback(
+    async (provider: any) => {
+      if (!toToken || !userAddress) return;
+      const isToNative = toToken.asset ? toToken.asset.isNative() : toToken.code === 'XLM';
+      if (isToNative || toToken.hasTrustline !== false) return;
+
+      const assetIssuer =
+        toToken.issuer ||
+        (typeof (toToken.asset as any)?.getIssuer === 'function'
+          ? (toToken.asset as any).getIssuer()
+          : '');
+      if (!assetIssuer) {
+        throw new Error(`Missing issuer for ${toToken.code} trustline.`);
+      }
+
+      const net = network === 'mainnet' ? 'mainnet' : 'testnet';
+      const server = new StellarSDK.Horizon.Server(currentStellarConfig.horizonUrl);
+      const xdr = await buildTrustlineTransaction({
+        server,
+        stellarAddress: userAddress,
+        assetCode: toToken.code,
+        assetIssuer,
+        currentNetwork: net,
+      });
+
+      const result = await signAndSubmitTrustline(
+        xdr,
+        net,
+        currentStellarConfig.networkPassphrase,
+        provider
+      );
+      if (!result.success) {
+        throw new Error(result.error || `Failed to add trustline for ${toToken.code}.`);
+      }
+
+      try {
+        AmmSwapService.clearAccountCache();
+        StellarBaseService.clearAccountCache();
+      } catch {
+        void 0;
+      }
+
+      setToToken(prev => (prev ? { ...prev, hasTrustline: true } : prev));
+      setAvailableTokens(prev =>
+        prev.map(t =>
+          t.code === toToken.code && t.issuer === toToken.issuer ? { ...t, hasTrustline: true } : t
+        )
+      );
+      window.dispatchEvent(new Event('stellar-trustline-added'));
+      window.dispatchEvent(new Event('stellar-balance-changed'));
+    },
+    [toToken, userAddress, network, currentStellarConfig]
+  );
+
   const buildTransaction = useCallback(async () => {
     if (!quote || !userAddress) {
       throw new Error('Missing required parameters for transaction');
@@ -458,16 +509,8 @@ export const useAmmSwap = ({ userAddress }: UseAmmSwapProps) => {
 
     try {
       if (quote.source === 'SOROSWAP' && soroswapService && fromToken && toToken) {
-        const isToNative = toToken?.asset ? toToken.asset.isNative() : toToken?.code === 'XLM';
-        if (toToken && !isToNative && toToken.hasTrustline === false) {
-          throw new Error(
-            `Trustline required for ${toToken.code}. Please establish a trustline in your wallet before swapping.`
-          );
-        }
-        const assetIn = soroswapService.getContractId(
-          (fromToken as any)?.contract || fromToken.asset
-        );
-        const assetOut = soroswapService.getContractId((toToken as any)?.contract || toToken.asset);
+        const assetIn = soroswapService.getContractId(fromToken);
+        const assetOut = soroswapService.getContractId(toToken);
         const prepared = await soroswapService.prepareSwap({
           assetIn,
           assetOut,
@@ -483,12 +526,6 @@ export const useAmmSwap = ({ userAddress }: UseAmmSwapProps) => {
       }
 
       if (quote.source === 'AQUARIUS' && aquariusService) {
-        const isToNative = toToken?.asset ? toToken.asset.isNative() : toToken?.code === 'XLM';
-        if (toToken && !isToNative && toToken.hasTrustline === false) {
-          throw new Error(
-            `Trustline required for ${toToken.code}. Please establish a trustline in your wallet before swapping.`
-          );
-        }
         const tx = await aquariusService.buildSwapTransaction(userAddress, quote, {
           slippageTolerance,
         });
@@ -625,6 +662,7 @@ export const useAmmSwap = ({ userAddress }: UseAmmSwapProps) => {
     setSlippageTolerance,
     swapTokens,
     refreshQuote,
+    ensureToTokenTrustline,
     buildTransaction,
     executeSwapWithWalletConnect,
     reset,
