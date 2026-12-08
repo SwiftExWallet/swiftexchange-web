@@ -41,7 +41,13 @@ export const useOrderTracker = (wallet: string | null | undefined, onFilled?: ()
           const next = applyUpdate(rec, { status, fillTx, outBalance: outBal });
           if (next.stage !== rec.stage || next.fillTx !== rec.fillTx) {
             upsertOrder(wallet, next);
-            if (!cancelled) setOrders(loadOrders(wallet));
+            if (!cancelled) {
+              setOrders(prev =>
+                prev.some(o => o.id === next.id)
+                  ? prev.map(o => (o.id === next.id ? next : o))
+                  : [next, ...prev]
+              );
+            }
             if (next.stage === 'filled' && onFilled) onFilled();
           }
         } catch {

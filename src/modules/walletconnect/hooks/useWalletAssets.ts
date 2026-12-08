@@ -60,9 +60,19 @@ export function useWalletAssets(network: string): UseWalletAssetsReturn {
     return () => clearInterval(interval);
   }, [connectedWallets, isAuthenticated, network, fetchAssets]);
 
+  const assets = useMemo(() => {
+    const hasEvm = Boolean(connectedWallets.evm?.address);
+    const hasStellar = Boolean(connectedWallets.stellar?.address);
+    return storeAssets.filter(a => {
+      if (a.chainType === 'evm') return hasEvm;
+      if (a.chainType === 'stellar') return hasStellar;
+      return hasEvm || hasStellar;
+    });
+  }, [storeAssets, connectedWallets.evm?.address, connectedWallets.stellar?.address]);
+
   const totalValue = useMemo(() => {
-    return storeAssets.reduce((sum, a) => sum + (a.balance || 0) * (a.current_price || 0), 0);
-  }, [storeAssets]);
+    return assets.reduce((sum, a) => sum + (a.balance || 0) * (a.current_price || 0), 0);
+  }, [assets]);
 
   const refetch = useCallback(async () => {
     const hasAuth = isAuthenticated || Boolean(getEffectiveAuthToken());
@@ -79,7 +89,7 @@ export function useWalletAssets(network: string): UseWalletAssetsReturn {
   }, [connectedWallets, isAuthenticated, network, refreshAssets]);
 
   return {
-    assets: storeAssets,
+    assets,
     loading: isLoading,
     isRefreshing: isFetching,
     totalValue,
