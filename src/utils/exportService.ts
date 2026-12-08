@@ -10,6 +10,8 @@ export interface StellarTradeRow {
   pnl: string;
   pnlNum: number;
   source: string;
+  category?: string;
+  label?: string;
 }
 
 export interface StellarPositionRow {
@@ -20,11 +22,36 @@ export interface StellarPositionRow {
   remaining: number;
   avgCost: number;
   currentPrice: number | null;
+  currentValue?: number | null;
   priceSource: string | null;
   unrealized: number | null;
   realizedPnL: number;
   openingAmount?: number | null;
   openingCostPerUnit?: number | null;
+  category?: string;
+  label?: string;
+}
+
+export interface StellarDisposalRow {
+  date: string;
+  asset: string;
+  amount: string | number;
+  proceeds: number;
+  pnl: number;
+}
+
+export interface StellarDefiPositionRow {
+  asset: string;
+  issuer?: string;
+  label?: string;
+  deposited?: number;
+  withdrawn?: number;
+  costBasis?: number;
+  shares?: number;
+  currentPrice?: number;
+  currentValue?: number;
+  pnl?: number;
+  unrealized?: number;
 }
 
 export interface StellarExportData {
@@ -54,22 +81,35 @@ export interface StellarExportData {
   totalCostBasis?: number;
   openPnLPct?: number;
   largestPosition?: { asset: string; issuer: string; remaining: number; currentValue: number };
-  // Full trade & position data from API (for Trade Log + Disposals sheets)
   trades?: StellarTradeRow[];
   positions?: StellarPositionRow[];
+  disposals?: StellarDisposalRow[];
+  defiPositions?: StellarDefiPositionRow[];
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// ZIP via fflate (DEFLATE compressed — production-grade, smaller files)
-// ═══════════════════════════════════════════════════════════════════════════════
+interface NormalizedDisposal {
+  date: string;
+  asset: string;
+  amountSold: number;
+  proceeds: number;
+  apiPnl: number;
+}
+
+interface ChartConfig {
+  title: string;
+  catFormula: string;
+  categories: string[];
+  series: {
+    name: string;
+    valFormula: string;
+    values: number[];
+    colorHex: string;
+  }[];
+}
 
 function buildZipFromParts(parts: Record<string, Uint8Array>): Uint8Array {
   return zipSync(parts, { level: 6 });
 }
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// XLSX BUILDER — 4 sheets: Summary · Cost Basis · Disposals · Trade Log
-// ═══════════════════════════════════════════════════════════════════════════════
 
 function xe(v: string | number | null | undefined): string {
   return String(v ?? '')
@@ -87,14 +127,48 @@ function colLetter(n: number): string {
   }
   return s;
 }
-function ref(r: number, c: number) {
+
+function ref(r: number, c: number): string {
   return `${colLetter(c)}${r}`;
 }
 
-// ── Shared string store ──────────────────────────────────────────────────────
+function parseNumeric(val: string | number | null | undefined): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (!val) return 0;
+  const cleaned = String(val).replace(/[^0-9.-]/g, '');
+  const parsed = parseFloat(cleaned);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function normalizeDisposals(d: StellarExportData): NormalizedDisposal[] {
+  if (d.disposals && d.disposals.length > 0) {
+    return d.disposals.map(item => ({
+      date: item.date || '',
+      asset: item.asset || '',
+      amountSold: parseNumeric(item.amount),
+      proceeds: Number.isFinite(Number(item.proceeds)) ? Number(item.proceeds) : 0,
+      apiPnl: Number.isFinite(Number(item.pnl)) ? Number(item.pnl) : 0,
+    }));
+  }
+
+  const trades = d.trades ?? [];
+  return trades
+    .filter(t => t.type === 'SELL' || (t.type === 'SWAP' && t.pnlNum !== 0))
+    .map(t => {
+      const assetMatch = String(t.amount || '').match(/^[\d.,]+\s+(\S+)/);
+      return {
+        date: t.date || '',
+        asset: assetMatch ? assetMatch[1] : '',
+        amountSold: parseNumeric(t.amount),
+        proceeds: parseNumeric(t.usdc),
+        apiPnl: Number.isFinite(Number(t.pnlNum)) ? Number(t.pnlNum) : 0,
+      };
+    });
+}
+
 function makeSST() {
-  const list: string[] = [],
-    map: Record<string, number> = {};
+  const list: string[] = [];
+  const map: Record<string, number> = {};
   const add = (v: string | number | null | undefined): number => {
     const k = String(v ?? '');
     if (map[k] === undefined) {
@@ -113,29 +187,39 @@ function makeSST() {
 }
 type SST = ReturnType<typeof makeSST>;
 
-// ── Cell builders ────────────────────────────────────────────────────────────
 const sc = (r: number, c: number, v: string | number | null | undefined, sId: number, sst: SST) =>
   `<c r="${ref(r, c)}" t="s" s="${sId}"><v>${sst.add(v)}</v></c>`;
 
 const nc = (r: number, c: number, v: number | null | undefined, sId: number) =>
-  v == null
+  v == null || !Number.isFinite(Number(v))
     ? `<c r="${ref(r, c)}" s="${sId}"/>`
     : `<c r="${ref(r, c)}" t="n" s="${sId}"><v>${Number(v)}</v></c>`;
 
-// formula cell — string formula
 const fc = (r: number, c: number, formula: string, sId: number, cachedVal?: number) =>
-  `<c r="${ref(r, c)}" t="n" s="${sId}"><f>${xe(formula)}</f>${cachedVal !== undefined ? `<v>${cachedVal}</v>` : ''}</c>`;
+  `<c r="${ref(r, c)}" t="n" s="${sId}"><f>${xe(formula)}</f>${
+    cachedVal !== undefined && Number.isFinite(cachedVal) ? `<v>${cachedVal}</v>` : ''
+  }</c>`;
 
-// ── Row builder helper ────────────────────────────────────────────────────────
 const row = (r: number, ht: number, cells: string) =>
   `<row r="${r}" ht="${ht}" customHeight="1">${cells}</row>`;
 
-// ── Sheet wrapper ─────────────────────────────────────────────────────────────
-function sheet(rowsXml: string, colsXml: string, mergesXml = '', freezeRow = 0): string {
+function sheet(
+  rowsXml: string,
+  colsXml: string,
+  merges: string[] = [],
+  freezeRow = 0,
+  drawingRelId?: string
+): string {
   const freeze =
     freezeRow > 0
       ? `<sheetView showGridLines="0" workbookViewId="0"><pane ySplit="${freezeRow}" topLeftCell="A${freezeRow + 1}" activePane="bottomLeft" state="frozen"/></sheetView>`
       : `<sheetView showGridLines="0" workbookViewId="0"/>`;
+  const mergesXml =
+    merges.length > 0
+      ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`
+      : '';
+  const drawingXml = drawingRelId ? `<drawing r:id="${drawingRelId}"/>` : '';
+
   return [
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`,
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`,
@@ -144,390 +228,757 @@ function sheet(rowsXml: string, colsXml: string, mergesXml = '', freezeRow = 0):
     `  <cols>${colsXml}</cols>`,
     `  <sheetData>${rowsXml}</sheetData>`,
     mergesXml,
+    drawingXml,
     `</worksheet>`,
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// STYLE DEFINITIONS
-// ═══════════════════════════════════════════════════════════════════════════════
-
-// Style IDs — keep in sync with stylesXml() order
 const S = Object.freeze({
   DEFAULT: 0,
-  TITLE: 1, // white bold on navy
-  SUBTITLE: 2, // grey on light bg, centered
-  HDR_NAVY: 3, // white bold on dark-navy, centered
-  HDR_BLUE: 4, // white bold on blue, centered
-  KPI_LBL: 5, // blue label cell, centered
-  KPI_BLUE: 6, // blue value, $format, centered
-  KPI_GREEN: 7, // green value, $format, centered
-  KPI_RED: 8, // red value, $format, centered
-  CELL: 9, // white bg, bordered
-  CELL_ALT: 10, // light-grey bg, bordered
-  NUM: 11, // number, white bg
-  NUM_ALT: 12, // number, grey bg
-  PNL_GREEN: 13, // green highlight
-  PNL_RED: 14, // red highlight
-  WARN_BG: 15, // amber warning row
-  FORMULA_NUM: 16, // formula number, white
-  FORMULA_G: 17, // formula number, green
-  FORMULA_R: 18, // formula number, red
-  TOTAL_LBL: 19, // total label row
-  NUM_RIGHT: 20, // number right-aligned
-  EDITABLE: 21, // yellow editable cell
-  EDITABLE_N: 22, // yellow editable number cell
-  SECTION: 23, // section separator header
+  TITLE: 1,
+  SUBTITLE: 2,
+  SECTION_BAR: 3,
+  TBL_HDR: 4,
+  TBL_HDR_RIGHT: 5,
+  KPI_LBL: 6,
+  KPI_NEUTRAL: 7,
+  KPI_GREEN: 8,
+  KPI_RED: 9,
+  CELL: 10,
+  CELL_ALT: 11,
+  CELL_BOLD: 12,
+  CELL_BOLD_ALT: 13,
+  USD: 14,
+  USD_ALT: 15,
+  PRICE: 16,
+  PRICE_ALT: 17,
+  QTY: 18,
+  QTY_ALT: 19,
+  INT: 20,
+  INT_ALT: 21,
+  PNL_GREEN: 22,
+  PNL_RED: 23,
+  PNL_GREEN_ALT: 24,
+  PNL_RED_ALT: 25,
+  PCT_GREEN: 26,
+  PCT_RED: 27,
+  CALLOUT: 28,
+  FORMULA_USD: 29,
+  FORMULA_PRICE: 30,
+  FORMULA_G: 31,
+  FORMULA_R: 32,
+  TOTAL_LBL: 33,
+  TOTAL_USD: 34,
+  TOTAL_GREEN: 35,
+  TOTAL_RED: 36,
+  TOTAL_QTY: 37,
+  EDITABLE_QTY: 38,
+  EDITABLE_PRICE: 39,
+  LINK_ROW_LBL: 40,
+  NOTE: 41,
+  BADGE_BUY: 42,
+  BADGE_SELL: 43,
+  BADGE_SWAP: 44,
 });
 
 function stylesXml(): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="3">
+  <numFmts count="5">
     <numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.0000"/>
     <numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0.00"/>
     <numFmt numFmtId="166" formatCode="#,##0.0000"/>
+    <numFmt numFmtId="167" formatCode="#,##0"/>
+    <numFmt numFmtId="168" formatCode="0.00%"/>
   </numFmts>
-  <fonts count="10">
-    <font><sz val="10"/><name val="Calibri"/></font>
-    <font><b/><sz val="16"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
-    <font><sz val="9"/><color rgb="FF64748B"/><name val="Calibri"/></font>
-    <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
-    <font><b/><sz val="9"/><color rgb="FF64748B"/><name val="Calibri"/></font>
-    <font><b/><sz val="13"/><color rgb="FF1E40AF"/><name val="Calibri"/></font>
-    <font><b/><sz val="13"/><color rgb="FF166534"/><name val="Calibri"/></font>
-    <font><b/><sz val="13"/><color rgb="FFB91C1C"/><name val="Calibri"/></font>
-    <font><b/><sz val="10"/><color rgb="FF92400E"/><name val="Calibri"/></font>
-    <font><b/><sz val="10"/><color rgb="FF1F2937"/><name val="Calibri"/></font>
+  <fonts count="13">
+    <font><sz val="10"/><color rgb="FF1E293B"/><name val="Arial"/></font>
+    <font><b/><sz val="15"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>
+    <font><sz val="9"/><color rgb="FF64748B"/><name val="Arial"/></font>
+    <font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Arial"/></font>
+    <font><b/><sz val="8.5"/><color rgb="FF64748B"/><name val="Arial"/></font>
+    <font><b/><sz val="13"/><color rgb="FF0F172A"/><name val="Arial"/></font>
+    <font><b/><sz val="13"/><color rgb="FF059669"/><name val="Arial"/></font>
+    <font><b/><sz val="13"/><color rgb="FFDC2626"/><name val="Arial"/></font>
+    <font><b/><sz val="10"/><color rgb="FF059669"/><name val="Arial"/></font>
+    <font><b/><sz val="10"/><color rgb="FFDC2626"/><name val="Arial"/></font>
+    <font><sz val="9.5"/><color rgb="FF92400E"/><name val="Arial"/></font>
+    <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>
+    <font><b/><sz val="9"/><color rgb="FF1D4ED8"/><name val="Arial"/></font>
   </fonts>
-  <fills count="14">
+  <fills count="10">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FF1B365D"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FF2E75B6"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFD6E4F0"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFD5F5E3"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFADBD8"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF0F172A"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFDE68A"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFE8F5E9"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFCE4EC"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFBEB"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFECFDF5"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF2F2"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFEFF6FF"/></patternFill></fill>
   </fills>
-  <borders count="3">
+  <borders count="8">
     <border><left/><right/><top/><bottom/><diagonal/></border>
     <border>
-      <left   style="thin"><color rgb="FFCBD5E1"/></left>
-      <right  style="thin"><color rgb="FFCBD5E1"/></right>
-      <top    style="thin"><color rgb="FFCBD5E1"/></top>
-      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
+      <bottom style="thin"><color rgb="FFE2E8F0"/></bottom>
     </border>
     <border>
-      <left   style="medium"><color rgb="FFFBBF24"/></left>
-      <right  style="medium"><color rgb="FFFBBF24"/></right>
-      <top    style="medium"><color rgb="FFFBBF24"/></top>
-      <bottom style="medium"><color rgb="FFFBBF24"/></bottom>
+      <bottom style="medium"><color rgb="FFCBD5E1"/></bottom>
+      <top style="thin"><color rgb="FFE2E8F0"/></top>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FFE2E8F0"/></left>
+      <right style="thin"><color rgb="FFE2E8F0"/></right>
+      <top style="thin"><color rgb="FFE2E8F0"/></top>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FFE2E8F0"/></left>
+      <right style="thin"><color rgb="FFE2E8F0"/></right>
+      <bottom style="medium"><color rgb="FFCBD5E1"/></bottom>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FFFDE68A"/></left>
+      <right style="thin"><color rgb="FFFDE68A"/></right>
+      <top style="thin"><color rgb="FFFDE68A"/></top>
+      <bottom style="thin"><color rgb="FFFDE68A"/></bottom>
+    </border>
+    <border>
+      <left style="medium"><color rgb="FFF59E0B"/></left>
+      <right style="medium"><color rgb="FFF59E0B"/></right>
+      <top style="medium"><color rgb="FFF59E0B"/></top>
+      <bottom style="medium"><color rgb="FFF59E0B"/></bottom>
+    </border>
+    <border>
+      <top style="medium"><color rgb="FF0F172A"/></top>
+      <bottom style="medium"><color rgb="FF0F172A"/></bottom>
     </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="24">
-    <!-- 0 DEFAULT -->
-    <xf numFmtId="0"   fontId="0" fillId="0"  borderId="0" xfId="0"/>
-    <!-- 1 TITLE: bold white on navy, large, center -->
-    <xf numFmtId="0"   fontId="1" fillId="2"  borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
-    <!-- 2 SUBTITLE: small grey, center -->
-    <xf numFmtId="0"   fontId="2" fillId="7"  borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <!-- 3 HDR_NAVY: white bold on dark navy, center -->
-    <xf numFmtId="0"   fontId="3" fillId="2"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <!-- 4 HDR_BLUE: white bold on blue, center -->
-    <xf numFmtId="0"   fontId="3" fillId="3"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <!-- 5 KPI_LBL: bold grey on light blue, center -->
-    <xf numFmtId="0"   fontId="4" fillId="4"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <!-- 6 KPI_BLUE: blue value, $0.0000, center -->
-    <xf numFmtId="164" fontId="5" fillId="13" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <!-- 7 KPI_GREEN: green value, $0.0000, center -->
-    <xf numFmtId="164" fontId="6" fillId="5"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <!-- 8 KPI_RED: red value, $0.0000, center -->
-    <xf numFmtId="164" fontId="7" fillId="6"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <!-- 9 CELL: left-align, white, bordered -->
-    <xf numFmtId="0"   fontId="0" fillId="8"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
-    <!-- 10 CELL_ALT: left-align, grey, bordered -->
-    <xf numFmtId="0"   fontId="0" fillId="7"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
-    <!-- 11 NUM: $0.0000 white -->
-    <xf numFmtId="164" fontId="0" fillId="8"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <!-- 12 NUM_ALT: $0.0000 grey -->
-    <xf numFmtId="164" fontId="0" fillId="7"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <!-- 13 PNL_GREEN: green bg, $0.0000 -->
-    <xf numFmtId="164" fontId="6" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <!-- 14 PNL_RED: red bg, $0.0000 -->
-    <xf numFmtId="164" fontId="7" fillId="12" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <!-- 15 WARN_BG: amber bg text -->
-    <xf numFmtId="0"   fontId="8" fillId="9"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-    <!-- 16 FORMULA_NUM: formula, white $0.0000 -->
-    <xf numFmtId="164" fontId="9" fillId="8"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <!-- 17 FORMULA_G: formula result, green bg -->
-    <xf numFmtId="164" fontId="6" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <!-- 18 FORMULA_R: formula result, red bg -->
-    <xf numFmtId="164" fontId="7" fillId="12" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <!-- 19 TOTAL_LBL: bold on navy, left -->
-    <xf numFmtId="0"   fontId="3" fillId="2"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
-    <!-- 20 NUM_RIGHT: plain number right -->
-    <xf numFmtId="166" fontId="0" fillId="8"  borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <!-- 21 EDITABLE: amber-bordered, yellow bg, left -->
-    <xf numFmtId="166" fontId="0" fillId="9"  borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <!-- 22 EDITABLE_N: amber-bordered, yellow bg, number -->
-    <xf numFmtId="165" fontId="0" fillId="9"  borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <!-- 23 SECTION: bold label, light-grey separator -->
-    <xf numFmtId="0"   fontId="9" fillId="7"  borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>
+  <cellXfs count="45">
+    <xf numFmtId="0"   fontId="0"  fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0"   fontId="1"  fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
+    <xf numFmtId="0"   fontId="2"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
+    <xf numFmtId="0"   fontId="11" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
+    <xf numFmtId="0"   fontId="3"  fillId="4" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
+    <xf numFmtId="0"   fontId="3"  fillId="4" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0"   fontId="4"  fillId="3" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="5"  fillId="5" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="6"  fillId="5" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="7"  fillId="5" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0"   fontId="0"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
+    <xf numFmtId="0"   fontId="0"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
+    <xf numFmtId="0"   fontId="3"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
+    <xf numFmtId="0"   fontId="3"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
+    <xf numFmtId="165" fontId="0"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="0"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="0"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="0"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="167" fontId="3"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="167" fontId="3"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="8"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="9"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="8"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="9"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="168" fontId="8"  fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="168" fontId="9"  fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0"   fontId="10" fillId="6" borderId="5" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
+    <xf numFmtId="165" fontId="3"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="3"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="8"  fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="9"  fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0"   fontId="3"  fillId="4" borderId="7" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
+    <xf numFmtId="165" fontId="3"  fillId="4" borderId="7" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="8"  fillId="4" borderId="7" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="9"  fillId="4" borderId="7" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="3"  fillId="4" borderId="7" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="0"  fillId="6" borderId="6" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0"  fillId="6" borderId="6" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0"   fontId="3"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
+    <xf numFmtId="0"   fontId="2"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
+    <xf numFmtId="0"   fontId="8"  fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0"   fontId="9"  fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0"   fontId="12" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// SHEET 1 — SUMMARY  (references Cost Basis for adjusted totals)
-// ═══════════════════════════════════════════════════════════════════════════════
+function getPnlCellStyle(val: number, alt: boolean): number {
+  if (val >= 0.005) return alt ? S.PNL_GREEN : S.PNL_GREEN_ALT;
+  if (val <= -0.005) return alt ? S.PNL_RED : S.PNL_RED_ALT;
+  return alt ? S.USD : S.USD_ALT;
+}
 
-function buildSummarySheet(d: StellarExportData, sst: SST): string {
+function buildChartXml(cfg: ChartConfig): string {
+  const catPts = cfg.categories
+    .map((label, i) => `<c:pt idx="${i}"><c:v>${xe(label)}</c:v></c:pt>`)
+    .join('');
+
+  const seriesXml = cfg.series
+    .map((s, idx) => {
+      const valPts = s.values
+        .map((v, i) => `<c:pt idx="${i}"><c:v>${Number.isFinite(v) ? v : 0}</c:v></c:pt>`)
+        .join('');
+      return `
+      <c:ser>
+        <c:idx val="${idx}"/>
+        <c:order val="${idx}"/>
+        <c:tx><c:v>${xe(s.name)}</c:v></c:tx>
+        <c:spPr>
+          <a:solidFill><a:srgbClr val="${s.colorHex}"/></a:solidFill>
+          <a:ln><a:noFill/></a:ln>
+        </c:spPr>
+        <c:invertIfNegative val="0"/>
+        <c:cat>
+          <c:strRef>
+            <c:f>${xe(cfg.catFormula)}</c:f>
+            <c:strCache>
+              <c:ptCount val="${cfg.categories.length}"/>
+              ${catPts}
+            </c:strCache>
+          </c:strRef>
+        </c:cat>
+        <c:val>
+          <c:numRef>
+            <c:f>${xe(s.valFormula)}</c:f>
+            <c:numCache>
+              <c:formatCode>$#,##0.00</c:formatCode>
+              <c:ptCount val="${s.values.length}"/>
+              ${valPts}
+            </c:numCache>
+          </c:numRef>
+        </c:val>
+      </c:ser>`;
+    })
+    .join('');
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+              xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <c:roundedCorners val="0"/>
+  <c:chart>
+    <c:title>
+      <c:tx>
+        <c:rich>
+          <a:bodyPr/>
+          <a:lstStyle/>
+          <a:p>
+            <a:pPr><a:defRPr sz="1100" b="1"><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill><a:latin typeface="Arial"/></a:defRPr></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="1100" b="1"><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill><a:latin typeface="Arial"/></a:rPr><a:t>${xe(cfg.title)}</a:t></a:r>
+          </a:p>
+        </c:rich>
+      </c:tx>
+      <c:overlay val="0"/>
+    </c:title>
+    <c:autoTitleDeleted val="0"/>
+    <c:plotArea>
+      <c:layout/>
+      <c:barChart>
+        <c:barDir val="col"/>
+        <c:grouping val="clustered"/>
+        <c:varyColors val="0"/>
+        ${seriesXml}
+        <c:gapWidth val="85"/>
+        <c:axId val="1001"/>
+        <c:axId val="1002"/>
+      </c:barChart>
+      <c:catAx>
+        <c:axId val="1001"/>
+        <c:scaling><c:orientation val="minMax"/></c:scaling>
+        <c:delete val="0"/>
+        <c:axPos val="b"/>
+        <c:majorTickMark val="none"/>
+        <c:minorTickMark val="none"/>
+        <c:tickLblPos val="nextTo"/>
+        <c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="CBD5E1"/></a:solidFill></a:ln></c:spPr>
+        <c:txPr>
+          <a:bodyPr/>
+          <a:lstStyle/>
+          <a:p><a:pPr><a:defRPr sz="850"><a:solidFill><a:srgbClr val="64748B"/></a:solidFill><a:latin typeface="Arial"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p>
+        </c:txPr>
+        <c:crossAx val="1002"/>
+        <c:crosses val="autoZero"/>
+        <c:auto val="1"/>
+        <c:lblAlgn val="ctr"/>
+        <c:lblOffset val="100"/>
+      </c:catAx>
+      <c:valAx>
+        <c:axId val="1002"/>
+        <c:scaling><c:orientation val="minMax"/></c:scaling>
+        <c:delete val="0"/>
+        <c:axPos val="l"/>
+        <c:majorGridlines>
+          <c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:ln></c:spPr>
+        </c:majorGridlines>
+        <c:numFmt formatCode="$#,##0.00" sourceLinked="0"/>
+        <c:majorTickMark val="none"/>
+        <c:minorTickMark val="none"/>
+        <c:tickLblPos val="nextTo"/>
+        <c:spPr><a:ln><a:noFill/></a:ln></c:spPr>
+        <c:txPr>
+          <a:bodyPr/>
+          <a:lstStyle/>
+          <a:p><a:pPr><a:defRPr sz="850"><a:solidFill><a:srgbClr val="64748B"/></a:solidFill><a:latin typeface="Arial"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p>
+        </c:txPr>
+        <c:crossAx val="1001"/>
+        <c:crosses val="autoZero"/>
+        <c:crossBetween val="between"/>
+      </c:valAx>
+    </c:plotArea>
+    <c:legend>
+      <c:legendPos val="b"/>
+      <c:overlay val="0"/>
+      <c:txPr>
+        <a:bodyPr/>
+        <a:lstStyle/>
+        <a:p><a:pPr><a:defRPr sz="850"><a:solidFill><a:srgbClr val="475569"/></a:solidFill><a:latin typeface="Arial"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p>
+      </c:txPr>
+    </c:legend>
+    <c:plotVisOnly val="1"/>
+    <c:dispBlanksAs val="gap"/>
+  </c:chart>
+  <c:spPr>
+    <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+    <a:ln w="9525"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:ln>
+  </c:spPr>
+</c:chartSpace>`;
+}
+
+function buildDrawingXml(): string {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <xdr:twoCellAnchor>
+    <xdr:from>
+      <xdr:col>3</xdr:col>
+      <xdr:colOff>152400</xdr:colOff>
+      <xdr:row>11</xdr:row>
+      <xdr:rowOff>0</xdr:rowOff>
+    </xdr:from>
+    <xdr:to>
+      <xdr:col>7</xdr:col>
+      <xdr:colOff>0</xdr:colOff>
+      <xdr:row>20</xdr:row>
+      <xdr:rowOff>0</xdr:rowOff>
+    </xdr:to>
+    <xdr:graphicFrame macro="">
+      <xdr:nvGraphicFramePr>
+        <xdr:cNvPr id="2" name="PortfolioChart"/>
+        <xdr:cNvGraphicFramePr/>
+      </xdr:nvGraphicFramePr>
+      <xdr:xfrm>
+        <a:off x="0" y="0"/>
+        <a:ext cx="0" cy="0"/>
+      </xdr:xfrm>
+      <a:graphic>
+        <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+                   xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                   r:id="rId1"/>
+        </a:graphicData>
+      </a:graphic>
+    </xdr:graphicFrame>
+    <xdr:clientData/>
+  </xdr:twoCellAnchor>
+</xdr:wsDr>`;
+}
+
+function buildSummarySheet(
+  d: StellarExportData,
+  disposals: NormalizedDisposal[],
+  sst: SST
+): { xml: string; chartConfig: ChartConfig } {
   let rows = '';
+  const merges: string[] = [];
+  const generatedAt = new Date().toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
 
-  // R1 — Title
-  rows += row(1, 40, sc(1, 1, 'SwiftEx — Stellar DEX P&L Report', S.TITLE, sst));
+  rows += row(1, 42, sc(1, 1, 'SwiftEx  |  Stellar Portfolio & P&L Report', S.TITLE, sst));
+  merges.push('A1:G1');
 
-  // R2 — subtitle
-  rows += row(2, 14, sc(2, 1, `Wallet: ${d.address}  ·  Period: ${d.period}`, S.SUBTITLE, sst));
-
-  // R3 — spacer
-  rows += row(3, 8, '');
-
-  // R4 — Warning notice (yellow)
   rows += row(
-    4,
-    32,
+    2,
+    22,
     sc(
-      4,
+      2,
       1,
-      '⚠  All positions start with $0 cost basis from the period start. Go to the "Cost Basis" sheet to enter your opening balances once per asset. The Disposals sheet and this summary will update automatically.',
-      S.WARN_BG,
+      `Wallet: ${d.address}   |   Period: ${d.period}   |   Generated: ${generatedAt}`,
+      S.SUBTITLE,
       sst
     )
   );
+  merges.push('A2:G2');
 
-  // R5 — spacer
-  rows += row(5, 8, '');
+  rows += row(3, 10, '');
 
-  // R6 — KPI headers
+  rows += row(
+    4,
+    30,
+    sc(
+      4,
+      1,
+      'Note: If you held tokens before this period started, enter opening balances & purchase prices in the highlighted cells on "Cost Basis". Disposals and Adjusted P&L recalculate automatically.',
+      S.CALLOUT,
+      sst
+    )
+  );
+  merges.push('A4:G4');
+
+  rows += row(5, 10, '');
+
   const kpiHeaders = [
-    'Total Realized P&L',
-    'Total Unrealized P&L',
-    'Total P&L',
-    'USDC Spent',
-    'USDC Received',
-    'Net USDC Flow',
+    'PORTFOLIO VALUE',
+    'TOTAL P&L',
+    'REALIZED P&L',
+    'UNREALIZED P&L',
+    'USDC SPENT',
+    'USDC RECEIVED',
+    'NET USDC FLOW',
   ];
-  rows += row(6, 20, kpiHeaders.map((h, i) => sc(6, i + 1, h, S.KPI_LBL, sst)).join(''));
+  rows += row(6, 22, kpiHeaders.map((h, i) => sc(6, i + 1, h, S.KPI_LBL, sst)).join(''));
 
-  // R7 — KPI values
-  const pnlS = (v: number) => (v >= 0 ? S.KPI_GREEN : S.KPI_RED);
+  const kpiSignedStyle = (v: number) =>
+    v >= 0.005 ? S.KPI_GREEN : v <= -0.005 ? S.KPI_RED : S.KPI_NEUTRAL;
+
+  const portfolioVal =
+    d.totalPortfolioValue ??
+    (d.positions ?? []).reduce(
+      (sum, p) => sum + (p.currentValue ?? (p.currentPrice ?? 0) * p.remaining),
+      0
+    );
+
   rows += row(
     7,
-    32,
-    nc(7, 1, d.totalRealized, pnlS(d.totalRealized)) +
-      nc(7, 2, d.totalUnrealized, pnlS(d.totalUnrealized)) +
-      nc(7, 3, d.totalPnL, pnlS(d.totalPnL)) +
-      nc(7, 4, d.usdcSpent, S.KPI_BLUE) +
-      nc(7, 5, d.usdcReceived, S.KPI_BLUE) +
-      nc(7, 6, d.netUSDCFlow, pnlS(d.netUSDCFlow))
+    34,
+    nc(7, 1, portfolioVal, S.KPI_NEUTRAL) +
+      nc(7, 2, d.totalPnL, kpiSignedStyle(d.totalPnL)) +
+      nc(7, 3, d.totalRealized, kpiSignedStyle(d.totalRealized)) +
+      nc(7, 4, d.totalUnrealized, kpiSignedStyle(d.totalUnrealized)) +
+      nc(7, 5, d.usdcSpent, S.KPI_NEUTRAL) +
+      nc(7, 6, d.usdcReceived, S.KPI_NEUTRAL) +
+      nc(7, 7, d.netUSDCFlow, kpiSignedStyle(d.netUSDCFlow))
   );
 
-  // R8
-  rows += row(8, 10, '');
+  rows += row(8, 12, '');
 
-  // R9 — Adjusted P&L (references Cost Basis TOTAL row via formula)
   const cbPositions = d.positions?.length ?? 0;
-  const cbDataStart = 5;
-  const cbTotalRow = cbDataStart + Math.max(cbPositions, 1);
-  const totalOpeningCostBasis =
-    d.positions?.reduce(
-      (sum, pos) => sum + (pos.openingAmount ?? 0) * (pos.openingCostPerUnit ?? 0),
-      0
-    ) ?? 0;
-  const adjustedTotalPnl = d.totalRealized + totalOpeningCostBasis;
+  const cbTotalRow = 5 + Math.max(cbPositions, 1);
+  const dispTotalRow = 5 + Math.max(disposals.length, 1);
+
+  const cachedAdjRealized = disposals.reduce((sum, disp) => {
+    const posObj = d.positions?.find(p => p.asset === disp.asset);
+    const cpu = posObj?.openingCostPerUnit ?? 0;
+    return sum + (disp.proceeds - disp.amountSold * cpu);
+  }, 0);
+
+  const cachedAdjUnrealized = (d.positions ?? []).reduce((sum, pos) => {
+    if (pos.openingAmount != null && pos.openingCostPerUnit != null) {
+      return (
+        sum + (pos.remaining * (pos.currentPrice ?? 0) - pos.openingAmount * pos.openingCostPerUnit)
+      );
+    }
+    return sum;
+  }, 0);
+
   rows += row(
     9,
-    22,
-    sc(9, 1, 'Adjusted Total P&L (fill Cost Basis sheet to activate)', S.SECTION, sst) +
-      fc(9, 6, `${d.totalRealized}+'Cost Basis'!F${cbTotalRow}`, S.FORMULA_NUM, adjustedTotalPnl)
+    24,
+    sc(9, 1, 'Cost-Basis Adjusted Realized P&L (auto-linked from Disposals)', S.LINK_ROW_LBL, sst) +
+      fc(
+        9,
+        7,
+        `'Disposals'!H${dispTotalRow}`,
+        cachedAdjRealized >= 0 ? S.FORMULA_G : S.FORMULA_R,
+        cachedAdjRealized
+      )
   );
+  merges.push('A9:F9');
 
-  // R10 — spacer
-  rows += row(10, 10, '');
+  rows += row(
+    10,
+    24,
+    sc(
+      10,
+      1,
+      'Cost-Basis Adjusted Unrealized P&L (auto-linked from Cost Basis)',
+      S.LINK_ROW_LBL,
+      sst
+    ) +
+      fc(
+        10,
+        7,
+        `'Cost Basis'!G${cbTotalRow}`,
+        cachedAdjUnrealized >= 0 ? S.FORMULA_G : S.FORMULA_R,
+        cachedAdjUnrealized
+      )
+  );
+  merges.push('A10:F10');
 
-  // R11 — Trade Statistics header
-  rows += row(11, 20, sc(11, 1, 'Trade Statistics', S.HDR_NAVY, sst));
+  rows += row(11, 14, '');
 
-  const stats: [string, number][] = [
-    ['Raw Trade Legs', d.rawCount ?? d.tradeCount],
-    ['Collapsed Trades', d.collapsedCount ?? d.tradeCount],
-    ['Disposal Events', d.disposalCount ?? 0],
-    ['Scam Tokens Found', d.skippedCount ?? 0],
-    ['Unpriced Trades', d.noPriceCount ?? 0],
+  rows += row(12, 26, sc(12, 1, 'Activity Overview', S.SECTION_BAR, sst));
+  merges.push('A12:C12');
+
+  const stats: [string, number | string, 'int' | 'pct' | 'text'][] = [
+    ['Total Trades', d.collapsedCount ?? d.tradeCount ?? 0, 'int'],
+    ['Disposal Events (Taxable)', d.disposalCount ?? disposals.length, 'int'],
+    ['Win Rate', (d.winRate ?? 0) / 100, 'pct'],
+    ['Active Trading Days', d.activeDays ?? 0, 'int'],
+    ['Most Traded Asset', d.mostTradedAsset || 'None', 'text'],
+    ['Raw On-Chain Trade Legs', d.rawCount ?? d.tradeCount ?? 0, 'int'],
+    ['Filtered Scam / Unpriced', (d.skippedCount ?? 0) + (d.noPriceCount ?? 0), 'int'],
   ];
-  stats.forEach(([label, val], i) => {
-    const r = 12 + i;
+
+  stats.forEach(([label, val, kind], i) => {
+    const r = 13 + i;
     const alt = i % 2 === 0;
-    rows += row(
-      r,
-      17,
-      sc(r, 1, label, alt ? S.CELL : S.CELL_ALT, sst) +
-        nc(r, 2, val, alt ? S.NUM_RIGHT : S.NUM_RIGHT)
-    );
+    const lblS = alt ? S.CELL : S.CELL_ALT;
+    let valCell: string;
+    if (kind === 'pct') {
+      valCell = nc(r, 3, Number(val), Number(val) >= 0.5 ? S.PCT_GREEN : S.PCT_RED);
+    } else if (kind === 'int') {
+      valCell = nc(r, 3, Number(val), alt ? S.INT : S.INT_ALT);
+    } else {
+      valCell = sc(r, 3, String(val), alt ? S.CELL_BOLD : S.CELL_BOLD_ALT, sst);
+    }
+    rows += row(r, 22, sc(r, 1, label, lblS, sst) + valCell);
+    merges.push(`A${r}:B${r}`);
   });
 
-  const firstStatRow = 12;
-  const lastStatRow = firstStatRow + stats.length - 1;
+  const lastStatRow = 12 + stats.length;
+  rows += row(lastStatRow + 1, 16, '');
 
-  // Spacer
-  rows += row(lastStatRow + 1, 10, '');
-
-  // R— Current Positions header
   const posHdrRow = lastStatRow + 2;
-  rows += row(posHdrRow, 20, sc(posHdrRow, 1, 'Current Positions', S.HDR_NAVY, sst));
+  rows += row(posHdrRow, 26, sc(posHdrRow, 1, 'Open Positions Breakdown', S.SECTION_BAR, sst));
+  merges.push(`A${posHdrRow}:G${posHdrRow}`);
 
-  // Position column headers
   const posColHdr = posHdrRow + 1;
-  const posHdrs = [
-    'Asset',
-    'Remaining',
-    'Avg Cost',
-    'Current Price',
-    'Unrealized P&L',
-    'Realized P&L',
+  const posHdrs: [string, boolean][] = [
+    ['Asset', false],
+    ['Quantity Held', true],
+    ['Avg Cost ($)', true],
+    ['Current Price ($)', true],
+    ['Current Value ($)', true],
+    ['Unrealized P&L ($)', true],
+    ['Realized P&L ($)', true],
   ];
   rows += row(
     posColHdr,
-    18,
-    posHdrs.map((h, i) => sc(posColHdr, i + 1, h, S.HDR_BLUE, sst)).join('')
+    26,
+    posHdrs
+      .map(([h, isRight], i) => sc(posColHdr, i + 1, h, isRight ? S.TBL_HDR_RIGHT : S.TBL_HDR, sst))
+      .join('')
   );
 
-  // Positions data
   const positions = d.positions ?? [];
+  let sumCurrentVal = 0;
+  let sumUnrealized = 0;
+  let sumRealized = 0;
+
   positions.forEach((pos, i) => {
     const r = posColHdr + 1 + i;
     const alt = i % 2 === 0;
-    const bg = alt ? S.CELL : S.CELL_ALT;
-    const nbg = alt ? S.NUM : S.NUM_ALT;
-    const unrS = (pos.unrealized ?? 0) >= 0 ? S.PNL_GREEN : S.PNL_RED;
-    const rzS = pos.realizedPnL >= 0 ? S.PNL_GREEN : S.PNL_RED;
+    const bg = alt ? S.CELL_BOLD : S.CELL_BOLD_ALT;
+    const qtyS = alt ? S.QTY : S.QTY_ALT;
+    const priceS = alt ? S.PRICE : S.PRICE_ALT;
+    const usdS = alt ? S.USD : S.USD_ALT;
+    const curVal = pos.currentValue ?? (pos.currentPrice ?? 0) * pos.remaining;
+    const unr = pos.unrealized ?? 0;
+    const rlz = pos.realizedPnL ?? 0;
+
+    sumCurrentVal += curVal;
+    sumUnrealized += unr;
+    sumRealized += rlz;
+
     rows += row(
       r,
-      17,
-      sc(r, 1, pos.asset, bg, sst) +
-        nc(r, 2, pos.remaining, nbg) +
-        nc(r, 3, pos.avgCost, nbg) +
-        nc(r, 4, pos.currentPrice, nbg) +
-        nc(r, 5, pos.unrealized, unrS) +
-        nc(r, 6, pos.realizedPnL, rzS)
+      22,
+      sc(r, 1, pos.label ? `${pos.asset} (${pos.label})` : pos.asset, bg, sst) +
+        nc(r, 2, pos.remaining, qtyS) +
+        nc(r, 3, pos.avgCost, priceS) +
+        nc(r, 4, pos.currentPrice, priceS) +
+        nc(r, 5, curVal, usdS) +
+        nc(r, 6, unr, getPnlCellStyle(unr, alt)) +
+        nc(r, 7, rlz, getPnlCellStyle(rlz, alt))
     );
   });
 
   if (positions.length === 0) {
     const r = posColHdr + 1;
-    rows += row(r, 17, sc(r, 1, 'No position data available', S.CELL, sst));
+    rows += row(r, 22, sc(r, 1, 'No open positions in this period', S.CELL, sst));
+    merges.push(`A${r}:G${r}`);
   }
 
-  // Total row for positions
-  const posTotalRow = posColHdr + 1 + Math.max(positions.length, 1);
   const posDataStart = posColHdr + 1;
   const posDataEnd = posColHdr + Math.max(positions.length, 1);
+  const posTotalRow = posDataEnd + 1;
+
   rows += row(
     posTotalRow,
-    20,
+    24,
     sc(posTotalRow, 1, 'TOTAL', S.TOTAL_LBL, sst) +
       sc(posTotalRow, 2, '', S.TOTAL_LBL, sst) +
       sc(posTotalRow, 3, '', S.TOTAL_LBL, sst) +
       sc(posTotalRow, 4, '', S.TOTAL_LBL, sst) +
-      fc(posTotalRow, 5, `SUM(E${posDataStart}:E${posDataEnd})`, S.KPI_GREEN) +
-      fc(posTotalRow, 6, `SUM(F${posDataStart}:F${posDataEnd})`, S.KPI_GREEN)
+      fc(posTotalRow, 5, `SUM(E${posDataStart}:E${posDataEnd})`, S.TOTAL_USD, sumCurrentVal) +
+      fc(
+        posTotalRow,
+        6,
+        `SUM(F${posDataStart}:F${posDataEnd})`,
+        sumUnrealized >= 0.005
+          ? S.TOTAL_GREEN
+          : sumUnrealized <= -0.005
+            ? S.TOTAL_RED
+            : S.TOTAL_USD,
+        sumUnrealized
+      ) +
+      fc(
+        posTotalRow,
+        7,
+        `SUM(G${posDataStart}:G${posDataEnd})`,
+        sumRealized >= 0.005 ? S.TOTAL_GREEN : sumRealized <= -0.005 ? S.TOTAL_RED : S.TOTAL_USD,
+        sumRealized
+      )
   );
 
+  const guideStart = posTotalRow + 2;
+  rows += row(guideStart, 26, sc(guideStart, 1, 'How to Read This Report', S.SECTION_BAR, sst));
+  merges.push(`A${guideStart}:G${guideStart}`);
+
+  const guideLines = [
+    'Realized P&L: Profit or loss locked in from completed sells and swaps during this period.',
+    'Unrealized P&L: Paper profit or loss on tokens still held based on current market prices.',
+    'Cost Basis Sheet: Edit the yellow cells if you owned tokens before the selected start date.',
+    'Disposals Sheet: Tax-ready breakdown of every sell event, auto-linked to Cost Basis.',
+  ];
+
+  guideLines.forEach((line, idx) => {
+    const r = guideStart + 1 + idx;
+    rows += row(r, 20, sc(r, 1, line, S.NOTE, sst));
+    merges.push(`A${r}:G${r}`);
+  });
+
   const cols = [
-    `<col min="1" max="1" width="30" customWidth="1"/>`,
+    `<col min="1" max="1" width="28" customWidth="1"/>`,
     `<col min="2" max="2" width="16" customWidth="1"/>`,
     `<col min="3" max="3" width="16" customWidth="1"/>`,
-    `<col min="4" max="4" width="16" customWidth="1"/>`,
+    `<col min="4" max="4" width="17" customWidth="1"/>`,
     `<col min="5" max="5" width="18" customWidth="1"/>`,
     `<col min="6" max="6" width="18" customWidth="1"/>`,
+    `<col min="7" max="7" width="18" customWidth="1"/>`,
   ].join('');
 
-  const merges = `<mergeCells count="4">
-    <mergeCell ref="A1:F1"/>
-    <mergeCell ref="A2:F2"/>
-    <mergeCell ref="A4:F4"/>
-    <mergeCell ref="A11:B11"/>
-  </mergeCells>`;
+  let chartConfig: ChartConfig;
+  if (positions.length > 0) {
+    const chartCount = Math.min(positions.length, 8);
+    const chartEndRow = posDataStart + chartCount - 1;
+    const chartSlice = positions.slice(0, chartCount);
+    chartConfig = {
+      title: 'Position P&L Breakdown (USD)',
+      catFormula: `Summary!$A$${posDataStart}:$A$${chartEndRow}`,
+      categories: chartSlice.map(p => p.asset),
+      series: [
+        {
+          name: 'Unrealized P&L',
+          valFormula: `Summary!$F$${posDataStart}:$F$${chartEndRow}`,
+          values: chartSlice.map(p => Number(p.unrealized ?? 0)),
+          colorHex: '165AF6',
+        },
+        {
+          name: 'Realized P&L',
+          valFormula: `Summary!$G$${posDataStart}:$G$${chartEndRow}`,
+          values: chartSlice.map(p => Number(p.realizedPnL ?? 0)),
+          colorHex: '10B981',
+        },
+      ],
+    };
+  } else {
+    chartConfig = {
+      title: 'Portfolio P&L & Cashflow (USD)',
+      catFormula: 'Summary!$B$6:$G$6',
+      categories: ['Total P&L', 'Realized', 'Unrealized', 'Spent', 'Received', 'Net Flow'],
+      series: [
+        {
+          name: 'Amount (USD)',
+          valFormula: 'Summary!$B$7:$G$7',
+          values: [
+            d.totalPnL,
+            d.totalRealized,
+            d.totalUnrealized,
+            d.usdcSpent,
+            d.usdcReceived,
+            d.netUSDCFlow,
+          ],
+          colorHex: '165AF6',
+        },
+      ],
+    };
+  }
 
-  return sheet(rows, cols, merges, 6);
+  return {
+    xml: sheet(rows, cols, merges, 0, 'rId1'),
+    chartConfig,
+  };
 }
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// SHEET 2 — COST BASIS  (user-editable, pre-populated from app data)
-// ═══════════════════════════════════════════════════════════════════════════════
 
 function buildCostBasisSheet(d: StellarExportData, sst: SST): string {
   let rows = '';
+  const merges: string[] = [];
 
-  // R1 — Title
-  rows += row(1, 36, sc(1, 1, 'Cost Basis — Fill In This Sheet (Yellow Cells)', S.TITLE, sst));
+  rows += row(1, 40, sc(1, 1, 'Cost Basis  |  Opening Balances (Editable)', S.TITLE, sst));
+  merges.push('A1:G1');
 
-  // R2 — instruction
   rows += row(
     2,
-    40,
+    34,
     sc(
       2,
       1,
-      '✏️  INSTRUCTIONS: For each asset held BEFORE this report period, enter how many tokens you held (Column D) and what you paid per token in USD (Column E). Leave blank if you only bought inside the report period. Disposals & Summary update automatically.',
-      S.WARN_BG,
+      'INSTRUCTIONS: For assets held BEFORE this report period, enter opening quantity (Column D) and purchase price in USD (Column E). Leave blank if bought within this period. Summary & Disposals update automatically.',
+      S.CALLOUT,
       sst
     )
   );
+  merges.push('A2:G2');
 
-  // R3 — spacer
-  rows += row(3, 8, '');
+  rows += row(3, 10, '');
 
-  // R4 — Headers: Asset | Issuer | Current Holdings | ← Opening Amount (editable) | ← Cost Per Unit (editable) | Total Opening Cost Basis (formula) | Unrealized P&L (formula)
-  const hdrs = [
-    'Asset',
-    'Issuer',
-    'Current Holdings\n(from wallet)',
-    '← Opening Amount\n(tokens held before)',
-    '← Cost Per Unit\n(USD you paid)',
-    'Total Opening\nCost Basis ($)',
-    'Unrealized P&L\n(approx)',
+  const hdrs: [string, boolean][] = [
+    ['Asset', false],
+    ['Issuer', false],
+    ['Current Holdings\n(Wallet Qty)', true],
+    ['Opening Quantity\n(Edit Here)', true],
+    ['Cost Per Unit ($)\n(Edit Here)', true],
+    ['Opening Cost\nBasis ($)', true],
+    ['Adjusted Unrealized\nP&L ($)', true],
   ];
-  rows += row(4, 40, hdrs.map((h, i) => sc(4, i + 1, h, S.HDR_NAVY, sst)).join(''));
+  rows += row(
+    4,
+    34,
+    hdrs
+      .map(([h, isRight], i) => sc(4, i + 1, h, isRight ? S.TBL_HDR_RIGHT : S.TBL_HDR, sst))
+      .join('')
+  );
 
-  // Pre-populate from API positions data
   const positions = d.positions ?? [];
   const dataStart = 5;
-  const minRows = positions.length;
-
   let totalOpeningCost = 0;
   let totalUnrealizedCostBasis = 0;
 
-  for (let i = 0; i < minRows; i++) {
-    const pos = positions[i];
+  positions.forEach((pos, i) => {
     const r = dataStart + i;
-    const numS = i % 2 === 0 ? S.NUM : S.NUM_ALT;
-    const openingAmountVal =
-      pos.openingAmount !== undefined && pos.openingAmount !== null ? pos.openingAmount : null;
-    const openingCostVal =
-      pos.openingCostPerUnit !== undefined && pos.openingCostPerUnit !== null
-        ? pos.openingCostPerUnit
-        : null;
+    const alt = i % 2 === 0;
+    const openingAmountVal = pos.openingAmount != null ? pos.openingAmount : null;
+    const openingCostVal = pos.openingCostPerUnit != null ? pos.openingCostPerUnit : null;
     const openingTotalVal =
       openingAmountVal !== null && openingCostVal !== null ? openingAmountVal * openingCostVal : 0;
     const currentPriceVal = pos.currentPrice ?? 0;
@@ -539,159 +990,172 @@ function buildCostBasisSheet(d: StellarExportData, sst: SST): string {
         : 0;
     totalUnrealizedCostBasis += cachedUnrealized;
 
-    // Col G: unrealized = current holdings × currentPrice − opening amount × cost per unit
-    const unrealFormula = `IFERROR(C${r}*${currentPriceVal.toFixed(6)}-D${r}*E${r},"—")`;
+    const unrealFormula = `IF(AND(D${r}<>"",E${r}<>""),IFERROR(C${r}*${currentPriceVal.toFixed(6)}-D${r}*E${r},0),0)`;
+
     rows += row(
       r,
       22,
-      sc(r, 1, pos.asset, i % 2 === 0 ? S.CELL : S.CELL_ALT, sst) +
+      sc(r, 1, pos.asset, alt ? S.CELL_BOLD : S.CELL_BOLD_ALT, sst) +
         sc(
           r,
           2,
-          pos.issuer ? `${pos.issuer.slice(0, 10)}...${pos.issuer.slice(-6)}` : 'Native / Stellar',
-          i % 2 === 0 ? S.CELL : S.CELL_ALT,
+          pos.issuer ? `${pos.issuer.slice(0, 8)}...${pos.issuer.slice(-6)}` : 'Native XLM',
+          alt ? S.CELL : S.CELL_ALT,
           sst
         ) +
-        nc(r, 3, pos.remaining, numS) + // read-only: current holdings from API
-        nc(r, 4, openingAmountVal, S.EDITABLE) + // ← user types: opening amount
-        nc(r, 5, openingCostVal, S.EDITABLE_N) + // ← user types: cost per unit
-        fc(r, 6, `IFERROR(D${r}*E${r},0)`, S.FORMULA_NUM, openingTotalVal) +
-        fc(r, 7, unrealFormula, S.FORMULA_NUM, cachedUnrealized)
+        nc(r, 3, pos.remaining, alt ? S.QTY : S.QTY_ALT) +
+        nc(r, 4, openingAmountVal, S.EDITABLE_QTY) +
+        nc(r, 5, openingCostVal, S.EDITABLE_PRICE) +
+        fc(r, 6, `IFERROR(D${r}*E${r},0)`, S.FORMULA_USD, openingTotalVal) +
+        fc(
+          r,
+          7,
+          unrealFormula,
+          cachedUnrealized >= 0.005
+            ? S.FORMULA_G
+            : cachedUnrealized <= -0.005
+              ? S.FORMULA_R
+              : S.FORMULA_USD,
+          cachedUnrealized
+        )
     );
-  }
+  });
 
-  if (minRows === 0) {
-    const r = dataStart;
+  if (positions.length === 0) {
     rows += row(
-      r,
+      dataStart,
       22,
-      sc(r, 1, 'No positions available', S.CELL, sst) +
-        sc(r, 2, '', S.CELL, sst) +
-        sc(r, 3, '', S.CELL, sst) +
-        nc(r, 4, null, S.EDITABLE) +
-        nc(r, 5, null, S.EDITABLE_N) +
-        fc(r, 6, `IFERROR(D${r}*E${r},0)`, S.FORMULA_NUM, 0) +
-        fc(r, 7, `0`, S.FORMULA_NUM, 0)
+      sc(dataStart, 1, 'No open positions available', S.CELL, sst) +
+        sc(dataStart, 2, '', S.CELL, sst) +
+        nc(dataStart, 3, 0, S.QTY) +
+        nc(dataStart, 4, null, S.EDITABLE_QTY) +
+        nc(dataStart, 5, null, S.EDITABLE_PRICE) +
+        fc(dataStart, 6, `IFERROR(D${dataStart}*E${dataStart},0)`, S.FORMULA_USD, 0) +
+        fc(dataStart, 7, '0', S.FORMULA_USD, 0)
     );
   }
 
-  const dataEnd = dataStart + Math.max(minRows, 1) - 1;
+  const dataEnd = dataStart + Math.max(positions.length, 1) - 1;
   const totalRow = dataEnd + 1;
   rows += row(
     totalRow,
-    22,
+    24,
     sc(totalRow, 1, 'TOTAL', S.TOTAL_LBL, sst) +
       sc(totalRow, 2, '', S.TOTAL_LBL, sst) +
       sc(totalRow, 3, '', S.TOTAL_LBL, sst) +
       sc(totalRow, 4, '', S.TOTAL_LBL, sst) +
       sc(totalRow, 5, '', S.TOTAL_LBL, sst) +
-      fc(totalRow, 6, `SUM(F${dataStart}:F${dataEnd})`, S.KPI_BLUE, totalOpeningCost) +
-      fc(totalRow, 7, `SUM(G${dataStart}:G${dataEnd})`, S.KPI_BLUE, totalUnrealizedCostBasis)
+      fc(totalRow, 6, `SUM(F${dataStart}:F${dataEnd})`, S.TOTAL_USD, totalOpeningCost) +
+      fc(
+        totalRow,
+        7,
+        `SUM(G${dataStart}:G${dataEnd})`,
+        totalUnrealizedCostBasis >= 0.005
+          ? S.TOTAL_GREEN
+          : totalUnrealizedCostBasis <= -0.005
+            ? S.TOTAL_RED
+            : S.TOTAL_USD,
+        totalUnrealizedCostBasis
+      )
   );
 
   const noteRow = totalRow + 2;
   rows += row(
     noteRow,
-    16,
+    22,
     sc(
       noteRow,
       1,
-      '📌  Columns D & E are editable (yellow). All other cells auto-calculate. Disposals sheet uses VLOOKUP on Col A + E for adjusted P&L per trade.',
-      S.SECTION,
+      'Only Columns D & E (yellow) are for manual input. Disposals pulls Cost Per Unit via VLOOKUP on Asset (Col A -> Col E).',
+      S.NOTE,
       sst
     )
   );
+  merges.push(`A${noteRow}:G${noteRow}`);
 
   const cols = [
-    `<col min="1" max="1" width="12" customWidth="1"/>`,
+    `<col min="1" max="1" width="16" customWidth="1"/>`,
     `<col min="2" max="2" width="24" customWidth="1"/>`,
     `<col min="3" max="3" width="18" customWidth="1"/>`,
-    `<col min="4" max="4" width="22" customWidth="1"/>`,
+    `<col min="4" max="4" width="20" customWidth="1"/>`,
     `<col min="5" max="5" width="20" customWidth="1"/>`,
-    `<col min="6" max="6" width="22" customWidth="1"/>`,
-    `<col min="7" max="7" width="20" customWidth="1"/>`,
+    `<col min="6" max="6" width="20" customWidth="1"/>`,
+    `<col min="7" max="7" width="22" customWidth="1"/>`,
   ].join('');
-
-  const merges = `<mergeCells count="3">
-    <mergeCell ref="A1:G1"/>
-    <mergeCell ref="A2:G2"/>
-    <mergeCell ref="A${noteRow}:G${noteRow}"/>
-  </mergeCells>`;
 
   return sheet(rows, cols, merges, 4);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// SHEET 3 — DISPOSALS (tax report, auto-links to Cost Basis via VLOOKUP formula)
-// ═══════════════════════════════════════════════════════════════════════════════
-
-function buildDisposalsSheet(d: StellarExportData, sst: SST): string {
+function buildDisposalsSheet(
+  d: StellarExportData,
+  disposals: NormalizedDisposal[],
+  sst: SST
+): string {
   let rows = '';
+  const merges: string[] = [];
 
-  // R1 — Title
-  rows += row(1, 36, sc(1, 1, 'Disposals — Tax Report', S.TITLE, sst));
+  rows += row(1, 40, sc(1, 1, 'Disposals  |  Tax-Ready Realized Gains & Losses', S.TITLE, sst));
+  merges.push('A1:H1');
 
-  // R2 — notice
   rows += row(
     2,
     30,
     sc(
       2,
       1,
-      'Yellow rows = cost basis unknown. Cost per unit is pulled automatically from the "Cost Basis" sheet. Update the Cost Basis sheet to correct all rows at once.',
-      S.WARN_BG,
+      'Cost Per Unit (Column F) pulls automatically from the "Cost Basis" sheet via VLOOKUP. Update the yellow cells on Cost Basis to adjust all realized gains here.',
+      S.CALLOUT,
       sst
     )
   );
+  merges.push('A2:H2');
 
-  // R3 — spacer
-  rows += row(3, 8, '');
+  rows += row(3, 10, '');
 
-  // R4 — headers: Date, Asset, Amount Sold, Proceeds($), API P&L($), Cost Per Unit (from CB), Cost Basis($), Adjusted P&L($)
-  const hdrs = [
-    'Date',
-    'Asset',
-    'Amount Sold',
-    'Proceeds ($)',
-    'API P&L ($)',
-    'Cost Per Unit\n(from Cost Basis)',
-    'Cost Basis ($)',
-    'Adjusted P&L ($)',
+  const hdrs: [string, boolean][] = [
+    ['Date', false],
+    ['Asset', false],
+    ['Amount Sold', true],
+    ['Proceeds ($)', true],
+    ['Reported P&L ($)', true],
+    ['Cost Per Unit ($)\n(from Cost Basis)', true],
+    ['Cost Basis ($)', true],
+    ['Adjusted P&L ($)', true],
   ];
-  rows += row(4, 36, hdrs.map((h, i) => sc(4, i + 1, h, S.HDR_NAVY, sst)).join(''));
+  rows += row(
+    4,
+    34,
+    hdrs
+      .map(([h, isRight], i) => sc(4, i + 1, h, isRight ? S.TBL_HDR_RIGHT : S.TBL_HDR, sst))
+      .join('')
+  );
 
-  // Cost Basis sheet lookup range: assets in col A rows 5+, cost per unit in col D
-  const cbSheet = "'Cost Basis'";
-  const cbLookupRange = `${cbSheet}!$A:$D`;
-
-  // Filter disposals = SELL trades + swap trades (gave side)
-  const trades = d.trades ?? [];
-  const disposals = trades.filter(t => t.type === 'SELL' || (t.type === 'SWAP' && t.pnlNum !== 0));
-
+  const cbLookupRange = `'Cost Basis'!$A:$E`;
   const dataStart = 5;
 
-  disposals.forEach((t, i) => {
+  let sumAmountSold = 0;
+  let sumProceeds = 0;
+  let sumApiPnl = 0;
+  let sumCostBasis = 0;
+  let sumAdjPnl = 0;
+
+  disposals.forEach((disp, i) => {
     const r = dataStart + i;
+    const alt = i % 2 === 0;
+    const textS = alt ? S.CELL : S.CELL_ALT;
+    const qtyS = alt ? S.QTY : S.QTY_ALT;
+    const usdS = alt ? S.USD : S.USD_ALT;
 
-    const assetMatch = t.amount.match(/^[\d.]+\s+(\S+)/);
-    const assetSymbol = assetMatch ? assetMatch[1] : '';
-    const proceeds = parseFloat(t.usdc.replace(/[^0-9.-]/g, '')) || 0;
-    const amountSold = parseFloat(t.amount) || 0;
-    const apiPnl = t.pnlNum ?? 0;
-
-    const cellStyle = S.CELL;
-    const altStyle = S.CELL_ALT;
-    const numStyle = S.NUM;
-    const numAlt = S.NUM_ALT;
-
-    const useStyle = i % 2 === 0 ? cellStyle : altStyle;
-    const numS = i % 2 === 0 ? numStyle : numAlt;
-    const pnlS = apiPnl >= 0 ? S.PNL_GREEN : S.PNL_RED;
-
-    const posObj = d.positions?.find(p => p.asset === assetSymbol);
+    const posObj = d.positions?.find(p => p.asset === disp.asset);
     const cpuCached = posObj?.openingCostPerUnit ?? 0;
-    const cbCached = amountSold * cpuCached;
-    const adjCached = proceeds - cbCached;
+    const cbCached = disp.amountSold * cpuCached;
+    const adjCached = disp.proceeds - cbCached;
+
+    sumAmountSold += disp.amountSold;
+    sumProceeds += disp.proceeds;
+    sumApiPnl += disp.apiPnl;
+    sumCostBasis += cbCached;
+    sumAdjPnl += adjCached;
 
     const cpuFormula = `IFERROR(VLOOKUP(B${r},${cbLookupRange},5,FALSE),0)`;
     const cbFormula = `C${r}*F${r}`;
@@ -699,158 +1163,304 @@ function buildDisposalsSheet(d: StellarExportData, sst: SST): string {
 
     rows += row(
       r,
-      20,
-      sc(r, 1, t.date, useStyle, sst) +
-        sc(r, 2, assetSymbol, useStyle, sst) +
-        nc(r, 3, amountSold, numS) +
-        nc(r, 4, proceeds, numS) +
-        nc(r, 5, apiPnl, pnlS) +
-        fc(r, 6, cpuFormula, S.FORMULA_NUM, cpuCached) +
-        fc(r, 7, cbFormula, S.FORMULA_NUM, cbCached) +
-        fc(r, 8, adjFormula, adjCached >= 0 ? S.FORMULA_G : S.FORMULA_R, adjCached)
+      22,
+      sc(r, 1, disp.date, textS, sst) +
+        sc(r, 2, disp.asset, alt ? S.CELL_BOLD : S.CELL_BOLD_ALT, sst) +
+        nc(r, 3, disp.amountSold, qtyS) +
+        nc(r, 4, disp.proceeds, usdS) +
+        nc(r, 5, disp.apiPnl, getPnlCellStyle(disp.apiPnl, alt)) +
+        fc(r, 6, cpuFormula, S.FORMULA_PRICE, cpuCached) +
+        fc(r, 7, cbFormula, S.FORMULA_USD, cbCached) +
+        fc(
+          r,
+          8,
+          adjFormula,
+          adjCached >= 0.005 ? S.FORMULA_G : adjCached <= -0.005 ? S.FORMULA_R : S.FORMULA_USD,
+          adjCached
+        )
     );
   });
 
   if (disposals.length === 0) {
-    const r = dataStart;
-    rows += row(r, 20, sc(r, 1, 'No disposal events found in this period.', S.CELL, sst));
+    rows += row(dataStart, 22, sc(dataStart, 1, 'No disposal events in this period.', S.CELL, sst));
+    merges.push(`A${dataStart}:H${dataStart}`);
   }
 
-  // Total row
   const dataEnd = dataStart + Math.max(disposals.length, 1) - 1;
   const totalRow = dataEnd + 1;
 
-  let totalDisposalsCostBasis = 0;
-  let totalAdjustedPnl = 0;
-  disposals.forEach(t => {
-    const assetMatch = t.amount.match(/^[\d.]+\s+(\S+)/);
-    const assetSymbol = assetMatch ? assetMatch[1] : '';
-    const proceeds = parseFloat(t.usdc.replace(/[^0-9.-]/g, '')) || 0;
-    const amountSold = parseFloat(t.amount) || 0;
-    const posObj = d.positions?.find(p => p.asset === assetSymbol);
-    const cpu = posObj?.openingCostPerUnit ?? 0;
-    const cb = amountSold * cpu;
-    totalDisposalsCostBasis += cb;
-    totalAdjustedPnl += proceeds - cb;
-  });
-
   rows += row(
     totalRow,
-    22,
+    24,
     sc(totalRow, 1, 'TOTAL', S.TOTAL_LBL, sst) +
       sc(totalRow, 2, '', S.TOTAL_LBL, sst) +
-      fc(
-        totalRow,
-        3,
-        `SUM(C${dataStart}:C${dataEnd})`,
-        S.KPI_BLUE,
-        disposals.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0)
-      ) +
-      fc(
-        totalRow,
-        4,
-        `SUM(D${dataStart}:D${dataEnd})`,
-        S.KPI_BLUE,
-        disposals.reduce((s, t) => s + (parseFloat(t.usdc.replace(/[^0-9.-]/g, '')) || 0), 0)
-      ) +
+      fc(totalRow, 3, `SUM(C${dataStart}:C${dataEnd})`, S.TOTAL_QTY, sumAmountSold) +
+      fc(totalRow, 4, `SUM(D${dataStart}:D${dataEnd})`, S.TOTAL_USD, sumProceeds) +
       fc(
         totalRow,
         5,
         `SUM(E${dataStart}:E${dataEnd})`,
-        S.KPI_BLUE,
-        disposals.reduce((s, t) => s + (t.pnlNum ?? 0), 0)
+        sumApiPnl >= 0.005 ? S.TOTAL_GREEN : sumApiPnl <= -0.005 ? S.TOTAL_RED : S.TOTAL_USD,
+        sumApiPnl
       ) +
       sc(totalRow, 6, '', S.TOTAL_LBL, sst) +
-      fc(totalRow, 7, `SUM(G${dataStart}:G${dataEnd})`, S.KPI_BLUE, totalDisposalsCostBasis) +
-      fc(totalRow, 8, `SUM(H${dataStart}:H${dataEnd})`, S.KPI_BLUE, totalAdjustedPnl)
+      fc(totalRow, 7, `SUM(G${dataStart}:G${dataEnd})`, S.TOTAL_USD, sumCostBasis) +
+      fc(
+        totalRow,
+        8,
+        `SUM(H${dataStart}:H${dataEnd})`,
+        sumAdjPnl >= 0.005 ? S.TOTAL_GREEN : sumAdjPnl <= -0.005 ? S.TOTAL_RED : S.TOTAL_USD,
+        sumAdjPnl
+      )
   );
 
   const cols = [
     `<col min="1" max="1" width="14" customWidth="1"/>`,
-    `<col min="2" max="2" width="12" customWidth="1"/>`,
+    `<col min="2" max="2" width="14" customWidth="1"/>`,
     `<col min="3" max="3" width="16" customWidth="1"/>`,
     `<col min="4" max="4" width="16" customWidth="1"/>`,
     `<col min="5" max="5" width="16" customWidth="1"/>`,
     `<col min="6" max="6" width="20" customWidth="1"/>`,
-    `<col min="7" max="7" width="18" customWidth="1"/>`,
+    `<col min="7" max="7" width="16" customWidth="1"/>`,
     `<col min="8" max="8" width="18" customWidth="1"/>`,
   ].join('');
-
-  const merges = `<mergeCells count="2">
-    <mergeCell ref="A1:H1"/>
-    <mergeCell ref="A2:H2"/>
-  </mergeCells>`;
 
   return sheet(rows, cols, merges, 4);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// SHEET 4 — TRADE LOG  (full chronological record)
-// ═══════════════════════════════════════════════════════════════════════════════
-
 function buildTradeLogSheet(d: StellarExportData, sst: SST): string {
   let rows = '';
+  const merges: string[] = [];
 
-  // R1 — Title
-  rows += row(1, 36, sc(1, 1, 'Full Trade Log', S.TITLE, sst));
+  rows += row(1, 40, sc(1, 1, 'Full Trade Log  |  Chronological Record', S.TITLE, sst));
+  merges.push('A1:I1');
 
-  // R2 — headers
-  const hdrs = ['Date', 'Type', 'Action', 'Amount', 'Price', 'USDC Value', 'P&L', 'Price Source'];
-  rows += row(2, 22, hdrs.map((h, i) => sc(2, i + 1, h, S.HDR_NAVY, sst)).join(''));
+  const hdrs: [string, boolean][] = [
+    ['Date', false],
+    ['Type', false],
+    ['Category', false],
+    ['Action', false],
+    ['Amount', false],
+    ['Price ($)', true],
+    ['Value ($)', true],
+    ['Realized P&L ($)', true],
+    ['Price Source', false],
+  ];
+  rows += row(
+    2,
+    26,
+    hdrs
+      .map(([h, isRight], i) => sc(2, i + 1, h, isRight ? S.TBL_HDR_RIGHT : S.TBL_HDR, sst))
+      .join('')
+  );
 
   const trades = d.trades ?? [];
+  let sumValue = 0;
+  let sumPnl = 0;
+
   trades.forEach((t, i) => {
     const r = i + 3;
     const alt = i % 2 === 0;
     const bg = alt ? S.CELL : S.CELL_ALT;
-    const nbg = alt ? S.NUM : S.NUM_ALT;
-    const pnlS = (t.pnlNum ?? 0) > 0 ? S.PNL_GREEN : (t.pnlNum ?? 0) < 0 ? S.PNL_RED : nbg;
+    const priceS = alt ? S.PRICE : S.PRICE_ALT;
+    const usdS = alt ? S.USD : S.USD_ALT;
 
-    const typeStyle = t.type === 'BUY' ? S.PNL_GREEN : t.type === 'SELL' ? S.PNL_RED : S.KPI_BLUE;
+    const priceNum = parseNumeric(t.price);
+    const valNum = parseNumeric(t.usdc);
+    const pnlNum = Number.isFinite(Number(t.pnlNum)) ? Number(t.pnlNum) : 0;
+
+    sumValue += valNum;
+    sumPnl += pnlNum;
+
+    const typeStyle =
+      t.type === 'BUY' ? S.BADGE_BUY : t.type === 'SELL' ? S.BADGE_SELL : S.BADGE_SWAP;
+    const categoryLabel = t.category === 'defi' ? 'DeFi' : 'Spot';
+    const cleanAction = String(t.action || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const actionDisplay =
+      t.label && !cleanAction.toUpperCase().includes(t.label.toUpperCase())
+        ? `${cleanAction} (${t.label})`
+        : cleanAction;
 
     rows += row(
       r,
-      16,
+      21,
       sc(r, 1, t.date, bg, sst) +
         sc(r, 2, t.type, typeStyle, sst) +
-        sc(r, 3, t.action, bg, sst) +
-        sc(r, 4, t.amount, bg, sst) +
-        sc(r, 5, t.price, nbg, sst) +
-        sc(r, 6, t.usdc, nbg, sst) +
-        sc(r, 7, t.pnl ?? '', pnlS, sst) +
-        sc(r, 8, t.source ?? '', bg, sst)
+        sc(r, 3, categoryLabel, bg, sst) +
+        sc(r, 4, actionDisplay, bg, sst) +
+        sc(r, 5, t.amount, bg, sst) +
+        nc(r, 6, priceNum || null, priceS) +
+        nc(r, 7, valNum, usdS) +
+        nc(r, 8, Math.abs(pnlNum) >= 0.005 ? pnlNum : null, getPnlCellStyle(pnlNum, alt)) +
+        sc(r, 9, t.source ?? '', bg, sst)
     );
   });
 
   if (trades.length === 0) {
-    rows += row(3, 16, sc(3, 1, 'No trade data available for this period.', S.CELL, sst));
+    rows += row(3, 22, sc(3, 1, 'No trade data recorded for this period.', S.CELL, sst));
+    merges.push('A3:I3');
   }
 
-  // Total row
   const dataStart = 3;
   const dataEnd = dataStart + Math.max(trades.length, 1) - 1;
   const totalRow = dataEnd + 1;
-  rows += row(totalRow, 22, sc(totalRow, 1, `TOTAL (${trades.length} trades)`, S.TOTAL_LBL, sst));
+
+  rows += row(
+    totalRow,
+    24,
+    sc(totalRow, 1, `TOTAL (${trades.length} trades)`, S.TOTAL_LBL, sst) +
+      sc(totalRow, 2, '', S.TOTAL_LBL, sst) +
+      sc(totalRow, 3, '', S.TOTAL_LBL, sst) +
+      sc(totalRow, 4, '', S.TOTAL_LBL, sst) +
+      sc(totalRow, 5, '', S.TOTAL_LBL, sst) +
+      sc(totalRow, 6, '', S.TOTAL_LBL, sst) +
+      fc(totalRow, 7, `SUM(G${dataStart}:G${dataEnd})`, S.TOTAL_USD, sumValue) +
+      fc(
+        totalRow,
+        8,
+        `SUM(H${dataStart}:H${dataEnd})`,
+        sumPnl >= 0.005 ? S.TOTAL_GREEN : sumPnl <= -0.005 ? S.TOTAL_RED : S.TOTAL_USD,
+        sumPnl
+      ) +
+      sc(totalRow, 9, '', S.TOTAL_LBL, sst)
+  );
 
   const cols = [
     `<col min="1" max="1" width="14" customWidth="1"/>`,
-    `<col min="2" max="2" width="9"  customWidth="1"/>`,
-    `<col min="3" max="3" width="16" customWidth="1"/>`,
-    `<col min="4" max="4" width="36" customWidth="1"/>`,
-    `<col min="5" max="5" width="18" customWidth="1"/>`,
-    `<col min="6" max="6" width="14" customWidth="1"/>`,
+    `<col min="2" max="2" width="10" customWidth="1"/>`,
+    `<col min="3" max="3" width="11" customWidth="1"/>`,
+    `<col min="4" max="4" width="22" customWidth="1"/>`,
+    `<col min="5" max="5" width="34" customWidth="1"/>`,
+    `<col min="6" max="6" width="15" customWidth="1"/>`,
     `<col min="7" max="7" width="14" customWidth="1"/>`,
-    `<col min="8" max="8" width="30" customWidth="1"/>`,
+    `<col min="8" max="8" width="16" customWidth="1"/>`,
+    `<col min="9" max="9" width="52" customWidth="1"/>`,
   ].join('');
-
-  const merges = `<mergeCells count="1"><mergeCell ref="A1:H1"/></mergeCells>`;
 
   return sheet(rows, cols, merges, 2);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// XLSX PACKAGE ASSEMBLY
-// ═══════════════════════════════════════════════════════════════════════════════
+function buildDefiVaultsSheet(vaults: StellarDefiPositionRow[], sst: SST): string {
+  let rows = '';
+  const merges: string[] = [];
+
+  rows += row(1, 40, sc(1, 1, 'DeFi & Yield Vault Positions', S.TITLE, sst));
+  merges.push('A1:J1');
+
+  const hdrs: [string, boolean][] = [
+    ['Vault', false],
+    ['Asset', false],
+    ['Deposited ($)', true],
+    ['Withdrawn ($)', true],
+    ['Cost Basis ($)', true],
+    ['Vault Shares', true],
+    ['Share NAV ($)', true],
+    ['Current Value ($)', true],
+    ['Yield P&L ($)', true],
+    ['ROI %', true],
+  ];
+  rows += row(
+    2,
+    26,
+    hdrs
+      .map(([h, isRight], i) => sc(2, i + 1, h, isRight ? S.TBL_HDR_RIGHT : S.TBL_HDR, sst))
+      .join('')
+  );
+
+  const dataStart = 3;
+  let sumDeposited = 0;
+  let sumWithdrawn = 0;
+  let sumCostBasis = 0;
+  let sumValue = 0;
+  let sumPnl = 0;
+
+  vaults.forEach((v, i) => {
+    const r = dataStart + i;
+    const alt = i % 2 === 0;
+    const bg = alt ? S.CELL : S.CELL_ALT;
+    const usdS = alt ? S.USD : S.USD_ALT;
+    const qtyS = alt ? S.QTY : S.QTY_ALT;
+    const priceS = alt ? S.PRICE : S.PRICE_ALT;
+
+    const deposited = Number(v.deposited || 0);
+    const withdrawn = Number(v.withdrawn || 0);
+    const costBasis = Number(v.costBasis ?? deposited);
+    const shares = Number(v.shares || 0);
+    const nav = Number(v.currentPrice || 0);
+    const curVal = Number(v.currentValue || 0);
+    const pnlVal = Number(v.pnl ?? v.unrealized ?? 0);
+    const roi = costBasis > 0 ? pnlVal / costBasis : 0;
+
+    sumDeposited += deposited;
+    sumWithdrawn += withdrawn;
+    sumCostBasis += costBasis;
+    sumValue += curVal;
+    sumPnl += pnlVal;
+
+    rows += row(
+      r,
+      22,
+      sc(r, 1, v.label || `${v.asset} Vault`, alt ? S.CELL_BOLD : S.CELL_BOLD_ALT, sst) +
+        sc(r, 2, v.asset, bg, sst) +
+        nc(r, 3, deposited, usdS) +
+        nc(r, 4, withdrawn, usdS) +
+        nc(r, 5, costBasis, usdS) +
+        nc(r, 6, shares, qtyS) +
+        nc(r, 7, nav, priceS) +
+        nc(r, 8, curVal, usdS) +
+        nc(r, 9, pnlVal, getPnlCellStyle(pnlVal, alt)) +
+        fc(r, 10, `IF(E${r}>0,I${r}/E${r},0)`, roi >= 0 ? S.PCT_GREEN : S.PCT_RED, roi)
+    );
+  });
+
+  const dataEnd = dataStart + Math.max(vaults.length, 1) - 1;
+  const totalRow = dataEnd + 1;
+  const totalRoi = sumCostBasis > 0 ? sumPnl / sumCostBasis : 0;
+
+  rows += row(
+    totalRow,
+    24,
+    sc(totalRow, 1, 'TOTAL', S.TOTAL_LBL, sst) +
+      sc(totalRow, 2, '', S.TOTAL_LBL, sst) +
+      fc(totalRow, 3, `SUM(C${dataStart}:C${dataEnd})`, S.TOTAL_USD, sumDeposited) +
+      fc(totalRow, 4, `SUM(D${dataStart}:D${dataEnd})`, S.TOTAL_USD, sumWithdrawn) +
+      fc(totalRow, 5, `SUM(E${dataStart}:E${dataEnd})`, S.TOTAL_USD, sumCostBasis) +
+      sc(totalRow, 6, '', S.TOTAL_LBL, sst) +
+      sc(totalRow, 7, '', S.TOTAL_LBL, sst) +
+      fc(totalRow, 8, `SUM(H${dataStart}:H${dataEnd})`, S.TOTAL_USD, sumValue) +
+      fc(
+        totalRow,
+        9,
+        `SUM(I${dataStart}:I${dataEnd})`,
+        sumPnl >= 0.005 ? S.TOTAL_GREEN : sumPnl <= -0.005 ? S.TOTAL_RED : S.TOTAL_USD,
+        sumPnl
+      ) +
+      fc(
+        totalRow,
+        10,
+        `IF(E${totalRow}>0,I${totalRow}/E${totalRow},0)`,
+        totalRoi >= 0 ? S.PCT_GREEN : S.PCT_RED,
+        totalRoi
+      )
+  );
+
+  const cols = [
+    `<col min="1" max="1" width="28" customWidth="1"/>`,
+    `<col min="2" max="2" width="12" customWidth="1"/>`,
+    `<col min="3" max="3" width="15" customWidth="1"/>`,
+    `<col min="4" max="4" width="15" customWidth="1"/>`,
+    `<col min="5" max="5" width="15" customWidth="1"/>`,
+    `<col min="6" max="6" width="16" customWidth="1"/>`,
+    `<col min="7" max="7" width="15" customWidth="1"/>`,
+    `<col min="8" max="8" width="16" customWidth="1"/>`,
+    `<col min="9" max="9" width="15" customWidth="1"/>`,
+    `<col min="10" max="10" width="12" customWidth="1"/>`,
+  ].join('');
+
+  return sheet(rows, cols, merges, 2);
+}
 
 function rel(id: string, type: string, target: string): string {
   const base = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
@@ -859,23 +1469,40 @@ function rel(id: string, type: string, target: string): string {
 
 function buildXlsxZip(d: StellarExportData): Uint8Array {
   const sst = makeSST();
+  const disposals = normalizeDisposals(d);
 
-  // Build sheets (order matters: sst must be built before xml() is called)
-  const s1 = buildSummarySheet(d, sst);
-  const s2 = buildCostBasisSheet(d, sst);
-  const s3 = buildDisposalsSheet(d, sst);
-  const s4 = buildTradeLogSheet(d, sst);
+  const summary = buildSummarySheet(d, disposals, sst);
+  const chartXml = buildChartXml(summary.chartConfig);
+  const drawingXml = buildDrawingXml();
+
+  const sheets: { name: string; xml: string }[] = [
+    { name: 'Summary', xml: summary.xml },
+    { name: 'Cost Basis', xml: buildCostBasisSheet(d, sst) },
+    { name: 'Disposals', xml: buildDisposalsSheet(d, disposals, sst) },
+    { name: 'Trade Log', xml: buildTradeLogSheet(d, sst) },
+  ];
+
+  if (d.defiPositions && d.defiPositions.length > 0) {
+    sheets.push({ name: 'DeFi Vaults', xml: buildDefiVaultsSheet(d.defiPositions, sst) });
+  }
+
   const sstXml = sst.xml();
+
+  const sheetOverrides = sheets
+    .map(
+      (_, idx) =>
+        `  <Override PartName="/xl/worksheets/sheet${idx + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+    )
+    .join('\n');
 
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml"  ContentType="application/xml"/>
   <Override PartName="/xl/workbook.xml"          ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-  <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-  <Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+${sheetOverrides}
+  <Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>
+  <Override PartName="/xl/charts/chart1.xml"     ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>
   <Override PartName="/xl/sharedStrings.xml"     ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
   <Override PartName="/xl/styles.xml"            ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
 </Types>`;
@@ -885,25 +1512,39 @@ function buildXlsxZip(d: StellarExportData): Uint8Array {
   ${rel('rId1', 'officeDocument', 'xl/workbook.xml')}
 </Relationships>`;
 
+  const sheetNodes = sheets
+    .map((s, idx) => `    <sheet name="${xe(s.name)}" sheetId="${idx + 1}" r:id="rId${idx + 1}"/>`)
+    .join('\n');
+
   const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
           xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    <sheet name="Summary"    sheetId="1" r:id="rId1"/>
-    <sheet name="Cost Basis" sheetId="2" r:id="rId2"/>
-    <sheet name="Disposals"  sheetId="3" r:id="rId3"/>
-    <sheet name="Trade Log"  sheetId="4" r:id="rId4"/>
+${sheetNodes}
   </sheets>
 </workbook>`;
 
+  const stylesRelId = `rId${sheets.length + 1}`;
+  const sstRelId = `rId${sheets.length + 2}`;
+  const wbRelsList = [
+    ...sheets.map((_, idx) => rel(`rId${idx + 1}`, 'worksheet', `worksheets/sheet${idx + 1}.xml`)),
+    rel(stylesRelId, 'styles', 'styles.xml'),
+    rel(sstRelId, 'sharedStrings', 'sharedStrings.xml'),
+  ].join('\n  ');
+
   const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  ${rel('rId1', 'worksheet', 'worksheets/sheet1.xml')}
-  ${rel('rId2', 'worksheet', 'worksheets/sheet2.xml')}
-  ${rel('rId3', 'worksheet', 'worksheets/sheet3.xml')}
-  ${rel('rId4', 'worksheet', 'worksheets/sheet4.xml')}
-  ${rel('rId5', 'styles', 'styles.xml')}
-  ${rel('rId6', 'sharedStrings', 'sharedStrings.xml')}
+  ${wbRelsList}
+</Relationships>`;
+
+  const sheet1Rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${rel('rId1', 'drawing', '../drawings/drawing1.xml')}
+</Relationships>`;
+
+  const drawing1Rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${rel('rId1', 'chart', '../charts/chart1.xml')}
 </Relationships>`;
 
   const entries: Record<string, Uint8Array> = {
@@ -913,16 +1554,18 @@ function buildXlsxZip(d: StellarExportData): Uint8Array {
     'xl/_rels/workbook.xml.rels': strToU8(wbRels),
     'xl/styles.xml': strToU8(stylesXml()),
     'xl/sharedStrings.xml': strToU8(sstXml),
-    'xl/worksheets/sheet1.xml': strToU8(s1),
-    'xl/worksheets/sheet2.xml': strToU8(s2),
-    'xl/worksheets/sheet3.xml': strToU8(s3),
-    'xl/worksheets/sheet4.xml': strToU8(s4),
+    'xl/worksheets/_rels/sheet1.xml.rels': strToU8(sheet1Rels),
+    'xl/drawings/drawing1.xml': strToU8(drawingXml),
+    'xl/drawings/_rels/drawing1.xml.rels': strToU8(drawing1Rels),
+    'xl/charts/chart1.xml': strToU8(chartXml),
   };
+
+  sheets.forEach((s, idx) => {
+    entries[`xl/worksheets/sheet${idx + 1}.xml`] = strToU8(s.xml);
+  });
 
   return buildZipFromParts(entries);
 }
-
-// ─── Download helpers ─────────────────────────────────────────────────────────
 
 function downloadBlob(data: Uint8Array, filename: string, mime: string): void {
   const blob = new Blob([data.buffer as ArrayBuffer], { type: mime });
@@ -935,10 +1578,6 @@ function downloadBlob(data: Uint8Array, filename: string, mime: string): void {
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// PUBLIC API — Stellar Report (real XLSX with 4 sheets + cross-sheet formulas)
-// ═══════════════════════════════════════════════════════════════════════════════
 
 export function exportStellarReport(stellar: StellarExportData): void {
   const zip = buildXlsxZip(stellar);
