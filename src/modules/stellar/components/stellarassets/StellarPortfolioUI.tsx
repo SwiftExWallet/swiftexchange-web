@@ -479,17 +479,24 @@ const StellarPortfolioUI: React.FC = () => {
           positions: fullData.positions?.map((pos: any) => {
             const config = stellarCostBasis[pos.asset];
             const autoKey = `${pos.asset}::${pos.issuer || 'native'}`;
-            const autoVal = fullData.autoCostBasis?.[autoKey];
+            const autoVal =
+              fullData.autoCostBasis?.[autoKey] ??
+              fullData.autoCostBasis?.[`${pos.asset}::native`] ??
+              fullData.autoCostBasis?.[pos.asset];
 
-            const openingAmount =
+            const parsedAmt =
               config?.openingAmount !== undefined && config?.openingAmount !== ''
                 ? parseFloat(config.openingAmount)
-                : (autoVal?.amount ?? null);
+                : (autoVal?.amount ?? autoVal?.openingAmount ?? pos.openingAmount ?? null);
+            const openingAmount =
+              parsedAmt != null && Number.isFinite(Number(parsedAmt)) ? Number(parsedAmt) : null;
 
-            const openingCostPerUnit =
+            const parsedCpu =
               config?.costPerUnit !== undefined && config?.costPerUnit !== ''
                 ? parseFloat(config.costPerUnit)
-                : (autoVal?.price ?? null);
+                : (autoVal?.price ?? autoVal?.costPerUnit ?? pos.openingCostPerUnit ?? null);
+            const openingCostPerUnit =
+              parsedCpu != null && Number.isFinite(Number(parsedCpu)) ? Number(parsedCpu) : null;
 
             return { ...pos, openingAmount, openingCostPerUnit };
           }),
@@ -527,6 +534,7 @@ const StellarPortfolioUI: React.FC = () => {
       activeDays: stellarPnlData?.activeDays ?? 0,
       mostTradedAsset: stellarPnlData?.mostTradedAsset ?? 'None',
       usdcSpent: stellarPnlData?.usdcSpent ?? 0,
+      usdcReceived: stellarPnlData?.usdcReceived ?? 0,
       netUSDCFlow: stellarPnlData?.netUSDCFlow ?? 0,
       lowLiquidityAssets: stellarPnlData?.lowLiquidityAssets || [],
       autoCostBasis: stellarPnlData?.autoCostBasis || {},
@@ -1943,13 +1951,21 @@ const StellarPortfolioUI: React.FC = () => {
             </div>
           ))}
         </div>
-        <div className="grid grid-cols-2 gap-2 pt-3 border-t border-[var(--color-border)]/60">
+        <div className="grid grid-cols-3 gap-2 pt-3 border-t border-[var(--color-border)]/60">
           <div className="flex flex-col">
             <span className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider mb-0.5">
               USDC Spent
             </span>
             <span className="text-xs sm:text-sm font-bold text-[var(--color-text-primary)]">
               {formatUsd(Number(safePnlData.usdcSpent))}
+            </span>
+          </div>
+          <div className="flex flex-col">
+            <span className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider mb-0.5">
+              USDC Received
+            </span>
+            <span className="text-xs sm:text-sm font-bold text-[var(--color-text-primary)]">
+              {formatUsd(Number(safePnlData.usdcReceived))}
             </span>
           </div>
           <div className="flex flex-col text-right sm:text-left">
@@ -2125,11 +2141,17 @@ const StellarPortfolioUI: React.FC = () => {
         >
           {formatUsd(safePnlData.totalPnL, safePnlData.totalPnL !== 0)}
         </div>
-        <div className="flex items-center gap-3 mt-2.5 pt-2.5 border-t border-[var(--color-border)] text-[10px] text-[var(--color-text-secondary)]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2.5 pt-2.5 border-t border-[var(--color-border)] text-[10px] text-[var(--color-text-secondary)]">
           <span>
             Spent:{' '}
             <strong className="text-[var(--color-text-primary)]">
               {formatUsd(safePnlData.usdcSpent)}
+            </strong>
+          </span>
+          <span>
+            Received:{' '}
+            <strong className="text-[var(--color-text-primary)]">
+              {formatUsd(safePnlData.usdcReceived)}
             </strong>
           </span>
           <span>

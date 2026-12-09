@@ -85,6 +85,15 @@ export interface StellarExportData {
   positions?: StellarPositionRow[];
   disposals?: StellarDisposalRow[];
   defiPositions?: StellarDefiPositionRow[];
+  autoCostBasis?: Record<
+    string,
+    {
+      amount?: number | null;
+      price?: number | null;
+      openingAmount?: number | null;
+      costPerUnit?: number | null;
+    }
+  >;
 }
 
 interface NormalizedDisposal {
@@ -130,6 +139,26 @@ function colLetter(n: number): string {
 
 function ref(r: number, c: number): string {
   return `${colLetter(c)}${r}`;
+}
+
+function resolveOpeningCostBasis(
+  pos: StellarPositionRow,
+  autoCostBasis?: StellarExportData['autoCostBasis']
+): { openingAmount: number | null; openingCostPerUnit: number | null } {
+  const autoKey = `${pos.asset}::${pos.issuer || 'native'}`;
+  const autoVal =
+    autoCostBasis?.[autoKey] ??
+    autoCostBasis?.[`${pos.asset}::native`] ??
+    autoCostBasis?.[pos.asset];
+
+  const rawAmt = pos.openingAmount ?? autoVal?.amount ?? autoVal?.openingAmount ?? null;
+  const rawCpu = pos.openingCostPerUnit ?? autoVal?.price ?? autoVal?.costPerUnit ?? null;
+
+  const openingAmount = rawAmt != null && Number.isFinite(Number(rawAmt)) ? Number(rawAmt) : null;
+  const openingCostPerUnit =
+    rawCpu != null && Number.isFinite(Number(rawCpu)) ? Number(rawCpu) : null;
+
+  return { openingAmount, openingCostPerUnit };
 }
 
 function parseNumeric(val: string | number | null | undefined): number {
@@ -281,17 +310,30 @@ const S = Object.freeze({
   BADGE_BUY: 42,
   BADGE_SELL: 43,
   BADGE_SWAP: 44,
+  KPI_NEUTRAL_PREC: 45,
+  KPI_GREEN_PREC: 46,
+  KPI_RED_PREC: 47,
+  PNL_GREEN_PREC: 48,
+  PNL_RED_PREC: 49,
+  PNL_GREEN_ALT_PREC: 50,
+  PNL_RED_ALT_PREC: 51,
+  USD_PREC: 52,
+  USD_ALT_PREC: 53,
+  TOTAL_USD_PREC: 54,
+  TOTAL_GREEN_PREC: 55,
+  TOTAL_RED_PREC: 56,
 });
 
 function stylesXml(): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="5">
+  <numFmts count="6">
     <numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.0000"/>
     <numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0.00"/>
     <numFmt numFmtId="166" formatCode="#,##0.0000"/>
     <numFmt numFmtId="167" formatCode="#,##0"/>
     <numFmt numFmtId="168" formatCode="0.00%"/>
+    <numFmt numFmtId="169" formatCode="&quot;$&quot;#,##0.000000"/>
   </numFmts>
   <fonts count="13">
     <font><sz val="10"/><color rgb="FF1E293B"/><name val="Arial"/></font>
@@ -357,7 +399,7 @@ function stylesXml(): string {
     </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="45">
+  <cellXfs count="57">
     <xf numFmtId="0"   fontId="0"  fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0"   fontId="1"  fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
     <xf numFmtId="0"   fontId="2"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
@@ -403,15 +445,55 @@ function stylesXml(): string {
     <xf numFmtId="0"   fontId="8"  fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0"   fontId="9"  fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0"   fontId="12" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="169" fontId="5"  fillId="5" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="169" fontId="6"  fillId="5" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="169" fontId="7"  fillId="5" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="169" fontId="8"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="169" fontId="9"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="169" fontId="8"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="169" fontId="9"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="169" fontId="0"  fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="169" fontId="0"  fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="169" fontId="3"  fillId="4" borderId="7" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="169" fontId="8"  fillId="4" borderId="7" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="169" fontId="9"  fillId="4" borderId="7" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
 }
 
-function getPnlCellStyle(val: number, alt: boolean): number {
-  if (val >= 0.005) return alt ? S.PNL_GREEN : S.PNL_GREEN_ALT;
-  if (val <= -0.005) return alt ? S.PNL_RED : S.PNL_RED_ALT;
+function isSubCent(val: number): boolean {
+  const abs = Math.abs(val);
+  return abs > 1e-9 && abs < 0.01;
+}
+
+function getUsdCellStyle(val: number, alt: boolean): number {
+  if (isSubCent(val)) return alt ? S.USD_PREC : S.USD_ALT_PREC;
   return alt ? S.USD : S.USD_ALT;
+}
+
+function getTotalUsdStyle(val: number): number {
+  return isSubCent(val) ? S.TOTAL_USD_PREC : S.TOTAL_USD;
+}
+
+function getTotalPnlStyle(val: number): number {
+  const prec = isSubCent(val);
+  if (val > 1e-9) return prec ? S.TOTAL_GREEN_PREC : S.TOTAL_GREEN;
+  if (val < -1e-9) return prec ? S.TOTAL_RED_PREC : S.TOTAL_RED;
+  return prec ? S.TOTAL_USD_PREC : S.TOTAL_USD;
+}
+
+function getPnlCellStyle(val: number, alt: boolean): number {
+  const prec = isSubCent(val);
+  if (val > 1e-9) {
+    if (prec) return alt ? S.PNL_GREEN_PREC : S.PNL_GREEN_ALT_PREC;
+    return alt ? S.PNL_GREEN : S.PNL_GREEN_ALT;
+  }
+  if (val < -1e-9) {
+    if (prec) return alt ? S.PNL_RED_PREC : S.PNL_RED_ALT_PREC;
+    return alt ? S.PNL_RED : S.PNL_RED_ALT;
+  }
+  return getUsdCellStyle(val, alt);
 }
 
 function buildChartXml(cfg: ChartConfig): string {
@@ -562,7 +644,7 @@ function buildDrawingXml(): string {
       <xdr:rowOff>0</xdr:rowOff>
     </xdr:from>
     <xdr:to>
-      <xdr:col>7</xdr:col>
+      <xdr:col>8</xdr:col>
       <xdr:colOff>0</xdr:colOff>
       <xdr:row>20</xdr:row>
       <xdr:rowOff>0</xdr:rowOff>
@@ -603,7 +685,7 @@ function buildSummarySheet(
   });
 
   rows += row(1, 42, sc(1, 1, 'SwiftEx  |  Stellar Portfolio & P&L Report', S.TITLE, sst));
-  merges.push('A1:G1');
+  merges.push('A1:H1');
 
   rows += row(
     2,
@@ -616,7 +698,7 @@ function buildSummarySheet(
       sst
     )
   );
-  merges.push('A2:G2');
+  merges.push('A2:H2');
 
   rows += row(3, 10, '');
 
@@ -631,12 +713,13 @@ function buildSummarySheet(
       sst
     )
   );
-  merges.push('A4:G4');
+  merges.push('A4:H4');
 
   rows += row(5, 10, '');
 
   const kpiHeaders = [
     'PORTFOLIO VALUE',
+    'DEFI VAULTS',
     'TOTAL P&L',
     'REALIZED P&L',
     'UNREALIZED P&L',
@@ -646,8 +729,17 @@ function buildSummarySheet(
   ];
   rows += row(6, 22, kpiHeaders.map((h, i) => sc(6, i + 1, h, S.KPI_LBL, sst)).join(''));
 
-  const kpiSignedStyle = (v: number) =>
-    v >= 0.005 ? S.KPI_GREEN : v <= -0.005 ? S.KPI_RED : S.KPI_NEUTRAL;
+  const kpiNeutralStyle = (v: number) => (isSubCent(v) ? S.KPI_NEUTRAL_PREC : S.KPI_NEUTRAL);
+  const kpiSignedStyle = (v: number) => {
+    const prec = isSubCent(v);
+    if (v > 1e-9) return prec ? S.KPI_GREEN_PREC : S.KPI_GREEN;
+    if (v < -1e-9) return prec ? S.KPI_RED_PREC : S.KPI_RED;
+    return prec ? S.KPI_NEUTRAL_PREC : S.KPI_NEUTRAL;
+  };
+
+  const defiPositions = d.defiPositions ?? [];
+  const defiValue = defiPositions.reduce((sum, v) => sum + Number(v.currentValue ?? 0), 0);
+  const defiTotalRow = 3 + Math.max(defiPositions.length, 1);
 
   const portfolioVal =
     d.totalPortfolioValue ??
@@ -656,16 +748,22 @@ function buildSummarySheet(
       0
     );
 
+  const defiKpiCell =
+    defiPositions.length > 0
+      ? fc(7, 2, `'DeFi Vaults'!H${defiTotalRow}`, kpiNeutralStyle(defiValue), defiValue)
+      : nc(7, 2, 0, S.KPI_NEUTRAL);
+
   rows += row(
     7,
     34,
-    nc(7, 1, portfolioVal, S.KPI_NEUTRAL) +
-      nc(7, 2, d.totalPnL, kpiSignedStyle(d.totalPnL)) +
-      nc(7, 3, d.totalRealized, kpiSignedStyle(d.totalRealized)) +
-      nc(7, 4, d.totalUnrealized, kpiSignedStyle(d.totalUnrealized)) +
-      nc(7, 5, d.usdcSpent, S.KPI_NEUTRAL) +
-      nc(7, 6, d.usdcReceived, S.KPI_NEUTRAL) +
-      nc(7, 7, d.netUSDCFlow, kpiSignedStyle(d.netUSDCFlow))
+    nc(7, 1, portfolioVal, kpiNeutralStyle(portfolioVal)) +
+      defiKpiCell +
+      nc(7, 3, d.totalPnL, kpiSignedStyle(d.totalPnL)) +
+      nc(7, 4, d.totalRealized, kpiSignedStyle(d.totalRealized)) +
+      nc(7, 5, d.totalUnrealized, kpiSignedStyle(d.totalUnrealized)) +
+      nc(7, 6, d.usdcSpent, kpiNeutralStyle(d.usdcSpent)) +
+      nc(7, 7, d.usdcReceived, kpiNeutralStyle(d.usdcReceived)) +
+      nc(7, 8, d.netUSDCFlow, kpiSignedStyle(d.netUSDCFlow))
   );
 
   rows += row(8, 12, '');
@@ -676,15 +774,16 @@ function buildSummarySheet(
 
   const cachedAdjRealized = disposals.reduce((sum, disp) => {
     const posObj = d.positions?.find(p => p.asset === disp.asset);
-    const cpu = posObj?.openingCostPerUnit ?? 0;
+    const cpu = posObj
+      ? (resolveOpeningCostBasis(posObj, d.autoCostBasis).openingCostPerUnit ?? 0)
+      : 0;
     return sum + (disp.proceeds - disp.amountSold * cpu);
   }, 0);
 
   const cachedAdjUnrealized = (d.positions ?? []).reduce((sum, pos) => {
-    if (pos.openingAmount != null && pos.openingCostPerUnit != null) {
-      return (
-        sum + (pos.remaining * (pos.currentPrice ?? 0) - pos.openingAmount * pos.openingCostPerUnit)
-      );
+    const { openingAmount, openingCostPerUnit } = resolveOpeningCostBasis(pos, d.autoCostBasis);
+    if (openingAmount != null && openingCostPerUnit != null) {
+      return sum + (pos.remaining * (pos.currentPrice ?? 0) - openingAmount * openingCostPerUnit);
     }
     return sum;
   }, 0);
@@ -695,13 +794,13 @@ function buildSummarySheet(
     sc(9, 1, 'Cost-Basis Adjusted Realized P&L (auto-linked from Disposals)', S.LINK_ROW_LBL, sst) +
       fc(
         9,
-        7,
+        8,
         `'Disposals'!H${dispTotalRow}`,
         cachedAdjRealized >= 0 ? S.FORMULA_G : S.FORMULA_R,
         cachedAdjRealized
       )
   );
-  merges.push('A9:F9');
+  merges.push('A9:G9');
 
   rows += row(
     10,
@@ -715,13 +814,13 @@ function buildSummarySheet(
     ) +
       fc(
         10,
-        7,
+        8,
         `'Cost Basis'!G${cbTotalRow}`,
         cachedAdjUnrealized >= 0 ? S.FORMULA_G : S.FORMULA_R,
         cachedAdjUnrealized
       )
   );
-  merges.push('A10:F10');
+  merges.push('A10:G10');
 
   rows += row(11, 14, '');
 
@@ -790,7 +889,6 @@ function buildSummarySheet(
     const bg = alt ? S.CELL_BOLD : S.CELL_BOLD_ALT;
     const qtyS = alt ? S.QTY : S.QTY_ALT;
     const priceS = alt ? S.PRICE : S.PRICE_ALT;
-    const usdS = alt ? S.USD : S.USD_ALT;
     const curVal = pos.currentValue ?? (pos.currentPrice ?? 0) * pos.remaining;
     const unr = pos.unrealized ?? 0;
     const rlz = pos.realizedPnL ?? 0;
@@ -806,7 +904,7 @@ function buildSummarySheet(
         nc(r, 2, pos.remaining, qtyS) +
         nc(r, 3, pos.avgCost, priceS) +
         nc(r, 4, pos.currentPrice, priceS) +
-        nc(r, 5, curVal, usdS) +
+        nc(r, 5, curVal, getUsdCellStyle(curVal, alt)) +
         nc(r, 6, unr, getPnlCellStyle(unr, alt)) +
         nc(r, 7, rlz, getPnlCellStyle(rlz, alt))
     );
@@ -829,30 +927,124 @@ function buildSummarySheet(
       sc(posTotalRow, 2, '', S.TOTAL_LBL, sst) +
       sc(posTotalRow, 3, '', S.TOTAL_LBL, sst) +
       sc(posTotalRow, 4, '', S.TOTAL_LBL, sst) +
-      fc(posTotalRow, 5, `SUM(E${posDataStart}:E${posDataEnd})`, S.TOTAL_USD, sumCurrentVal) +
+      fc(
+        posTotalRow,
+        5,
+        `SUM(E${posDataStart}:E${posDataEnd})`,
+        getTotalUsdStyle(sumCurrentVal),
+        sumCurrentVal
+      ) +
       fc(
         posTotalRow,
         6,
         `SUM(F${posDataStart}:F${posDataEnd})`,
-        sumUnrealized >= 0.005
-          ? S.TOTAL_GREEN
-          : sumUnrealized <= -0.005
-            ? S.TOTAL_RED
-            : S.TOTAL_USD,
+        getTotalPnlStyle(sumUnrealized),
         sumUnrealized
       ) +
       fc(
         posTotalRow,
         7,
         `SUM(G${posDataStart}:G${posDataEnd})`,
-        sumRealized >= 0.005 ? S.TOTAL_GREEN : sumRealized <= -0.005 ? S.TOTAL_RED : S.TOTAL_USD,
+        getTotalPnlStyle(sumRealized),
         sumRealized
       )
   );
 
-  const guideStart = posTotalRow + 2;
+  let nextSectionRow = posTotalRow + 2;
+
+  if (defiPositions.length > 0) {
+    const defiHdrRow = nextSectionRow;
+    rows += row(defiHdrRow, 26, sc(defiHdrRow, 1, 'DeFi Vaults Breakdown', S.SECTION_BAR, sst));
+    merges.push(`A${defiHdrRow}:H${defiHdrRow}`);
+
+    const defiColHdr = defiHdrRow + 1;
+    const defiHdrs: [string, boolean][] = [
+      ['Vault', false],
+      ['Asset', false],
+      ['Deposited ($)', true],
+      ['Withdrawn ($)', true],
+      ['Cost Basis ($)', true],
+      ['Current Value ($)', true],
+      ['Yield P&L ($)', true],
+      ['ROI %', true],
+    ];
+    rows += row(
+      defiColHdr,
+      26,
+      defiHdrs
+        .map(([h, isRight], i) =>
+          sc(defiColHdr, i + 1, h, isRight ? S.TBL_HDR_RIGHT : S.TBL_HDR, sst)
+        )
+        .join('')
+    );
+
+    const dStart = defiColHdr + 1;
+    let sumDep = 0;
+    let sumWith = 0;
+    let sumCb = 0;
+    let sumDVal = 0;
+    let sumDPnl = 0;
+
+    defiPositions.forEach((v, i) => {
+      const r = dStart + i;
+      const alt = i % 2 === 0;
+      const bg = alt ? S.CELL : S.CELL_ALT;
+      const dep = Number(v.deposited || 0);
+      const wth = Number(v.withdrawn || 0);
+      const cb = Number(v.costBasis ?? dep);
+      const val = Number(v.currentValue || 0);
+      const pnl = Number(v.pnl ?? v.unrealized ?? 0);
+      const roi = cb > 0 ? pnl / cb : 0;
+
+      sumDep += dep;
+      sumWith += wth;
+      sumCb += cb;
+      sumDVal += val;
+      sumDPnl += pnl;
+
+      rows += row(
+        r,
+        22,
+        sc(r, 1, v.label || `${v.asset} Vault`, alt ? S.CELL_BOLD : S.CELL_BOLD_ALT, sst) +
+          sc(r, 2, v.asset, bg, sst) +
+          nc(r, 3, dep, getUsdCellStyle(dep, alt)) +
+          nc(r, 4, wth, getUsdCellStyle(wth, alt)) +
+          nc(r, 5, cb, getUsdCellStyle(cb, alt)) +
+          nc(r, 6, val, getUsdCellStyle(val, alt)) +
+          nc(r, 7, pnl, getPnlCellStyle(pnl, alt)) +
+          fc(r, 8, `IF(E${r}>0,G${r}/E${r},0)`, roi >= 0 ? S.PCT_GREEN : S.PCT_RED, roi)
+      );
+    });
+
+    const dEnd = dStart + defiPositions.length - 1;
+    const dTotalRow = dEnd + 1;
+    const dTotalRoi = sumCb > 0 ? sumDPnl / sumCb : 0;
+
+    rows += row(
+      dTotalRow,
+      24,
+      sc(dTotalRow, 1, 'TOTAL', S.TOTAL_LBL, sst) +
+        sc(dTotalRow, 2, '', S.TOTAL_LBL, sst) +
+        fc(dTotalRow, 3, `SUM(C${dStart}:C${dEnd})`, getTotalUsdStyle(sumDep), sumDep) +
+        fc(dTotalRow, 4, `SUM(D${dStart}:D${dEnd})`, getTotalUsdStyle(sumWith), sumWith) +
+        fc(dTotalRow, 5, `SUM(E${dStart}:E${dEnd})`, getTotalUsdStyle(sumCb), sumCb) +
+        fc(dTotalRow, 6, `SUM(F${dStart}:F${dEnd})`, getTotalUsdStyle(sumDVal), sumDVal) +
+        fc(dTotalRow, 7, `SUM(G${dStart}:G${dEnd})`, getTotalPnlStyle(sumDPnl), sumDPnl) +
+        fc(
+          dTotalRow,
+          8,
+          `IF(E${dTotalRow}>0,G${dTotalRow}/E${dTotalRow},0)`,
+          dTotalRoi >= 0 ? S.PCT_GREEN : S.PCT_RED,
+          dTotalRoi
+        )
+    );
+
+    nextSectionRow = dTotalRow + 2;
+  }
+
+  const guideStart = nextSectionRow;
   rows += row(guideStart, 26, sc(guideStart, 1, 'How to Read This Report', S.SECTION_BAR, sst));
-  merges.push(`A${guideStart}:G${guideStart}`);
+  merges.push(`A${guideStart}:H${guideStart}`);
 
   const guideLines = [
     'Realized P&L: Profit or loss locked in from completed sells and swaps during this period.',
@@ -864,7 +1056,7 @@ function buildSummarySheet(
   guideLines.forEach((line, idx) => {
     const r = guideStart + 1 + idx;
     rows += row(r, 20, sc(r, 1, line, S.NOTE, sst));
-    merges.push(`A${r}:G${r}`);
+    merges.push(`A${r}:H${r}`);
   });
 
   const cols = [
@@ -875,6 +1067,7 @@ function buildSummarySheet(
     `<col min="5" max="5" width="18" customWidth="1"/>`,
     `<col min="6" max="6" width="18" customWidth="1"/>`,
     `<col min="7" max="7" width="18" customWidth="1"/>`,
+    `<col min="8" max="8" width="18" customWidth="1"/>`,
   ].join('');
 
   let chartConfig: ChartConfig;
@@ -904,12 +1097,12 @@ function buildSummarySheet(
   } else {
     chartConfig = {
       title: 'Portfolio P&L & Cashflow (USD)',
-      catFormula: 'Summary!$B$6:$G$6',
+      catFormula: 'Summary!$C$6:$H$6',
       categories: ['Total P&L', 'Realized', 'Unrealized', 'Spent', 'Received', 'Net Flow'],
       series: [
         {
           name: 'Amount (USD)',
-          valFormula: 'Summary!$B$7:$G$7',
+          valFormula: 'Summary!$C$7:$H$7',
           values: [
             d.totalPnL,
             d.totalRealized,
@@ -977,8 +1170,8 @@ function buildCostBasisSheet(d: StellarExportData, sst: SST): string {
   positions.forEach((pos, i) => {
     const r = dataStart + i;
     const alt = i % 2 === 0;
-    const openingAmountVal = pos.openingAmount != null ? pos.openingAmount : null;
-    const openingCostVal = pos.openingCostPerUnit != null ? pos.openingCostPerUnit : null;
+    const { openingAmount: openingAmountVal, openingCostPerUnit: openingCostVal } =
+      resolveOpeningCostBasis(pos, d.autoCostBasis);
     const openingTotalVal =
       openingAmountVal !== null && openingCostVal !== null ? openingAmountVal * openingCostVal : 0;
     const currentPriceVal = pos.currentPrice ?? 0;
@@ -1011,9 +1204,9 @@ function buildCostBasisSheet(d: StellarExportData, sst: SST): string {
           r,
           7,
           unrealFormula,
-          cachedUnrealized >= 0.005
+          cachedUnrealized > 1e-9
             ? S.FORMULA_G
-            : cachedUnrealized <= -0.005
+            : cachedUnrealized < -1e-9
               ? S.FORMULA_R
               : S.FORMULA_USD,
           cachedUnrealized
@@ -1147,7 +1340,9 @@ function buildDisposalsSheet(
     const usdS = alt ? S.USD : S.USD_ALT;
 
     const posObj = d.positions?.find(p => p.asset === disp.asset);
-    const cpuCached = posObj?.openingCostPerUnit ?? 0;
+    const cpuCached = posObj
+      ? (resolveOpeningCostBasis(posObj, d.autoCostBasis).openingCostPerUnit ?? 0)
+      : 0;
     const cbCached = disp.amountSold * cpuCached;
     const adjCached = disp.proceeds - cbCached;
 
@@ -1263,7 +1458,6 @@ function buildTradeLogSheet(d: StellarExportData, sst: SST): string {
     const alt = i % 2 === 0;
     const bg = alt ? S.CELL : S.CELL_ALT;
     const priceS = alt ? S.PRICE : S.PRICE_ALT;
-    const usdS = alt ? S.USD : S.USD_ALT;
 
     const priceNum = parseNumeric(t.price);
     const valNum = parseNumeric(t.usdc);
@@ -1292,8 +1486,8 @@ function buildTradeLogSheet(d: StellarExportData, sst: SST): string {
         sc(r, 4, actionDisplay, bg, sst) +
         sc(r, 5, t.amount, bg, sst) +
         nc(r, 6, priceNum || null, priceS) +
-        nc(r, 7, valNum, usdS) +
-        nc(r, 8, Math.abs(pnlNum) >= 0.005 ? pnlNum : null, getPnlCellStyle(pnlNum, alt)) +
+        nc(r, 7, valNum, getUsdCellStyle(valNum, alt)) +
+        nc(r, 8, Math.abs(pnlNum) > 1e-9 ? pnlNum : null, getPnlCellStyle(pnlNum, alt)) +
         sc(r, 9, t.source ?? '', bg, sst)
     );
   });
@@ -1316,14 +1510,8 @@ function buildTradeLogSheet(d: StellarExportData, sst: SST): string {
       sc(totalRow, 4, '', S.TOTAL_LBL, sst) +
       sc(totalRow, 5, '', S.TOTAL_LBL, sst) +
       sc(totalRow, 6, '', S.TOTAL_LBL, sst) +
-      fc(totalRow, 7, `SUM(G${dataStart}:G${dataEnd})`, S.TOTAL_USD, sumValue) +
-      fc(
-        totalRow,
-        8,
-        `SUM(H${dataStart}:H${dataEnd})`,
-        sumPnl >= 0.005 ? S.TOTAL_GREEN : sumPnl <= -0.005 ? S.TOTAL_RED : S.TOTAL_USD,
-        sumPnl
-      ) +
+      fc(totalRow, 7, `SUM(G${dataStart}:G${dataEnd})`, getTotalUsdStyle(sumValue), sumValue) +
+      fc(totalRow, 8, `SUM(H${dataStart}:H${dataEnd})`, getTotalPnlStyle(sumPnl), sumPnl) +
       sc(totalRow, 9, '', S.TOTAL_LBL, sst)
   );
 
@@ -1380,7 +1568,6 @@ function buildDefiVaultsSheet(vaults: StellarDefiPositionRow[], sst: SST): strin
     const r = dataStart + i;
     const alt = i % 2 === 0;
     const bg = alt ? S.CELL : S.CELL_ALT;
-    const usdS = alt ? S.USD : S.USD_ALT;
     const qtyS = alt ? S.QTY : S.QTY_ALT;
     const priceS = alt ? S.PRICE : S.PRICE_ALT;
 
@@ -1404,12 +1591,12 @@ function buildDefiVaultsSheet(vaults: StellarDefiPositionRow[], sst: SST): strin
       22,
       sc(r, 1, v.label || `${v.asset} Vault`, alt ? S.CELL_BOLD : S.CELL_BOLD_ALT, sst) +
         sc(r, 2, v.asset, bg, sst) +
-        nc(r, 3, deposited, usdS) +
-        nc(r, 4, withdrawn, usdS) +
-        nc(r, 5, costBasis, usdS) +
+        nc(r, 3, deposited, getUsdCellStyle(deposited, alt)) +
+        nc(r, 4, withdrawn, getUsdCellStyle(withdrawn, alt)) +
+        nc(r, 5, costBasis, getUsdCellStyle(costBasis, alt)) +
         nc(r, 6, shares, qtyS) +
         nc(r, 7, nav, priceS) +
-        nc(r, 8, curVal, usdS) +
+        nc(r, 8, curVal, getUsdCellStyle(curVal, alt)) +
         nc(r, 9, pnlVal, getPnlCellStyle(pnlVal, alt)) +
         fc(r, 10, `IF(E${r}>0,I${r}/E${r},0)`, roi >= 0 ? S.PCT_GREEN : S.PCT_RED, roi)
     );
@@ -1424,19 +1611,31 @@ function buildDefiVaultsSheet(vaults: StellarDefiPositionRow[], sst: SST): strin
     24,
     sc(totalRow, 1, 'TOTAL', S.TOTAL_LBL, sst) +
       sc(totalRow, 2, '', S.TOTAL_LBL, sst) +
-      fc(totalRow, 3, `SUM(C${dataStart}:C${dataEnd})`, S.TOTAL_USD, sumDeposited) +
-      fc(totalRow, 4, `SUM(D${dataStart}:D${dataEnd})`, S.TOTAL_USD, sumWithdrawn) +
-      fc(totalRow, 5, `SUM(E${dataStart}:E${dataEnd})`, S.TOTAL_USD, sumCostBasis) +
-      sc(totalRow, 6, '', S.TOTAL_LBL, sst) +
-      sc(totalRow, 7, '', S.TOTAL_LBL, sst) +
-      fc(totalRow, 8, `SUM(H${dataStart}:H${dataEnd})`, S.TOTAL_USD, sumValue) +
       fc(
         totalRow,
-        9,
-        `SUM(I${dataStart}:I${dataEnd})`,
-        sumPnl >= 0.005 ? S.TOTAL_GREEN : sumPnl <= -0.005 ? S.TOTAL_RED : S.TOTAL_USD,
-        sumPnl
+        3,
+        `SUM(C${dataStart}:C${dataEnd})`,
+        getTotalUsdStyle(sumDeposited),
+        sumDeposited
       ) +
+      fc(
+        totalRow,
+        4,
+        `SUM(D${dataStart}:D${dataEnd})`,
+        getTotalUsdStyle(sumWithdrawn),
+        sumWithdrawn
+      ) +
+      fc(
+        totalRow,
+        5,
+        `SUM(E${dataStart}:E${dataEnd})`,
+        getTotalUsdStyle(sumCostBasis),
+        sumCostBasis
+      ) +
+      sc(totalRow, 6, '', S.TOTAL_LBL, sst) +
+      sc(totalRow, 7, '', S.TOTAL_LBL, sst) +
+      fc(totalRow, 8, `SUM(H${dataStart}:H${dataEnd})`, getTotalUsdStyle(sumValue), sumValue) +
+      fc(totalRow, 9, `SUM(I${dataStart}:I${dataEnd})`, getTotalPnlStyle(sumPnl), sumPnl) +
       fc(
         totalRow,
         10,
