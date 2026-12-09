@@ -161,7 +161,18 @@ export class SoroswapService {
   ): string {
     const isTestnet = this.isNetworkTestnet();
 
-    if (asset && typeof asset === 'object' && !(asset instanceof StellarSDK.Asset)) {
+    if (asset && (asset instanceof StellarSDK.Asset || typeof asset?.contractId === 'function')) {
+      if (typeof asset.isNative === 'function' && asset.isNative()) {
+        return isTestnet ? STELLAR_TESTNET_CONTRACT_MAP.XLM : asset.contractId(passphrase);
+      }
+      const code = typeof asset.getCode === 'function' ? asset.getCode().toUpperCase() : '';
+      if (isTestnet && code && STELLAR_TESTNET_CONTRACT_MAP[code]) {
+        return STELLAR_TESTNET_CONTRACT_MAP[code];
+      }
+      return asset.contractId(passphrase);
+    }
+
+    if (asset && typeof asset === 'object') {
       const contractCandidate = asset.contract || asset.contractAddress || asset.address;
       if (
         typeof contractCandidate === 'string' &&

@@ -677,6 +677,8 @@ export const useWalletStore = create<WalletState & WalletActions>()(
 
       try {
         await walletService.disconnect(type);
+      } catch (err) {
+        console.warn('[WalletStore] Provider disconnect failed:', err);
       } finally {
         set({ isDisconnecting: false });
       }
@@ -807,6 +809,7 @@ export const useWalletStore = create<WalletState & WalletActions>()(
         const sessions = await walletService.restoreSessions();
 
         if (!sessions.length) {
+          usePortfolioStore.getState().clearAssets();
           set({ isRestoringSession: false, hasRestoredSessions: true });
           return;
         }

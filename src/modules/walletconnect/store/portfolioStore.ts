@@ -130,6 +130,7 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
           set(state => ({
             assets: state.assets.filter(a => a.chainType !== chainType),
             lastFetched: 0,
+            lastConnectedWalletsStr: '',
             isFetching: false,
             isLoading: false,
             providerStatus: {
@@ -241,6 +242,7 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
           const fetchPromises = providersToFetch.map(async p => {
             try {
               const assets = await p.fetch({ connectedWallets, network });
+              if (get().lastConnectedWalletsStr !== currentWalletsStr) return;
 
               updateStateWithAssets(assets, p.id);
 

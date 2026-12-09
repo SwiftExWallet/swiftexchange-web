@@ -66,6 +66,7 @@ const AmmSwapUI = () => {
     setSlippageTolerance,
     swapTokens,
     refreshQuote,
+    ensureToTokenTrustline,
     buildTransaction,
     executeSwapWithWalletConnect,
     reset,
@@ -188,13 +189,15 @@ const AmmSwapUI = () => {
 
     setSwapStatus('pending');
     try {
-      const tx = await buildTransaction();
       const provider = getProvider(WalletType.STELLAR);
 
       if (!provider) {
         throw new Error('Stellar wallet provider not available');
       }
 
+      await ensureToTokenTrustline(provider);
+
+      const tx = await buildTransaction();
       const txHash = await executeSwapWithWalletConnect(tx, provider);
 
       try {

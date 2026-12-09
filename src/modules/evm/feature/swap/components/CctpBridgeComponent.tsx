@@ -1096,6 +1096,16 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
             </div>
           )}
 
+          {quote && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-brand/25 bg-brand/5 px-3 py-2.5 text-xs text-primary/90">
+              <Info size={14} className="shrink-0 mt-0.5 text-brand" />
+              <p className="leading-snug">
+                If you receive a message to claim your deposit, you must also sign the claim
+                transaction in your wallet to complete receipt.
+              </p>
+            </div>
+          )}
+
           {/* ACTION BUTTON */}
           <div className="pt-3">
             {!evmAddress || !stellarAddress ? (
@@ -1448,6 +1458,15 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           </div>
 
           {/* Dynamic Status Message */}
+          {status !== 'COMPLETED' && status !== 'FAILED' && status !== 'CANCELLED' && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-brand/25 bg-brand/5 px-3 py-2.5 text-xs text-primary/90">
+              <Info size={14} className="shrink-0 mt-0.5 text-brand" />
+              <p className="leading-snug">
+                If you receive a message to claim your deposit, you must also sign the claim
+                transaction in your wallet to complete receipt.
+              </p>
+            </div>
+          )}
           {message && (
             <div className="p-3 rounded-xl bg-secondary/80 border border-divider/40 flex items-center gap-2 text-xs text-primary">
               {(loading ||

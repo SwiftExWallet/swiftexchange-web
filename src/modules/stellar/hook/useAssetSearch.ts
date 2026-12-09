@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Horizon } from '@stellar/stellar-sdk';
 
@@ -114,7 +114,7 @@ export const useAssetSearch = ({
 }: UseAssetSearchProps): UseAssetSearchReturn => {
   const [displayedAssets, setDisplayedAssets] = useState<DisplayAsset[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
-  const safeAssetsRef = useRef<DisplayAsset[]>([]);
+  const [directoryVersion, setDirectoryVersion] = useState(0);
 
   const currentNetwork = useWalletStore(state => state.network);
   const isMainnet = currentNetwork === 'mainnet';
@@ -124,42 +124,42 @@ export const useAssetSearch = ({
     if (allAssets.length === 0) return;
 
     const issuers = allAssets.map(a => a.issuer).filter(Boolean);
+    const hasUnchecked = issuers.some(addr => !directoryCache.has(addr));
 
+    if (!hasUnchecked) return;
+
+    let cancelled = false;
     checkIssuersAgainstDirectory(issuers).then(() => {
-      const safe = allAssets.filter(a => !isUnsafe(a.issuer, a.balance)).map(enrichAsset);
-      safeAssetsRef.current = safe;
-      if (!searchTerm) {
-        setDisplayedAssets(safe);
+      if (!cancelled) {
+        setDirectoryVersion(v => v + 1);
       }
     });
+    return () => {
+      cancelled = true;
+    };
   }, [allAssets]);
 
   useEffect(() => {
     let isCancelled = false;
 
     const fetchAssets = async () => {
-      const safeAssets = safeAssetsRef.current.length > 0 ? safeAssetsRef.current : allAssets;
+      const safeAssets = allAssets.filter(a => !isUnsafe(a.issuer, a.balance)).map(enrichAsset);
 
       if (!searchTerm) {
         if (!isCancelled) {
-          setDisplayedAssets(
-            safeAssets.filter(a => !isUnsafe(a.issuer, a.balance)).map(enrichAsset)
-          );
+          setDisplayedAssets(safeAssets);
           setSearchLoading(false);
         }
         return;
       }
 
       const query = searchTerm.toLowerCase();
-      const filteredLocal = safeAssets
-        .filter(
-          a =>
-            !isUnsafe(a.issuer, a.balance) &&
-            (a.code.toLowerCase().includes(query) ||
-              (a.name && a.name.toLowerCase().includes(query)) ||
-              (a.domain && a.domain.toLowerCase().includes(query)))
-        )
-        .map(enrichAsset);
+      const filteredLocal = safeAssets.filter(
+        a =>
+          a.code.toLowerCase().includes(query) ||
+          (a.name && a.name.toLowerCase().includes(query)) ||
+          (a.domain && a.domain.toLowerCase().includes(query))
+      );
 
       if (!server || query.length < MIN_SEARCH_LENGTH) {
         if (!isCancelled) {
@@ -236,13 +236,20 @@ export const useAssetSearch = ({
       }
     };
 
+    if (!searchTerm) {
+      void fetchAssets();
+      return () => {
+        isCancelled = true;
+      };
+    }
+
     setSearchLoading(true);
     const timeoutId = setTimeout(fetchAssets, SEARCH_DEBOUNCE_MS);
     return () => {
       isCancelled = true;
       clearTimeout(timeoutId);
     };
-  }, [searchTerm, allAssets, server, chainId]);
+  }, [searchTerm, allAssets, server, chainId, directoryVersion]);
 
   return { displayedAssets, searchLoading };
 };
