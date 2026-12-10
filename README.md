@@ -9,7 +9,8 @@
 [![Stellar SDK](https://img.shields.io/badge/Stellar_SDK-v14.4-black?logo=stellar&logoColor=white)](https://stellar.org/)
 [![Ethers.js](https://img.shields.io/badge/Ethers.js-v6.15-blue)](https://docs.ethers.org/v6/)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Perps Status](https://img.shields.io/badge/Perps_Status-Under_Active_Development-orange.svg)](https://swiftexchange.io)
+[![Perps Status](https://img.shields.io/badge/Perps_Status-Live-brightgreen.svg)](https://swiftexchange.io)
+[![Stellar Vaults](https://img.shields.io/badge/Stellar_Vaults-DeFindex_Soroban-blueviolet.svg)](https://stellar.expert/explorer/public)
 
 [Live Web Platform](https://swiftexchange.io) • [iOS App Store](https://apps.apple.com/us/app/swiftex-wallet/id6759080930) • [Google Play](https://play.google.com/store/apps/details?id=org.app.swiftEx.wallet&pcampaignid=web_share) • [Discord](https://discord.com/invite/TkZrnv97MV)
 
@@ -23,6 +24,7 @@
 - [Screenshots](#-screenshots)
 - [Supported Networks & Ecosystems](#-supported-networks--ecosystems)
 - [Perpetual Futures Trading (Aster DEX)](#-perpetual-futures-trading-aster-dex)
+- [Stellar Soroban Yield Vaults & Strategy Contracts](#-stellar-soroban-yield-vaults--strategy-contracts)
 - [System Architecture](#-system-architecture)
   - [High-Level Architecture Diagram](#high-level-architecture-diagram)
   - [Aster Perpetual Trading Lifecycle](#aster-perpetual-trading-lifecycle)
@@ -45,7 +47,7 @@
 
 **Swiftex Wallet Exchange** is an open-source, non-custodial decentralized trading hub connecting the EVM ecosystem and the Stellar Network into a single, unified interface.
 
-Swiftex gives traders complete sovereign control of their private keys while delivering a CEX-grade user experience: manage assets across 7+ major EVM chains and Stellar, execute cross-chain swaps, bridge assets, and trade perpetual derivatives on Aster DEX _(Beta — Under Active Development)_ with zero repetitive wallet approval popups.
+Swiftex gives traders complete sovereign control of their private keys while delivering a CEX-grade user experience: manage assets across 7+ major EVM chains and Stellar, execute cross-chain swaps, bridge assets, earn yield through Stellar Soroban vaults, and trade perpetual derivatives on Aster DEX with zero repetitive wallet approval popups.
 
 ### 🌐 Two Ecosystems, One Interface: EVM & Stellar Unified
 
@@ -61,13 +63,14 @@ flowchart TD
     subgraph App["🛡️ SwiftEx Unified Platform"]
         direction TB
         UI1["Multi-Chain Portfolio View"]
-        UI2["Aster Perps Trading (Beta · In Development)"]
+        UI2["Aster Perps Trading (Live)"]
+        UI3["Stellar Soroban Yield Vaults"]
     end
 
     subgraph Ecosystems["⛓️ Direct Blockchain Interactions"]
         subgraph EVM["EVM Ecosystem (7+ Chains)"]
             E1["Deep Liquidity & Native Swaps"]
-            E2["Aster Perps Futures (Beta · In Development)"]
+            E2["Aster Perps Futures (Live)"]
         end
         subgraph Stellar["Stellar Network & Soroban"]
             S1["Sub-Second Settlement (<5s) & Micro-Fees"]
@@ -82,8 +85,8 @@ flowchart TD
     App --> Stellar
 ```
 
-- **EVM Capability:** Connect any EVM wallet (via WalletConnect v2, MetaMask, etc.) to trade institutional perpetual futures on Aster DEX _(Beta — Under Active Development)_ with zero repetitive popups, execute spot swaps, and manage balances across 7+ major EVM chains.
-- **Stellar & Soroban Capability:** Connect your Stellar account to access ultra-fast settlement (<$0.0001 fees), native SDEX order book liquidity, and native **Soroban Smart Contracts**.
+- **EVM Capability:** Connect any EVM wallet (via WalletConnect v2, MetaMask, etc.) to trade institutional perpetual futures on Aster DEX with zero repetitive popups, execute spot swaps, and manage balances across 7+ major EVM chains.
+- **Stellar & Soroban Capability:** Connect your Stellar account to access ultra-fast settlement (<$0.0001 fees), native SDEX order book liquidity, and native **Soroban Smart Contracts** including upgradable **DeFindex** yield vaults.
 - **Unified Multi-Wallet Experience:** Instead of juggling separate wallet extensions or opening different websites for EVM and Stellar, Swiftex lets you use both networks side-by-side in one place while you always retain 100% self-custody of your private keys.
 
 ---
@@ -114,24 +117,24 @@ Swiftex is available on both iOS and Android. Trade, swap, and manage assets dir
 
 Swiftex natively connects to **7 EVM networks** alongside the **Stellar Network**, providing an expansive cross-chain asset universe:
 
-| Network               | Chain ID / Type    | Native Gas Token | Supported Capabilities                            | Aster Perps Bridge | Explorer                                        |
-| :-------------------- | :----------------- | :--------------- | :------------------------------------------------ | :----------------: | :---------------------------------------------- |
-| **Ethereum**          | `1` (EVM Mainnet)  | ETH              | Balance, Transfer, Swaps, Cross-Chain Bridge      |       ✅ Yes       | [Etherscan](https://etherscan.io)               |
-| **Arbitrum One**      | `42161` (EVM L2)   | ETH              | Balance, Transfer, Swaps, Cross-Chain Bridge      |       ✅ Yes       | [Arbiscan](https://arbiscan.io)                 |
-| **BNB Smart Chain**   | `56` (EVM L1)      | BNB              | Balance, Transfer, Swaps, Cross-Chain Bridge      |       ✅ Yes       | [BscScan](https://bscscan.com)                  |
-| **Polygon PoS**       | `137` (EVM L1/L2)  | POL              | Balance, Transfer, Swaps, Cross-Chain Bridge      |         —          | [PolygonScan](https://polygonscan.com)          |
-| **Avalanche C-Chain** | `43114` (EVM L1)   | AVAX             | Balance, Transfer, Swaps, Cross-Chain Bridge      |         —          | [Snowtrace](https://snowtrace.io)               |
-| **Base**              | `8453` (EVM L2)    | ETH              | Balance, Transfer, Swaps, Cross-Chain Bridge      |         —          | [BaseScan](https://basescan.org)                |
-| **Optimism**          | `10` (EVM L2)      | ETH              | Balance, Transfer, Swaps, Cross-Chain Bridge      |         —          | [OP Etherscan](https://optimistic.etherscan.io) |
-| **Stellar**           | `pubnet` (Non-EVM) | XLM              | AMM Swaps, Order Book Trading, Trustlines, Bridge |         —          | [StellarExpert](https://stellar.expert)         |
+| Network               | Chain ID / Type    | Native Gas Token | Supported Capabilities                                            | Aster Perps Bridge | Explorer                                        |
+| :-------------------- | :----------------- | :--------------- | :---------------------------------------------------------------- | :----------------: | :---------------------------------------------- |
+| **Ethereum**          | `1` (EVM Mainnet)  | ETH              | Balance, Transfer, Swaps, Cross-Chain Bridge                      |       ✅ Yes       | [Etherscan](https://etherscan.io)               |
+| **Arbitrum One**      | `42161` (EVM L2)   | ETH              | Balance, Transfer, Swaps, Cross-Chain Bridge                      |       ✅ Yes       | [Arbiscan](https://arbiscan.io)                 |
+| **BNB Smart Chain**   | `56` (EVM L1)      | BNB              | Balance, Transfer, Swaps, Cross-Chain Bridge                      |       ✅ Yes       | [BscScan](https://bscscan.com)                  |
+| **Polygon PoS**       | `137` (EVM L1/L2)  | POL              | Balance, Transfer, Swaps, Cross-Chain Bridge                      |         —          | [PolygonScan](https://polygonscan.com)          |
+| **Avalanche C-Chain** | `43114` (EVM L1)   | AVAX             | Balance, Transfer, Swaps, Cross-Chain Bridge                      |         —          | [Snowtrace](https://snowtrace.io)               |
+| **Base**              | `8453` (EVM L2)    | ETH              | Balance, Transfer, Swaps, Cross-Chain Bridge                      |         —          | [BaseScan](https://basescan.org)                |
+| **Optimism**          | `10` (EVM L2)      | ETH              | Balance, Transfer, Swaps, Cross-Chain Bridge                      |         —          | [OP Etherscan](https://optimistic.etherscan.io) |
+| **Stellar**           | `pubnet` (Non-EVM) | XLM              | AMM Swaps, Order Book Trading, Trustlines, Bridge, Soroban Vaults |         —          | [StellarExpert](https://stellar.expert)         |
 
 ---
 
 ## 📈 Perpetual Futures Trading (Aster DEX)
 
-> [!NOTE]  
-> **Status: Under Active Development (Beta)**  
-> Perpetual trading powered by the Aster DEX protocol is currently in active development. Features, market coverage, and execution flows are continuously expanded and refined.
+> [!TIP]  
+> **Status: Live on Production**  
+> Perpetual futures trading powered by the Aster DEX protocol is live in production, featuring one-click Agent Wallet execution, cross and isolated margin modes, and real-time WebSocket order books and position tracking.
 
 ### How Swiftex Integrates Aster DEX
 
@@ -157,6 +160,50 @@ Swiftex interacts with Aster's high-performance perpetual architecture (Chain ID
 4. **Low-Latency Streaming**:
    - Dedicated WebSocket connection (`wss://fstream.asterdex.com/ws`) streams live aggregated trades, real-time depth diffs, and 24hr tickers.
    - User data stream tracks open orders, position risk, liquidation warnings, and realized/unrealized P&L in real time.
+
+---
+
+## 🏦 Stellar Soroban Yield Vaults & Strategy Contracts
+
+Swiftex integrates upgradable single-asset **Soroban Yield Vaults** deployed and managed through **DeFindex** across both **Stellar Mainnet** and **Stellar Testnet** (configured in [`src/modules/stellar/vault/config/vault.config.ts`](src/modules/stellar/vault/config/vault.config.ts)).
+
+### Network & DeFindex Factory Configuration
+
+| Network     | Passphrase                                       | Soroban RPC                           | Horizon URL                           | DeFindex Factory Contract                                                                                                                                               |
+| :---------- | :----------------------------------------------- | :------------------------------------ | :------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Mainnet** | `Public Global Stellar Network ; September 2015` | `https://mainnet.sorobanrpc.com`      | `https://horizon.stellar.org`         | [`CA2A544F3C46L76U3G4I6636R5775P34Y775O3QG4N5P7A7E4F2T5A55`](https://stellar.expert/explorer/public/contract/CA2A544F3C46L76U3G4I6636R5775P34Y775O3QG4N5P7A7E4F2T5A55)  |
+| **Testnet** | `Test SDF Network ; September 2015`              | `https://soroban-testnet.stellar.org` | `https://horizon-testnet.stellar.org` | [`CDSCWE4GLNBYYTES2OCYDFQA2LLY4RBIAX6ZI32VSUXD7GO6HRPO4A32`](https://stellar.expert/explorer/testnet/contract/CDSCWE4GLNBYYTES2OCYDFQA2LLY4RBIAX6ZI32VSUXD7GO6HRPO4A32) |
+
+### Mainnet Vault & Strategy Contracts (`MAINNET_VAULT_CONFIG`)
+
+| Vault ID               | Vault (`Symbol`)                  | Vault Contract                                                                                                                                                         | Strategy Contract                                                                                                                                                      | Underlying Asset Contract & Issuer                                                                                                                                                                                                                                                                                                                                                           |
+| :--------------------- | :-------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `swiftex-usdc-mainnet` | **SwiftEx USDC Vault** (`sxUSDC`) | [`CAU2JVUBWMQJIZGN3RJH5J7MYXDYMZXUHSBMGSUX776M363DASKEKTYF`](https://stellar.expert/explorer/public/contract/CAU2JVUBWMQJIZGN3RJH5J7MYXDYMZXUHSBMGSUX776M363DASKEKTYF) | [`CDB2WMKQQNVZMEBY7Q7GZ5C7E7IAFSNMZ7GGVD6WKTCEWK7XOIAVZSAP`](https://stellar.expert/explorer/public/contract/CDB2WMKQQNVZMEBY7Q7GZ5C7E7IAFSNMZ7GGVD6WKTCEWK7XOIAVZSAP) | **USDC** (7 decimals)<br/>Contract: [`CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75`](https://stellar.expert/explorer/public/contract/CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75)<br/>Issuer: [`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN`](https://stellar.expert/explorer/public/account/GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN) |
+| `swiftex-eurc-mainnet` | **SwiftEx EURC Vault** (`sxEURC`) | [`CCP6XFPDALTD7KARBN3RQLT4776SSN4VKI4AOI52DCT4RNJKEA3NXQH7`](https://stellar.expert/explorer/public/contract/CCP6XFPDALTD7KARBN3RQLT4776SSN4VKI4AOI52DCT4RNJKEA3NXQH7) | [`CC5CE6MWISDXT3MLNQ7R3FVILFVFEIH3COWGH45GJKL6BD2ZHF7F7JVI`](https://stellar.expert/explorer/public/contract/CC5CE6MWISDXT3MLNQ7R3FVILFVFEIH3COWGH45GJKL6BD2ZHF7F7JVI) | **EURC** (7 decimals)<br/>Contract: [`CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV`](https://stellar.expert/explorer/public/contract/CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV)<br/>Issuer: [`GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2`](https://stellar.expert/explorer/public/account/GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2) |
+
+**Mainnet Governance Roles:**
+
+| Role                  | Address                                                    |
+| :-------------------- | :--------------------------------------------------------- |
+| **Vault Manager**     | `GDN5C6BOV6IZWH6LIPHSHYGK2DNI7K77OPN5KHOTKCWRVL2EJOMSXVT4` |
+| **Rebalance Manager** | `GCYUQDAMSCAROATHWWSGGLRD6AKFVGCNMETQ5WJDTFKQ57HGIPW6CDBJ` |
+| **Emergency Manager** | `GCT23BQLGWA77CKEDKDGAMHP2X3YVRUF2IWTLKFJG4ULGJQOOM6KZITW` |
+| **Fee Receiver**      | `GCKTFMGOC5MFGSNSY3GKOOV3IGB7HRRWIQWFKVXMVSYY3ATEBSUH5VBS` |
+
+### Testnet Vault & Strategy Contracts (`TESTNET_VAULT_CONFIG`)
+
+| Vault ID             | Vault (`Symbol`)                  | Vault Contract                                                                                                                                                          | Strategy Contract                                                                                                                                                       | Underlying Asset Contract & Issuer                                                                                                                                                                                                                                                                                                                                                              |
+| :------------------- | :-------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `swiftex-usdc-vault` | **SwiftEx USDC Vault** (`swUSDC`) | [`CBTKWXDJFXTJBWZRCOWODBR2Y7FPK5A6LX6TI5USVOJCIR6QXUABGDPS`](https://stellar.expert/explorer/testnet/contract/CBTKWXDJFXTJBWZRCOWODBR2Y7FPK5A6LX6TI5USVOJCIR6QXUABGDPS) | [`CALLOM5I7XLQPPOPQMYAHUWW4N7O3JKT42KQ4ASEEVBXDJQNJOALFSUY`](https://stellar.expert/explorer/testnet/contract/CALLOM5I7XLQPPOPQMYAHUWW4N7O3JKT42KQ4ASEEVBXDJQNJOALFSUY) | **USDC** (7 decimals)<br/>Contract: [`CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU`](https://stellar.expert/explorer/testnet/contract/CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU)<br/>Issuer: [`GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56`](https://stellar.expert/explorer/testnet/contract/GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56) |
+
+**Testnet Governance Roles:**
+
+| Role                  | Address                                                    |
+| :-------------------- | :--------------------------------------------------------- |
+| **Vault Manager**     | `GBGTSXNXED7NYEDCHVQZ7FF3J2QHPYFI3DA5UOZIFIHBQ444RA6NOTPY` |
+| **Rebalance Manager** | `GC5NTTVH3VTWLYIE2OX4WK7KKDGWQHZFWYJVOQTMBSNVFOKID7XXDQ75` |
+| **Emergency Manager** | `GBWSVCCTWXP2Y6FT22HQL37GTJJLKZQGW2ZMNUTTF2QGHJ7XHTS34YXD` |
+| **Fee Receiver**      | `GA75EEBNJHRGABDM2FDVDMXAPXWULBHTHX7Q7LVWTFHVLAKWC4YOKOPY` |
 
 ---
 
@@ -299,6 +346,12 @@ sequenceDiagram
 - **Trustline Management**: Create, view, and revoke Stellar asset trustlines with one click.
 - **EVM ↔ Stellar Cross-Chain Bridge**: Move assets seamlessly across ecosystem boundaries.
 
+### 🏦 Stellar Soroban Yield Vaults (DeFindex)
+
+- **Upgradable Yield Vaults**: Single-asset `sxUSDC` & `sxEURC` vaults on Mainnet and `swUSDC` on Testnet deployed via DeFindex Factory.
+- **Automated DeFindex Strategies**: Deposits route directly into DeFindex yield strategy contracts with transparent on-chain governance roles.
+- **Live Explorer Verification**: Direct links to StellarExpert for every vault, strategy, factory, and asset contract.
+
 ### 📈 Perpetual Derivatives (Aster DEX)
 
 - **Comprehensive Order Suite**: Market, Limit, Stop-Loss, Take-Profit, Chase, and Batch order execution.
@@ -438,6 +491,14 @@ VITE_API_DEVICE_AUTH_DEV=your_dev_auth_token
 VITE_BASE_SERVER_URL_PROD=https://api.swiftex.exchange
 VITE_BASE_PROXY_URL_PROD=https://proxy.swiftex.exchange
 VITE_API_DEVICE_AUTH_PROD=your_prod_auth_token
+
+# ==========================================
+# Stellar & Soroban Vault Endpoints (Optional Overrides)
+# ==========================================
+VITE_SOROBAN_RPC_URL=https://soroban-testnet.stellar.org
+VITE_HORIZON_URL=https://horizon-testnet.stellar.org
+VITE_SOROBAN_MAINNET_RPC_URL=https://mainnet.sorobanrpc.com
+VITE_HORIZON_MAINNET_URL=https://horizon.stellar.org
 ```
 
 ---
@@ -479,15 +540,16 @@ swiftex-walletexchange/
 │   │   │   ├── service/            # Ethers providers and transaction management
 │   │   │   └── utils/              # Multi-chain registry (ETH, ARB, POL, AVAX, BSC, BASE, OP)
 │   │   ├── market/                 # Market feed & ticker logic
-│   │   ├── perps/                  # Aster Perpetual Trading Module (Beta)
+│   │   ├── perps/                  # Aster Perpetual Trading Module (Live)
 │   │   │   ├── adapters/aster/     # Aster API, WebSocket, signers, order engines
 │   │   │   ├── components/         # Order books, charts, position tables, margin modals
 │   │   │   ├── context/            # Perps trading state context
 │   │   │   └── hooks/              # Trade calculation & balance sync hooks
-│   │   ├── stellar/                # Stellar chain module (Direct Horizon SDK)
+│   │   ├── stellar/                # Stellar chain module (Direct Horizon SDK & Soroban)
 │   │   │   ├── components/         # SDEX orderbook, AMM swap interfaces
 │   │   │   ├── hook/               # Stellar balance and trade hooks
-│   │   │   └── service/            # Direct StellarSDK.Horizon server interactions
+│   │   │   ├── service/            # Direct StellarSDK.Horizon server interactions
+│   │   │   └── vault/              # Soroban Yield Vaults (DeFindex) config, UI & services
 │   │   ├── transaction/            # Transaction history & tracker
 │   │   └── walletconnect/          # WalletConnect v2 integration & Agent Key manager
 │   ├── pages/                      # Application route views (Swap, Trade, Perps, Assets)
@@ -517,6 +579,7 @@ swiftex-walletexchange/
 - [x] Aster Perpetual Trading integration with Ephemeral Agent Wallets
 - [x] Cross-margin and isolated-margin trading modes
 - [x] Real-time L2 order books and depth feeds over WebSocket
+- [x] Stellar Soroban Yield Vaults (DeFindex) on Mainnet & Testnet
 - [ ] Multi-Asset collateral expansion for Aster Perps (In Development)
 
 ---

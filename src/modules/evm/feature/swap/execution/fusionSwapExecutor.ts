@@ -124,7 +124,7 @@ export async function execute1InchFusionSwap(
   }
 
   const { useUnlimitedApproval } = useSwapStore.getState();
-  const allowance = await ensureFusionAllowance(
+  await ensureFusionAllowance(
     sellAsset.address,
     senderAddress,
     amountBN,
@@ -135,9 +135,6 @@ export async function execute1InchFusionSwap(
     currentAllowance,
     onApprovalTxHash
   );
-  if (allowance.approvalTxHash && onApprovalTxHash) {
-    onApprovalTxHash(allowance.approvalTxHash);
-  }
 
   // Allowance is now confirmed on-chain. Transition step to signing.
   if (requiresApproval && onProgress) {
