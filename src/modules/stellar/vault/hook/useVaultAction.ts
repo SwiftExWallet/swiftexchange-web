@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { signStellarTransactionOnly } from '@/modules/stellar/utils/transactionService';
 import { WalletType } from '@/modules/walletconnect/constants/Wallet';
@@ -34,6 +34,7 @@ export const useVaultAction = (vault: SingleVaultConfig) => {
   const [txState, setTxState] = useState<VaultTxState>({
     step: 'idle',
   });
+  const submittingRef = useRef(false);
 
   const resetTxState = useCallback(() => {
     setTxState({ step: 'idle' });
@@ -73,6 +74,7 @@ export const useVaultAction = (vault: SingleVaultConfig) => {
 
   const executeAction = useCallback(
     async (mode: VaultActionMode, amountStroops: bigint, displayAmountStroops?: bigint) => {
+      if (submittingRef.current) return;
       if (!stellarAddress) {
         setTxState({ step: 'failed', errorMessage: 'Please connect your Stellar wallet first.' });
         return;
@@ -86,6 +88,7 @@ export const useVaultAction = (vault: SingleVaultConfig) => {
       }
 
       const env = getVaultEnvironment(currentNetwork);
+      submittingRef.current = true;
 
       try {
         setTxState({ step: 'building' });
@@ -125,16 +128,20 @@ export const useVaultAction = (vault: SingleVaultConfig) => {
         setTxState({ step: 'pending', txHash: hash });
         await VaultService.pollTransactionStatus(hash, currentNetwork);
 
-        const storedKey = `swiftex_vault_principal_${vault.id}_${stellarAddress}`;
-        const prev = BigInt(localStorage.getItem(storedKey) || '0');
         const effectiveUnits = displayAmountStroops ?? amountStroops;
-        const nextPrincipal =
-          mode === 'deposit'
-            ? prev + effectiveUnits
-            : prev > effectiveUnits
-              ? prev - effectiveUnits
-              : 0n;
-        localStorage.setItem(storedKey, nextPrincipal.toString());
+        try {
+          const storedKey = `swiftex_vault_principal_${vault.id}_${stellarAddress}`;
+          const prev = BigInt(localStorage.getItem(storedKey) || '0');
+          const nextPrincipal =
+            mode === 'deposit'
+              ? prev + effectiveUnits
+              : prev > effectiveUnits
+                ? prev - effectiveUnits
+                : 0n;
+          localStorage.setItem(storedKey, nextPrincipal.toString());
+        } catch {
+          // Ignore storage quota/privacy restrictions
+        }
 
         const actKey = getVaultActivityKey(currentNetwork, stellarAddress, vault.vaultAddress);
         useVaultActivityStore.getState().addActivity(actKey, {
@@ -160,6 +167,8 @@ export const useVaultAction = (vault: SingleVaultConfig) => {
           errorMessage: mapVaultTxError(mode, rawMsg, vault.underlyingAsset.symbol),
         });
         throw err;
+      } finally {
+        submittingRef.current = false;
       }
     },
     [vault, stellarAddress, currentNetwork, getSignerProvider]

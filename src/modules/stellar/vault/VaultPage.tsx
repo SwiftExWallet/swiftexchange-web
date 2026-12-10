@@ -248,7 +248,7 @@ export const VaultPage: React.FC = () => {
               <span>Retry Connection</span>
             </button>
           </div>
-        ) : isLoading && Object.keys(metrics).length === 0 ? (
+        ) : isLoading && !currentMetrics ? (
           <div className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-6 sm:p-8 space-y-5 animate-pulse">
             <div className="flex flex-col items-center space-y-3">
               <div className="w-12 h-12 rounded-full bg-(--color-bg-tertiary)" />
