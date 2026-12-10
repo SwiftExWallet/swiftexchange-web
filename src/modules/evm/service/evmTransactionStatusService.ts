@@ -162,64 +162,93 @@ export async function getTransactionStatus(payload: TransactionStatusRequest): P
   }
 }
 
-// Store swap order
+const recentSwapOrderRequests = new Map<
+  string,
+  { promise: Promise<StoreSwapOrderResponse>; expiresAt: number }
+>();
+const SWAP_ORDER_DEDUPE_TTL_MS = 30_000;
+
 export async function storeSwapOrder(
   payload: StoreSwapOrderRequest
 ): Promise<StoreSwapOrderResponse> {
-  try {
-    // Whitelist only valid fields defined in backend StoreSwapOrderDto
-    const ALLOWED_KEYS = new Set([
-      'quoteId',
-      'txHash',
-      'provider',
-      'walletAddress',
-      'fromChain',
-      'toChain',
-      'fromToken',
-      'toToken',
-      'amountIn',
-      'amountOut',
-      'txType',
-      'status',
-      'encryptedFusionSecrets',
-      'memo',
-      'usdValue',
-    ]);
-
-    const sanitizedPayload: any = {};
-    for (const [key, val] of Object.entries(payload)) {
-      if (ALLOWED_KEYS.has(key) && val !== undefined && val !== null && val !== '') {
-        sanitizedPayload[key] = val;
-      }
+  const dedupeKey = payload.txHash
+    ? `${String(payload.txHash).toLowerCase()}:${payload.txType || ''}`
+    : '';
+  if (dedupeKey) {
+    const existing = recentSwapOrderRequests.get(dedupeKey);
+    if (existing && existing.expiresAt > Date.now()) {
+      return existing.promise;
     }
-
-    if (sanitizedPayload.fromChain) {
-      sanitizedPayload.fromChain = normalizeChain(sanitizedPayload.fromChain);
-    }
-    if (sanitizedPayload.toChain) {
-      sanitizedPayload.toChain = normalizeChain(sanitizedPayload.toChain);
-    }
-
-    const res = await fetchApiResponseFromProxy<any>(
-      '/swapOrders/store',
-      'POST',
-      sanitizedPayload,
-      1, // retries
-      true // keepalive
-    );
-
-    const data = res.data?.data || res.data;
-
-    if (!data) {
-      throw new Error('Failed to store swap order');
-    }
-
-    return data;
-  } catch (error: any) {
-    const message = parseSwapError(error);
-
-    throw new Error(message);
   }
+
+  const requestPromise = (async (): Promise<StoreSwapOrderResponse> => {
+    try {
+      // Whitelist only valid fields defined in backend StoreSwapOrderDto
+      const ALLOWED_KEYS = new Set([
+        'quoteId',
+        'txHash',
+        'provider',
+        'walletAddress',
+        'fromChain',
+        'toChain',
+        'fromToken',
+        'toToken',
+        'amountIn',
+        'amountOut',
+        'txType',
+        'status',
+        'encryptedFusionSecrets',
+        'memo',
+        'usdValue',
+      ]);
+
+      const sanitizedPayload: any = {};
+      for (const [key, val] of Object.entries(payload)) {
+        if (ALLOWED_KEYS.has(key) && val !== undefined && val !== null && val !== '') {
+          sanitizedPayload[key] = val;
+        }
+      }
+
+      if (sanitizedPayload.fromChain) {
+        sanitizedPayload.fromChain = normalizeChain(sanitizedPayload.fromChain);
+      }
+      if (sanitizedPayload.toChain) {
+        sanitizedPayload.toChain = normalizeChain(sanitizedPayload.toChain);
+      }
+
+      const res = await fetchApiResponseFromProxy<any>(
+        '/swapOrders/store',
+        'POST',
+        sanitizedPayload,
+        1, // retries
+        true // keepalive
+      );
+
+      const data = res.data?.data || res.data;
+
+      if (!data) {
+        throw new Error('Failed to store swap order');
+      }
+
+      return data;
+    } catch (error: any) {
+      if (dedupeKey) {
+        recentSwapOrderRequests.delete(dedupeKey);
+      }
+      const message = parseSwapError(error);
+
+      throw new Error(message);
+    }
+  })();
+
+  if (dedupeKey) {
+    recentSwapOrderRequests.set(dedupeKey, {
+      promise: requestPromise,
+      expiresAt: Date.now() + SWAP_ORDER_DEDUPE_TTL_MS,
+    });
+  }
+
+  return requestPromise;
 }
 
 // Get swap orders by wallet
