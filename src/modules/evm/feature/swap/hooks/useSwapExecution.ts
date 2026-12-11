@@ -22,6 +22,7 @@ import { usePortfolioStore } from '../../../../walletconnect/store/portfolioStor
 import { storeSwapOrder } from '../../../service/evmTransactionStatusService';
 import { getChainById } from '../../../utils/Chainregistry';
 import { getEVMNetworkConfig } from '../../../utils/evmUtils';
+import { get1InchFusionQuote } from '../services/fusionOrderService';
 import type { UnifiedQuote } from '../types/swap.types';
 import { isStellar } from '../utils/swapAssetUtils';
 import { parseSwapError } from '../utils/swapErrorHandler';
@@ -651,7 +652,6 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
         }
         setIsFusionLoading(true);
         try {
-          const { get1InchFusionQuote } = await import('../services/fusionOrderService');
           const { safeParseUnits } = await import('../services/oneClickApi');
           const { AGGREGATOR_NATIVE_ADDRESS } = await import('../constants/swap.constants');
 

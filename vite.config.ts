@@ -95,20 +95,19 @@ export default defineConfig(({ command }) => ({
           ) {
             return 'vendor-react';
           }
-          if (id.includes('node_modules/ethers/') || id.includes('node_modules/bignumber.js/')) {
-            return 'vendor-ethers';
-          }
-          if (id.includes('node_modules/@stellar/')) {
-            return 'vendor-stellar';
-          }
           if (id.includes('node_modules/lightweight-charts')) {
             return 'vendor-charts';
           }
-          if (id.includes('node_modules/@walletconnect/')) {
-            return 'vendor-walletconnect';
-          }
           if (id.includes('node_modules/lucide-react/')) {
             return 'vendor-icons';
+          }
+          if (
+            id.includes('node_modules/ethers/') ||
+            id.includes('node_modules/@stellar/') ||
+            id.includes('node_modules/@walletconnect/') ||
+            id.includes('node_modules/bignumber.js/')
+          ) {
+            return 'vendor-web3';
           }
         },
       },

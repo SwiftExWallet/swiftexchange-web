@@ -241,7 +241,17 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
           let completedCount = 0;
           const fetchPromises = providersToFetch.map(async p => {
             try {
-              const assets = await p.fetch({ connectedWallets, network });
+              const assets = await p.fetch({
+                connectedWallets,
+                network,
+                onSyncPending: () => {
+                  if (typeof window !== 'undefined') {
+                    setTimeout(() => {
+                      get().fetchAssets(connectedWallets, network, true);
+                    }, 2500);
+                  }
+                },
+              });
               if (get().lastConnectedWalletsStr !== currentWalletsStr) return;
 
               updateStateWithAssets(assets, p.id);

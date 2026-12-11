@@ -355,9 +355,7 @@ export const signAndSubmitTransaction = async (
             const newSeqNum = BigInt(expectedTxSeq);
             const txObj = (tx as any)._tx || (tx as any).tx;
             if (txObj._attributes) {
-              txObj._attributes.seqNum = (StellarSDK as any).xdr?.SequenceNumber?.fromString
-                ? (StellarSDK as any).xdr.SequenceNumber.fromString(expectedTxSeq)
-                : newSeqNum;
+              txObj._attributes.seqNum = newSeqNum;
             } else {
               txObj.seqNum = newSeqNum;
             }
