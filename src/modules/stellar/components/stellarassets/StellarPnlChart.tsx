@@ -112,9 +112,14 @@ const StellarPnlChart: React.FC<StellarPnlChartProps> = ({
         }
       }
 
+      const getChartHeight = () => (window.innerWidth < 640 ? 240 : 320);
+
       const handleResize = () => {
         if (chartRef.current && chartContainerRef.current) {
-          chartRef.current.applyOptions({ width: chartContainerRef.current.clientWidth });
+          chartRef.current.applyOptions({
+            width: chartContainerRef.current.clientWidth,
+            height: getChartHeight(),
+          });
         }
       };
 
@@ -138,7 +143,7 @@ const StellarPnlChart: React.FC<StellarPnlChartProps> = ({
           mode: 0,
         },
         width: chartContainerRef.current.clientWidth,
-        height: 280,
+        height: getChartHeight(),
       });
 
       chartRef.current = chartInstance;
@@ -180,18 +185,19 @@ const StellarPnlChart: React.FC<StellarPnlChartProps> = ({
   }, [chart, disposals, totalUnrealized, totalRealized, activeMetric, metricValue]);
 
   return (
-    <div className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-3xl p-4 sm:p-6 shadow-sm flex flex-col">
-      <div className="flex justify-between items-start mb-6">
+    <div className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl p-4 sm:p-5 flex flex-col h-full">
+      <div className="flex justify-between items-start gap-3 mb-4">
         <div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-bold text-[var(--color-text-primary)] tracking-tight">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h3 className="text-sm font-medium text-[var(--color-text-primary)]">
               {activeMetric === 'holdings' ? 'Portfolio Value' : 'Cumulative Realized PnL'}
             </h3>
             {hasHoldingsPoints && (
-              <div className="flex items-center bg-[var(--color-bg-tertiary)] rounded-lg p-0.5 border border-[var(--color-border)] ml-2">
+              <div className="flex items-center bg-[var(--color-bg-tertiary)] rounded-lg p-0.5 border border-[var(--color-border)]">
                 <button
+                  type="button"
                   onClick={() => setActiveMetric('pnl')}
-                  className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-colors ${
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
                     activeMetric === 'pnl'
                       ? 'bg-[var(--color-brand-primary)] text-white'
                       : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
@@ -200,8 +206,9 @@ const StellarPnlChart: React.FC<StellarPnlChartProps> = ({
                   PnL
                 </button>
                 <button
+                  type="button"
                   onClick={() => setActiveMetric('holdings')}
-                  className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-colors ${
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
                     activeMetric === 'holdings'
                       ? 'bg-[var(--color-brand-primary)] text-white'
                       : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
@@ -212,14 +219,12 @@ const StellarPnlChart: React.FC<StellarPnlChartProps> = ({
               </div>
             )}
           </div>
-          <p className="text-[11px] text-[var(--color-text-secondary)] mt-0.5 font-medium">
-            performance over time
-          </p>
+          <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">Performance over time</p>
         </div>
         {hasData && (
-          <div className="text-right">
+          <div className="text-right tabular-nums shrink-0">
             <span
-              className={`text-xl font-black ${
+              className={`text-lg sm:text-xl font-bold whitespace-nowrap ${
                 activeMetric === 'holdings'
                   ? 'text-[var(--color-text-primary)]'
                   : metricValue > 0
@@ -240,7 +245,7 @@ const StellarPnlChart: React.FC<StellarPnlChartProps> = ({
         )}
       </div>
 
-      <div ref={chartContainerRef} className="w-full relative" />
+      <div ref={chartContainerRef} className="w-full h-[240px] sm:h-[320px] relative" />
     </div>
   );
 };

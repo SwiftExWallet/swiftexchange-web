@@ -643,15 +643,18 @@ export async function getWalletGasInfo(
 
 //Stellar PnL
 
+export type StellarPnlMethod = 'fifo' | 'lifo';
+
 export async function fetchStellarPnl(
   address: string,
   from: string,
   to: string,
-  includeExcel: boolean = false
+  includeExcel: boolean = false,
+  method: StellarPnlMethod = 'fifo'
 ): Promise<unknown> {
   const token = API_CONFIG.deviceJwt;
 
-  const key = `${address}_${from}_${to}_${includeExcel}`;
+  const key = `${address}_${from}_${to}_${includeExcel}_${method}`;
 
   const cached = getPnlCache(key);
   if (cached) return cached;
@@ -671,7 +674,8 @@ export async function fetchStellarPnl(
     const useAuthRoute = Boolean(token && isOwnAddress && evmWallet?.address);
 
     const basePath = useAuthRoute ? '/pnl' : '/pnl-public';
-    const url = `${basePath}?address=${address}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&nocache=true&summary=${summary}&excel=${includeExcel}`;
+    const methodParam = method === 'lifo' ? '&method=lifo' : '';
+    const url = `${basePath}?address=${address}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&nocache=true&summary=${summary}&excel=${includeExcel}${methodParam}`;
 
     const headers: Record<string, string> = {};
     if (useAuthRoute) {

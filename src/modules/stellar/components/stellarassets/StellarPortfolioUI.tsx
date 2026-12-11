@@ -4,10 +4,10 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Copy,
   Download,
-  Filter,
   Info,
   Layers,
   RefreshCw,
@@ -15,7 +15,7 @@ import {
   Share2,
   X,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
 import { FixedSizeList as List } from 'react-window';
@@ -23,7 +23,7 @@ import { FixedSizeList as List } from 'react-window';
 import { Tooltip } from '@/components/common/Tooltip';
 import { StellarCostBasisModal } from '@/components/modals/StellarCostBasisModal';
 import { ExportProgressModal } from '@/pages/profile/components/ExportProgressModal';
-import { fetchStellarPnl } from '@/service/apiService';
+import { type StellarPnlMethod, fetchStellarPnl } from '@/service/apiService';
 import { exportStellarReport } from '@/utils/exportService';
 
 import { getChainById, getGlobalAssetMetadata } from '../../../evm/utils/Chainregistry';
@@ -214,6 +214,72 @@ const getSignedTone = (value: number): string => {
   return 'text-[var(--color-text-primary)]';
 };
 
+const FormattedUsd: React.FC<{
+  value: number | undefined | null;
+  signed?: boolean;
+  className?: string;
+}> = ({ value, signed = false, className = '' }) => {
+  const full = formatUsd(value, signed);
+  const dotIdx = full.indexOf('.');
+  if (dotIdx === -1) {
+    return (
+      <span title={full} className={`tabular-nums whitespace-nowrap ${className}`}>
+        {full}
+      </span>
+    );
+  }
+  const decimals = full.slice(dotIdx + 1);
+  const abs = Math.abs(Number(value || 0));
+  const keepCount = abs > 0 && abs < 0.01 ? 4 : 2;
+  if (decimals.length <= keepCount) {
+    return (
+      <span title={full} className={`tabular-nums whitespace-nowrap ${className}`}>
+        {full}
+      </span>
+    );
+  }
+  const primary = full.slice(0, dotIdx + 1 + keepCount);
+  const trailing = decimals.slice(keepCount);
+  return (
+    <span title={full} className={`tabular-nums whitespace-nowrap ${className}`}>
+      {primary}
+      <span className="opacity-55">{trailing}</span>
+    </span>
+  );
+};
+
+const formatDatePill = (dateStr: string): string => {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+};
+
+const formatRangePillLabel = (
+  timeframe: TimeframeOption,
+  fromDate: string,
+  toDate: string
+): string => {
+  if (timeframe === 'custom' && (fromDate || toDate)) {
+    const start = fromDate ? formatDatePill(fromDate) : '...';
+    const end = toDate ? formatDatePill(toDate) : 'Today';
+    const year = (toDate || fromDate).slice(0, 4);
+    return `${start} – ${end}${year ? `, ${year}` : ''}`;
+  }
+  const end = new Date();
+  const start = new Date();
+  start.setDate(end.getDate() - (TIMEFRAME_DAYS[timeframe] ?? 7));
+  const startLabel = start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const endLabel = end.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  return `${startLabel} – ${endLabel}`;
+};
+
 const StellarPortfolioUI: React.FC = () => {
   const { stellarTotal } = useProfilePortfolio();
   const { connectedWallets, openModal } = useWalletConnect();
@@ -251,8 +317,11 @@ const StellarPortfolioUI: React.FC = () => {
   const isMobile = useIsMobile();
 
   const [stellarTimeframe, setStellarTimeframe] = useState<TimeframeOption>('1w');
+  const [pnlMethod, setPnlMethod] = useState<StellarPnlMethod>('fifo');
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
+  const [isDatePopoverOpen, setIsDatePopoverOpen] = useState(false);
+  const datePopoverRef = useRef<HTMLDivElement>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -262,8 +331,18 @@ const StellarPortfolioUI: React.FC = () => {
   const [desktopActivityTab, setDesktopActivityTab] = useState<
     'all' | 'positions' | 'trades' | 'disposals'
   >('all');
-  const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [showAllPnlAssets, setShowAllPnlAssets] = useState(false);
+
+  useEffect(() => {
+    if (!isDatePopoverOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (datePopoverRef.current && !datePopoverRef.current.contains(e.target as Node)) {
+        setIsDatePopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isDatePopoverOpen]);
 
   const isDateRangeActive = stellarTimeframe === 'custom' && !!(fromDate && toDate);
   const todayIso = useMemo(() => new Date().toISOString().split('T')[0], []);
@@ -309,7 +388,7 @@ const StellarPortfolioUI: React.FC = () => {
 
     const { fromStr, toStr } = currentDateRange;
 
-    fetchStellarPnl(stellarAddress, fromStr, toStr, true)
+    fetchStellarPnl(stellarAddress, fromStr, toStr, true, pnlMethod)
       .then(data => {
         if (!isMounted) return;
         setStellarPnlData(data || null);
@@ -329,7 +408,7 @@ const StellarPortfolioUI: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [stellarAddress, currentDateRange, refreshTick]);
+  }, [stellarAddress, currentDateRange, refreshTick, pnlMethod]);
 
   useEffect(() => {
     if (!stellarAddress) {
@@ -394,7 +473,7 @@ const StellarPortfolioUI: React.FC = () => {
     setLoadingCostBasisDetails(true);
     try {
       const { fromStr, toStr } = currentDateRange;
-      const fullData: any = await fetchStellarPnl(stellarAddress, fromStr, toStr, true);
+      const fullData: any = await fetchStellarPnl(stellarAddress, fromStr, toStr, true, pnlMethod);
       if (fullData) {
         setStellarDetailedData(fullData);
         setIsCostBasisModalOpen(true);
@@ -416,6 +495,7 @@ const StellarPortfolioUI: React.FC = () => {
     stellarDetailedData,
     stellarPnlData,
     currentDateRange,
+    pnlMethod,
   ]);
 
   const handleExportReport = useCallback(() => {
@@ -460,7 +540,13 @@ const StellarPortfolioUI: React.FC = () => {
 
         let fullData = preloadedData || (matchesLoadedRange ? stellarPnlData : null);
         if (!fullData) {
-          fullData = (await fetchStellarPnl(stellarAddress, fromStr, toStr, true)) as any;
+          fullData = (await fetchStellarPnl(
+            stellarAddress,
+            fromStr,
+            toStr,
+            true,
+            pnlMethod
+          )) as any;
         }
         if (!fullData) {
           throw new Error('No report data returned from server');
@@ -508,7 +594,7 @@ const StellarPortfolioUI: React.FC = () => {
         setExportError(err?.message || 'Failed to export report');
       }
     },
-    [stellarAddress, stellarCostBasis, currentDateRange, stellarPnlData]
+    [stellarAddress, stellarCostBasis, currentDateRange, stellarPnlData, pnlMethod]
   );
 
   const safePnlData = useMemo(() => {
@@ -598,6 +684,11 @@ const StellarPortfolioUI: React.FC = () => {
     return { topAssets: sorted, totalAbsPnl: absSum };
   }, [safePnlData.positions]);
 
+  const dateRangeLabel = useMemo(
+    () => formatRangePillLabel(stellarTimeframe, fromDate, toDate),
+    [stellarTimeframe, fromDate, toDate]
+  );
+
   if (!stellarAddress) {
     return (
       <div className="w-full max-w-[100vw] flex items-center justify-center min-h-[600px] py-12 px-4">
@@ -668,60 +759,187 @@ const StellarPortfolioUI: React.FC = () => {
     );
   }
 
+  const methodToggle = (
+    <div
+      className="flex items-center bg-[var(--color-bg-tertiary)] p-0.5 rounded-xl border border-[var(--color-border)] min-h-[40px] sm:min-h-0 sm:h-[36px] shrink-0"
+      role="group"
+      aria-label="Accounting method"
+    >
+      {(['fifo', 'lifo'] as const).map(m => (
+        <button
+          key={m}
+          type="button"
+          onClick={() => setPnlMethod(m)}
+          disabled={loadingStellarPnl}
+          className={`px-3 py-1.5 sm:py-1 rounded-lg text-xs font-semibold uppercase tracking-wide transition-colors disabled:opacity-50 cursor-pointer min-h-[34px] sm:min-h-0 ${
+            pnlMethod === m
+              ? 'bg-[var(--color-bg-secondary)] text-[var(--color-text-primary)] border border-[var(--color-border)] shadow-sm'
+              : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+          }`}
+        >
+          {m}
+        </button>
+      ))}
+    </div>
+  );
+
+  const dateRangeTrigger = (
+    <div className="relative shrink-0" ref={datePopoverRef}>
+      <button
+        type="button"
+        onClick={() => setIsDatePopoverOpen(v => !v)}
+        disabled={loadingStellarPnl}
+        className={`inline-flex items-center gap-1.5 px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer min-h-[40px] sm:min-h-0 sm:h-[36px] whitespace-nowrap disabled:opacity-50 ${
+          stellarTimeframe === 'custom'
+            ? 'border-[var(--color-border)] bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)]'
+            : 'border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)]'
+        }`}
+      >
+        <Calendar className="w-3.5 h-3.5 text-[var(--color-text-secondary)] shrink-0" />
+        <span className="tabular-nums">{dateRangeLabel}</span>
+        <ChevronDown className="w-3.5 h-3.5 text-[var(--color-text-secondary)] shrink-0" />
+      </button>
+
+      {isDatePopoverOpen && (
+        <div className="absolute right-0 mt-2 w-[280px] sm:w-[300px] rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] shadow-xl p-3.5 z-50 flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[var(--color-text-primary)]">
+              Custom Date Range
+            </span>
+            {(fromDate || toDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFromDate('');
+                  setToDate('');
+                  setStellarTimeframe('1w');
+                  setIsDatePopoverOpen(false);
+                }}
+                className="text-[11px] font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] cursor-pointer"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+          <div className="flex flex-col gap-2">
+            <CustomDatePicker
+              label="From"
+              value={fromDate}
+              onChange={val => {
+                setFromDate(val);
+                setStellarTimeframe('custom');
+              }}
+              onClear={() => {
+                setFromDate('');
+                if (!toDate) setStellarTimeframe('1w');
+              }}
+              disabled={loadingStellarPnl}
+              max={toDate || todayIso}
+            />
+            <CustomDatePicker
+              label="To"
+              value={toDate}
+              onChange={val => {
+                setToDate(val);
+                setStellarTimeframe('custom');
+              }}
+              onClear={() => {
+                setToDate('');
+                if (!fromDate) setStellarTimeframe('1w');
+              }}
+              disabled={loadingStellarPnl}
+              min={fromDate || undefined}
+              max={todayIso}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsDatePopoverOpen(false)}
+            className="w-full py-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-tertiary)] text-xs font-medium text-[var(--color-text-primary)] transition-colors cursor-pointer"
+          >
+            Done
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   const headerControls = (
-    <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 w-full bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-3.5 sm:p-4 rounded-2xl">
-      <div className="flex-shrink-0 mr-auto pr-2 flex flex-col justify-center">
-        <div className="flex items-center gap-2 sm:gap-2.5">
-          <h2 className="text-lg sm:text-xl font-bold text-[var(--color-text-primary)] tracking-tight">
+    <div className="flex flex-col gap-3 w-full bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-4 sm:p-5 rounded-2xl">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <h2 className="text-lg sm:text-xl font-semibold text-[var(--color-text-primary)] tracking-tight">
             Portfolio Dashboard
           </h2>
-          {stellarPnlData && (
-            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/10">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-              </span>
-              <span className="text-[10px] font-bold text-emerald-500 uppercase tracking-wider">
-                Fresh: {stellarPnlData?.freshnessTime || '15 mins'}
-              </span>
-            </div>
-          )}
-        </div>
-        <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-          <p className="text-xs text-[var(--color-text-secondary)]">
-            Stellar network performance & metrics
-          </p>
           {stellarAddress && (
             <button
               type="button"
               onClick={() => handleCopyText(stellarAddress, 'header-addr')}
               title="Copy Stellar address"
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] text-[10px] font-mono text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-tertiary)] text-xs font-mono text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer"
             >
               <span>{shortenAddress(stellarAddress)}</span>
               {copiedId === 'header-addr' ? (
-                <Check className="w-2.5 h-2.5 text-emerald-500" />
+                <Check className="w-3 h-3 text-emerald-500" />
               ) : (
-                <Copy className="w-2.5 h-2.5" />
+                <Copy className="w-3 h-3 text-[var(--color-text-secondary)]" />
               )}
             </button>
           )}
           {isViewingPublicAddress && (
-            <span className="px-2 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/20 text-[10px] font-bold text-blue-400">
+            <span className="px-2 py-0.5 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] text-[11px] font-medium text-[var(--color-text-secondary)]">
               Public View
             </span>
           )}
         </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          {!stellarPnlError && (
+            <>
+              <button
+                type="button"
+                onClick={handleOpenCostBasis}
+                disabled={loadingCostBasisDetails || loadingStellarPnl}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] transition-colors font-medium text-xs disabled:opacity-50 h-[36px] cursor-pointer"
+              >
+                {loadingCostBasisDetails ? (
+                  <div className="w-3.5 h-3.5 border-2 border-[var(--color-text-secondary)] border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <Clock className="w-3.5 h-3.5 text-[var(--color-text-secondary)]" />
+                )}
+                Cost Basis
+              </button>
+              <button
+                type="button"
+                onClick={handleExportReport}
+                disabled={loadingCostBasisDetails || loadingStellarPnl}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] transition-colors font-medium text-xs disabled:opacity-50 h-[36px] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[var(--color-text-secondary)]" />
+                Export Excel
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsShareModalOpen(true)}
+                disabled={loadingStellarPnl}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-brand text-white hover:opacity-90 transition-opacity font-semibold text-xs disabled:opacity-50 h-[36px] cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                Share PnL
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5 xl:gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--color-border)]">
         <form
           onSubmit={e => {
             e.preventDefault();
             const val = new FormData(e.currentTarget).get('address') as string;
             if (val !== null) handleSetManualAddress(val.trim());
           }}
-          className="relative flex items-center w-full sm:w-[210px]"
+          className="relative flex items-center flex-1 min-w-[260px] max-w-md"
         >
           <Search className="w-3.5 h-3.5 absolute left-3 text-[var(--color-text-secondary)] pointer-events-none" />
           <input
@@ -730,15 +948,15 @@ const StellarPortfolioUI: React.FC = () => {
             type="text"
             disabled={loadingStellarPnl}
             defaultValue={manualAddress || ''}
-            placeholder="Search address (G...)"
-            className="w-full bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] rounded-xl py-2 pl-8 pr-8 text-xs text-[var(--color-text-primary)] placeholder-[var(--color-text-secondary)] focus:outline-none focus:border-brand-primary/60 transition-colors disabled:opacity-50 h-[34px] font-mono"
+            placeholder="Track any Stellar address (G...)"
+            className="w-full bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] rounded-xl py-2 pl-9 pr-8 text-xs text-[var(--color-text-primary)] placeholder-[var(--color-text-secondary)] focus:outline-none focus:border-[var(--color-border)] transition-colors disabled:opacity-50 h-[36px] font-mono"
           />
           {manualAddress && (
             <button
               type="button"
               disabled={loadingStellarPnl}
               onClick={() => handleSetManualAddress('')}
-              className="absolute right-2 text-[var(--color-text-secondary)] hover:text-rose-500 transition-colors p-0.5 rounded-md disabled:opacity-50 cursor-pointer"
+              className="absolute right-2.5 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors p-0.5 rounded-md disabled:opacity-50 cursor-pointer"
               title="Clear and return to connected wallet"
             >
               <X className="w-3.5 h-3.5" />
@@ -746,10 +964,10 @@ const StellarPortfolioUI: React.FC = () => {
           )}
         </form>
 
-        <div className="hidden xl:block w-[1px] h-7 bg-[var(--color-border)]" />
+        <div className="flex flex-wrap items-center gap-2">
+          {methodToggle}
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <div className="flex bg-[var(--color-bg-tertiary)] p-0.5 rounded-xl border border-[var(--color-border)] h-[34px] shrink-0">
+          <div className="flex bg-[var(--color-bg-tertiary)] p-0.5 rounded-xl border border-[var(--color-border)] h-[36px] shrink-0">
             {TIMEFRAME_BUTTONS.map(tf => (
               <button
                 key={tf.id}
@@ -760,7 +978,7 @@ const StellarPortfolioUI: React.FC = () => {
                   setToDate('');
                 }}
                 disabled={loadingStellarPnl}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all disabled:opacity-50 cursor-pointer ${
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer ${
                   stellarTimeframe === tf.id
                     ? 'bg-brand text-white'
                     : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
@@ -771,91 +989,24 @@ const StellarPortfolioUI: React.FC = () => {
             ))}
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <div className="flex-1 min-w-[110px] sm:flex-none sm:w-[122px]">
-              <CustomDatePicker
-                label="From"
-                value={fromDate}
-                onChange={val => {
-                  setFromDate(val);
-                  setStellarTimeframe('custom');
-                }}
-                onClear={() => {
-                  setFromDate('');
-                  if (!toDate) setStellarTimeframe('1w');
-                }}
-                disabled={loadingStellarPnl}
-                max={toDate || todayIso}
-              />
-            </div>
-            <div className="flex-1 min-w-[110px] sm:flex-none sm:w-[122px]">
-              <CustomDatePicker
-                label="To"
-                value={toDate}
-                onChange={val => {
-                  setToDate(val);
-                  setStellarTimeframe('custom');
-                }}
-                onClear={() => {
-                  setToDate('');
-                  if (!fromDate) setStellarTimeframe('1w');
-                }}
-                disabled={loadingStellarPnl}
-                min={fromDate || undefined}
-                max={todayIso}
-              />
-            </div>
+          {dateRangeTrigger}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setRefreshTick(t => t + 1)}
+              disabled={loadingStellarPnl}
+              title="Refresh PnL data"
+              className="inline-flex items-center justify-center w-[36px] h-[36px] rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingStellarPnl ? 'animate-spin' : ''}`} />
+            </button>
+            {stellarPnlData && (
+              <span className="text-[11px] text-[var(--color-text-secondary)] whitespace-nowrap tabular-nums">
+                Updated {safePnlData.freshnessTime || '15m'} ago
+              </span>
+            )}
           </div>
-        </div>
-
-        <div className="hidden xl:block w-[1px] h-7 bg-[var(--color-border)]" />
-
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={() => setRefreshTick(t => t + 1)}
-            disabled={loadingStellarPnl}
-            title="Refresh PnL data"
-            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors font-bold text-xs border border-[var(--color-border)] disabled:opacity-50 h-[34px] cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingStellarPnl ? 'animate-spin' : ''}`} />
-            <span className="sm:hidden">Refresh</span>
-          </button>
-          {!stellarPnlError && (
-            <>
-              <button
-                type="button"
-                onClick={() => setIsShareModalOpen(true)}
-                disabled={loadingStellarPnl}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 transition-colors font-bold text-xs border border-blue-500/20 disabled:opacity-50 h-[34px] cursor-pointer"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                Share PnL
-              </button>
-              <button
-                type="button"
-                onClick={handleOpenCostBasis}
-                disabled={loadingCostBasisDetails || loadingStellarPnl}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20 transition-colors font-bold text-xs border border-emerald-500/20 disabled:opacity-50 h-[34px] cursor-pointer"
-              >
-                {loadingCostBasisDetails ? (
-                  <div className="w-3.5 h-3.5 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <Clock className="w-3.5 h-3.5" />
-                )}
-                Cost Basis
-              </button>
-              <button
-                type="button"
-                onClick={handleExportReport}
-                disabled={loadingCostBasisDetails || loadingStellarPnl}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 transition-colors font-bold text-xs border border-purple-500/20 disabled:opacity-50 h-[34px] cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Export Excel
-              </button>
-            </>
-          )}
         </div>
       </div>
     </div>
@@ -1577,172 +1728,108 @@ const StellarPortfolioUI: React.FC = () => {
     </div>
   );
 
-  const netWorthSection = (
-    <div className="rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-4 sm:p-5 flex flex-col justify-between">
+  const tradePerformanceSection = (
+    <div className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl p-4 sm:p-5 flex flex-col justify-between h-full">
       <div>
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <Tooltip
-              content={
-                isViewingPublicAddress
-                  ? 'Combined value of tracked positions.'
-                  : 'Total value of all assets combined with net PnL impact.'
-              }
-              position="top"
-              unstyled
-            >
-              <Info className="w-3.5 h-3.5 text-muted hover:text-[var(--color-text-primary)] transition-colors" />
-            </Tooltip>
-            <span className="text-xs font-bold text-[var(--color-text-secondary)] uppercase tracking-wider">
-              {isViewingPublicAddress ? 'Tracked Portfolio Value' : 'Total Net Worth'}
-            </span>
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <div>
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-sm font-medium text-[var(--color-text-primary)]">
+                Trade Performance
+              </h3>
+              <Tooltip
+                content="Win rate, best and worst trades, and trading activity span."
+                position="top"
+                unstyled
+              >
+                <Info className="w-3.5 h-3.5 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors" />
+              </Tooltip>
+            </div>
+            <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">
+              Win rate, trade extremes, and activity span
+            </p>
           </div>
-          <span
-            className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border tabular-nums ${
-              safePnlData.totalPnL >= 0
-                ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
-                : 'bg-rose-500/10 text-rose-500 border-rose-500/20'
-            }`}
-          >
-            {formatUsd(safePnlData.totalPnL, true)} Net PnL
+          <span className="px-2 py-0.5 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] text-[11px] font-medium text-[var(--color-text-secondary)] tabular-nums">
+            {safePnlData.tradeCount} trades · {safePnlData.disposalCount} disposals
           </span>
         </div>
-        <div className="mt-3.5 sm:mt-5">
-          <div className="flex items-baseline gap-1.5 tabular-nums">
-            <span className="text-3xl sm:text-4xl font-black text-[var(--color-text-primary)] tracking-tight">
-              $
-              {displayNetWorth.toLocaleString('en-US', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
-            </span>
-            <span className="text-xs sm:text-sm text-brand-primary font-bold">USD</span>
-          </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 mt-4 pt-3 border-t border-[var(--color-border)] tabular-nums">
-          <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] text-[10px] font-medium text-[var(--color-text-secondary)]">
-            <span>Realized:</span>
-            <span className={`font-bold ${getSignedTone(safePnlData.totalRealized)}`}>
-              {formatUsd(safePnlData.totalRealized, safePnlData.totalRealized !== 0)}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] text-[10px] font-medium text-[var(--color-text-secondary)]">
-            <span>Unrealized:</span>
-            <span className={`font-bold ${getSignedTone(safePnlData.totalUnrealized)}`}>
-              {formatUsd(safePnlData.totalUnrealized, safePnlData.totalUnrealized !== 0)}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] text-[10px] font-medium text-[var(--color-text-secondary)]">
-            <span>Win Rate:</span>
-            <span className="font-bold text-purple-400">{safePnlData.winRate}%</span>
-          </div>
-          {safePnlData.defiPositions.length > 0 && (
-            <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-medium text-emerald-500">
-              <span>DeFi Vaults:</span>
-              <span className="font-bold">{formatUsd(totalDefiValue)}</span>
+        <div className="flex items-center gap-4 sm:gap-5">
+          <div className="relative w-20 h-20 sm:w-24 sm:h-24 shrink-0 flex items-center justify-center">
+            <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
+              <path
+                className="text-[var(--color-border)]"
+                strokeWidth="3"
+                stroke="currentColor"
+                fill="none"
+                d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+              />
+              <path
+                className="text-brand"
+                strokeWidth="3"
+                strokeDasharray={`${safePnlData.winRate}, 100`}
+                strokeLinecap="round"
+                stroke="currentColor"
+                fill="none"
+                d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+              />
+            </svg>
+            <div className="absolute flex flex-col items-center justify-center tabular-nums">
+              <span className="text-lg sm:text-xl font-bold text-[var(--color-text-primary)]">
+                {safePnlData.winRate}%
+              </span>
+              <span className="text-[9px] font-medium text-[var(--color-text-secondary)] uppercase mt-0.5">
+                Win Rate
+              </span>
             </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-
-  const tradeOutcomeAnalysisSection = (
-    <div className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl p-4 sm:p-5 flex flex-col justify-center h-full">
-      <div className="flex items-center gap-4 sm:gap-5">
-        <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
-          <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
-            <path
-              className="text-[var(--color-border)]"
-              strokeWidth="3"
-              stroke="currentColor"
-              fill="none"
-              d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-            />
-            <path
-              className="text-purple-500"
-              strokeWidth="3"
-              strokeDasharray={`${safePnlData.winRate}, 100`}
-              strokeLinecap="round"
-              stroke="currentColor"
-              fill="none"
-              d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-            />
-          </svg>
-          <div className="absolute flex flex-col items-center justify-center tabular-nums">
-            <span className="text-xl font-black text-[var(--color-text-primary)]">
-              {safePnlData.winRate}%
-            </span>
-            <span className="text-[8px] font-bold text-[var(--color-text-secondary)] uppercase mt-0.5">
-              Win Rate
-            </span>
           </div>
-        </div>
-        <div className="flex flex-col min-w-0 flex-1">
-          <h3 className="text-xs font-black text-purple-400 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
-            <Tooltip
-              content="Breakdown of win rate, best/worst trades, and total transactions."
-              position="top"
-              unstyled
-            >
-              <Info className="w-3.5 h-3.5 text-purple-400/70 hover:text-purple-400 transition-colors" />
-            </Tooltip>
-            Trade Outcome Analysis
-          </h3>
-          <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed tabular-nums">
-            Out of{' '}
-            <strong className="text-[var(--color-text-primary)]">{safePnlData.tradeCount}</strong>{' '}
-            trades, win rate is{' '}
-            <strong className="text-[var(--color-text-primary)]">{safePnlData.winRate}%</strong>.
-            Disposals:{' '}
-            <strong className="text-[var(--color-text-primary)]">
-              {safePnlData.disposalCount}
-            </strong>
-            .
-          </p>
-          {safePnlData.disposalCount === 0 && (
-            <p className="text-[10px] text-[var(--color-text-secondary)]/80 mt-1">
-              Win rate updates once you sell or close a position.
-            </p>
-          )}
-          <div className="mt-3.5 pt-3.5 border-t border-[var(--color-border)] grid grid-cols-2 gap-3 tabular-nums">
-            <div>
-              <span className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider block mb-1">
+
+          <div className="flex-1 min-w-0 grid grid-cols-2 gap-3 tabular-nums">
+            <div className="rounded-xl bg-[var(--color-bg-tertiary)]/50 border border-[var(--color-border)] p-2.5 sm:p-3 min-w-0">
+              <span className="text-[10px] font-medium text-[var(--color-text-secondary)] block mb-1">
                 Best Trade
               </span>
-              <span className="text-xs font-bold text-emerald-500">
-                {safePnlData.bestTrade?.pnl ? formatUsd(safePnlData.bestTrade.pnl, true) : '$0.00'}
-              </span>
-              <span className="text-[10px] text-[var(--color-text-secondary)] flex items-center gap-1.5 mt-1">
+              <div className="text-xs sm:text-sm font-semibold text-emerald-500">
+                {safePnlData.bestTrade?.pnl ? (
+                  <FormattedUsd value={safePnlData.bestTrade.pnl} signed />
+                ) : (
+                  '$0.00'
+                )}
+              </div>
+              <span className="text-[11px] text-[var(--color-text-secondary)] flex items-center gap-1.5 mt-1 truncate">
                 {safePnlData.bestTrade?.asset ? (
                   <>
                     <StellarAssetBadge
                       asset={safePnlData.bestTrade.asset}
                       className="w-3.5 h-3.5 rounded-full"
                     />
-                    {safePnlData.bestTrade.asset}
+                    <span className="truncate">{safePnlData.bestTrade.asset}</span>
                   </>
                 ) : (
                   <span>None</span>
                 )}
               </span>
             </div>
-            <div>
-              <span className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider block mb-1">
+
+            <div className="rounded-xl bg-[var(--color-bg-tertiary)]/50 border border-[var(--color-border)] p-2.5 sm:p-3 min-w-0">
+              <span className="text-[10px] font-medium text-[var(--color-text-secondary)] block mb-1">
                 Worst Trade
               </span>
-              <span className="text-xs font-bold text-rose-500">
-                {safePnlData.worstTrade?.pnl ? formatUsd(safePnlData.worstTrade.pnl) : '$0.00'}
-              </span>
-              <span className="text-[10px] text-[var(--color-text-secondary)] flex items-center gap-1.5 mt-1">
+              <div className="text-xs sm:text-sm font-semibold text-rose-500">
+                {safePnlData.worstTrade?.pnl ? (
+                  <FormattedUsd value={safePnlData.worstTrade.pnl} />
+                ) : (
+                  '$0.00'
+                )}
+              </div>
+              <span className="text-[11px] text-[var(--color-text-secondary)] flex items-center gap-1.5 mt-1 truncate">
                 {safePnlData.worstTrade?.asset ? (
                   <>
                     <StellarAssetBadge
                       asset={safePnlData.worstTrade.asset}
                       className="w-3.5 h-3.5 rounded-full"
                     />
-                    {safePnlData.worstTrade.asset}
+                    <span className="truncate">{safePnlData.worstTrade.asset}</span>
                   </>
                 ) : (
                   <span>None</span>
@@ -1751,33 +1838,20 @@ const StellarPortfolioUI: React.FC = () => {
             </div>
           </div>
         </div>
-      </div>
-    </div>
-  );
 
-  const tradingTimelineSection = (
-    <div className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl p-4 sm:p-5 flex flex-col justify-between h-full">
-      <div className="flex items-center justify-start mb-4">
-        <h3 className="text-xs font-black text-purple-400 uppercase tracking-widest flex items-center gap-1.5">
-          <Tooltip
-            content="Overview of your trading activity span and active days."
-            position="top"
-            unstyled
-          >
-            <Info className="w-3.5 h-3.5 text-purple-400/70 hover:text-purple-400 transition-colors" />
-          </Tooltip>
-          <Calendar className="w-3.5 h-3.5" />
-          Trading Timeline
-        </h3>
+        {safePnlData.disposalCount === 0 && (
+          <p className="text-[11px] text-[var(--color-text-secondary)] mt-3">
+            Win rate updates once you sell or close a position.
+          </p>
+        )}
       </div>
 
-      <div className="relative pl-4 mb-5 border-l-2 border-[var(--color-border)] ml-2 space-y-4">
-        <div className="relative">
-          <div className="absolute -left-[23px] top-1 w-3 h-3 bg-[var(--color-bg-secondary)] rounded-full border-2 border-purple-500" />
-          <span className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider block mb-0.5">
+      <div className="mt-4 pt-3.5 border-t border-[var(--color-border)] grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
+        <div className="min-w-0">
+          <span className="text-[10px] font-medium text-[var(--color-text-secondary)] block mb-0.5">
             First Trade
           </span>
-          <span className="text-xs font-bold text-[var(--color-text-primary)] tabular-nums">
+          <span className="text-xs font-semibold text-[var(--color-text-primary)] truncate block">
             {safePnlData.firstTradeDate
               ? new Date(safePnlData.firstTradeDate).toLocaleDateString('en-GB', {
                   day: 'numeric',
@@ -1787,12 +1861,11 @@ const StellarPortfolioUI: React.FC = () => {
               : 'None'}
           </span>
         </div>
-        <div className="relative">
-          <div className="absolute -left-[23px] top-1 w-3 h-3 bg-purple-400 rounded-full border-2 border-purple-600" />
-          <span className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider block mb-0.5">
+        <div className="min-w-0">
+          <span className="text-[10px] font-medium text-[var(--color-text-secondary)] block mb-0.5">
             Last Trade
           </span>
-          <span className="text-xs font-bold text-[var(--color-text-primary)] tabular-nums">
+          <span className="text-xs font-semibold text-[var(--color-text-primary)] truncate block">
             {safePnlData.lastTradeDate
               ? new Date(safePnlData.lastTradeDate).toLocaleDateString('en-GB', {
                   day: 'numeric',
@@ -1802,53 +1875,54 @@ const StellarPortfolioUI: React.FC = () => {
               : 'None'}
           </span>
         </div>
-      </div>
-
-      <div className="flex items-center justify-between pt-3 border-t border-[var(--color-border)] tabular-nums">
-        <div className="text-[11px] text-[var(--color-text-secondary)]">
-          Active Days:{' '}
-          <strong className="text-[var(--color-text-primary)]">{safePnlData.activeDays}</strong>
+        <div className="min-w-0">
+          <span className="text-[10px] font-medium text-[var(--color-text-secondary)] block mb-0.5">
+            Active Days
+          </span>
+          <span className="text-xs font-semibold text-[var(--color-text-primary)] truncate block">
+            {safePnlData.activeDays}
+          </span>
         </div>
-        <div className="text-[11px] text-[var(--color-text-secondary)]">
-          Most Traded:{' '}
-          <strong className="text-[var(--color-text-primary)]">
+        <div className="min-w-0">
+          <span className="text-[10px] font-medium text-[var(--color-text-secondary)] block mb-0.5">
+            Most Traded
+          </span>
+          <span className="text-xs font-semibold text-[var(--color-text-primary)] truncate block">
             {safePnlData.mostTradedAsset}
-          </strong>
+          </span>
         </div>
       </div>
     </div>
   );
 
   const assetAllocationSection = (
-    <div className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl p-4 sm:p-5 flex flex-col">
+    <div className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl p-4 sm:p-5 flex flex-col h-full">
       <div className="flex items-center justify-between gap-2 mb-1">
         <div className="flex items-center justify-start gap-1.5">
+          <h3 className="text-sm font-medium text-[var(--color-text-primary)]">PnL Distribution</h3>
           <Tooltip
             content="Visual breakdown of assets contributing to your total PnL."
             position="top"
             unstyled
           >
-            <Info className="w-3.5 h-3.5 text-muted hover:text-[var(--color-text-primary)] transition-colors" />
+            <Info className="w-3.5 h-3.5 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors" />
           </Tooltip>
-          <h3 className="text-sm font-bold text-[var(--color-text-primary)] tracking-tight">
-            PnL Distribution
-          </h3>
         </div>
         {topAssets.length > 5 && (
           <button
             type="button"
             onClick={() => setShowAllPnlAssets(v => !v)}
-            className="text-[11px] font-bold text-brand-primary hover:underline cursor-pointer"
+            className="text-xs font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer"
           >
             {showAllPnlAssets ? 'Show top 5' : `Show all (${topAssets.length})`}
           </button>
         )}
       </div>
-      <p className="text-[11px] text-[var(--color-text-secondary)] font-medium mb-4">
+      <p className="text-xs text-[var(--color-text-secondary)] mb-4">
         Top assets by total PnL impact
       </p>
 
-      <div className="flex flex-col gap-3.5">
+      <div className="flex flex-col gap-3.5 flex-1 overflow-y-auto max-h-[320px] pr-0.5">
         {topAssets.length > 0 ? (
           (showAllPnlAssets ? topAssets : topAssets.slice(0, 5)).map((asset: any) => {
             const pct = Math.min(
@@ -1915,148 +1989,89 @@ const StellarPortfolioUI: React.FC = () => {
     </div>
   );
 
-  const detailedMetricsSection = (
-    <div className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl p-4 sm:p-5">
-      <div className="flex items-center justify-start mb-4 gap-1.5">
-        <Tooltip
-          content="Key performance indicators including realized and unrealized gains."
-          position="top"
-          unstyled
-        >
-          <Info className="w-3.5 h-3.5 text-muted hover:text-[var(--color-text-primary)] transition-colors" />
-        </Tooltip>
-        <h3 className="text-sm font-bold text-[var(--color-text-primary)] tracking-tight">
-          Performance Metrics
-        </h3>
-      </div>
-      <div className="flex flex-col gap-3 tabular-nums">
-        <div className="grid grid-cols-3 gap-2">
-          {[
-            { label: 'Total PnL', value: safePnlData.totalPnL },
-            { label: 'Unrealized', value: safePnlData.totalUnrealized },
-            { label: 'Realized', value: safePnlData.totalRealized },
-          ].map((metric, idx) => (
-            <div
-              key={metric.label}
-              className={`flex flex-col ${idx === 2 ? 'text-right sm:text-left' : ''}`}
-            >
-              <span className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider mb-0.5">
-                {metric.label}
-              </span>
-              <span
-                className={`text-xs sm:text-sm font-bold ${getSignedTone(Number(metric.value))}`}
-              >
-                {formatUsd(Number(metric.value), Number(metric.value) !== 0)}
-              </span>
-            </div>
-          ))}
-        </div>
-        <div className="grid grid-cols-3 gap-2 pt-3 border-t border-[var(--color-border)]/60">
-          <div className="flex flex-col">
-            <span className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider mb-0.5">
-              USDC Spent
-            </span>
-            <span className="text-xs sm:text-sm font-bold text-[var(--color-text-primary)]">
-              {formatUsd(Number(safePnlData.usdcSpent))}
-            </span>
-          </div>
-          <div className="flex flex-col">
-            <span className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider mb-0.5">
-              USDC Received
-            </span>
-            <span className="text-xs sm:text-sm font-bold text-[var(--color-text-primary)]">
-              {formatUsd(Number(safePnlData.usdcReceived))}
-            </span>
-          </div>
-          <div className="flex flex-col text-right sm:text-left">
-            <span className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider mb-0.5">
-              Net USDC Flow
-            </span>
-            <span
-              className={`text-xs sm:text-sm font-bold ${getSignedTone(Number(safePnlData.netUSDCFlow))}`}
-            >
-              {formatUsd(Number(safePnlData.netUSDCFlow), Number(safePnlData.netUSDCFlow) !== 0)}
-            </span>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-
   const portfolioDiagnosticsSection = (
-    <div className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl p-4 sm:p-5 flex flex-col gap-3.5">
-      <div className="flex items-center justify-start gap-1.5">
-        <Tooltip
-          content="Automated checks for low liquidity, estimated cost basis, and data health."
-          position="top"
-          unstyled
-        >
-          <Info className="w-3.5 h-3.5 text-muted hover:text-[var(--color-text-primary)] transition-colors" />
-        </Tooltip>
-        <h3 className="text-sm font-bold text-[var(--color-text-primary)] tracking-tight">
-          Portfolio Diagnostics
-        </h3>
-      </div>
-
-      {safePnlData.lowLiquidityAssets.length > 0 && (
-        <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-3">
-          <div className="flex items-center gap-2 mb-1.5">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-            <span className="text-xs font-bold text-amber-500">Low Liquidity Warning</span>
+    <div className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-3.5 h-full">
+      <div className="flex flex-col gap-3.5">
+        <div>
+          <div className="flex items-center gap-1.5">
+            <h3 className="text-sm font-medium text-[var(--color-text-primary)]">
+              Portfolio Diagnostics
+            </h3>
+            <Tooltip
+              content="Automated checks for low liquidity, estimated cost basis, and data health."
+              position="top"
+              unstyled
+            >
+              <Info className="w-3.5 h-3.5 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors" />
+            </Tooltip>
           </div>
-          <p className="text-[10px] text-amber-500/80 mb-2">
-            The following assets have very low trading volume. Values may be inaccurate.
+          <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">
+            Liquidity, cost basis, and ledger data health
           </p>
-          <div className="flex flex-wrap gap-1.5">
-            {safePnlData.lowLiquidityAssets.map((asset: any, idx: number) => (
-              <span
-                key={idx}
-                className="bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] px-2 py-0.5 rounded-md font-bold"
-              >
-                {asset.asset}
-              </span>
-            ))}
-          </div>
         </div>
-      )}
 
-      {Object.keys(safePnlData.autoCostBasis).length > 0 && (
-        <div className="bg-blue-500/10 border border-blue-500/20 rounded-xl p-3">
-          <div className="flex items-center gap-2 mb-1.5">
-            <Info className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-            <span className="text-xs font-bold text-blue-500">Auto Cost Basis</span>
-          </div>
-          <p className="text-[10px] text-blue-500/80 mb-1.5">
-            Cost basis was auto-estimated for some assets due to missing historical data.
-          </p>
-          <div className="text-[10px] text-blue-500 font-semibold">
-            {Object.keys(safePnlData.autoCostBasis).length} assets estimated
-          </div>
-        </div>
-      )}
-
-      {safePnlData.lowLiquidityAssets.length === 0 &&
-        Object.keys(safePnlData.autoCostBasis).length === 0 && (
-          <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-500/5 border border-emerald-500/15 text-[11px] text-emerald-500 font-medium">
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-            <span>All diagnostics healthy (0 anomalies)</span>
+        {safePnlData.lowLiquidityAssets.length > 0 && (
+          <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-3">
+            <div className="flex items-center gap-2 mb-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              <span className="text-xs font-semibold text-amber-400">Low Liquidity Warning</span>
+            </div>
+            <p className="text-[11px] text-amber-400/80 mb-2">
+              The following assets have very low trading volume. Values may be inaccurate.
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {safePnlData.lowLiquidityAssets.map((asset: any, idx: number) => (
+                <span
+                  key={idx}
+                  className="bg-amber-500/20 text-amber-300 text-[10px] px-2 py-0.5 rounded-md font-semibold"
+                >
+                  {asset.asset}
+                </span>
+              ))}
+            </div>
           </div>
         )}
 
-      <div className="grid grid-cols-2 gap-2 pt-3 border-t border-[var(--color-border)] tabular-nums">
+        {Object.keys(safePnlData.autoCostBasis).length > 0 && (
+          <div className="bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] rounded-xl p-3">
+            <div className="flex items-center gap-2 mb-1.5">
+              <Info className="w-3.5 h-3.5 text-[var(--color-text-secondary)] shrink-0" />
+              <span className="text-xs font-semibold text-[var(--color-text-primary)]">
+                Auto Cost Basis
+              </span>
+            </div>
+            <p className="text-[11px] text-[var(--color-text-secondary)] mb-1.5">
+              Cost basis was auto-estimated for some assets due to missing historical data.
+            </p>
+            <div className="text-[11px] text-[var(--color-text-secondary)] font-medium tabular-nums">
+              {Object.keys(safePnlData.autoCostBasis).length} assets estimated
+            </div>
+          </div>
+        )}
+
+        {safePnlData.lowLiquidityAssets.length === 0 &&
+          Object.keys(safePnlData.autoCostBasis).length === 0 && (
+            <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-500/5 border border-emerald-500/15 text-xs text-emerald-500 font-medium">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>All diagnostics healthy (0 anomalies)</span>
+            </div>
+          )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 pt-3.5 border-t border-[var(--color-border)] tabular-nums">
         <div className="flex flex-col">
-          <span className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider mb-0.5">
+          <span className="text-[10px] font-medium text-[var(--color-text-secondary)] mb-0.5">
             Raw Tx Count
           </span>
-          <span className="text-xs font-bold text-[var(--color-text-primary)]">
+          <span className="text-xs sm:text-sm font-semibold text-[var(--color-text-primary)]">
             {safePnlData.rawCount}
           </span>
         </div>
         <div className="flex flex-col">
-          <span className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider mb-0.5">
+          <span className="text-[10px] font-medium text-[var(--color-text-secondary)] mb-0.5">
             Collapsed Trades
           </span>
-          <span className="text-xs font-bold text-[var(--color-text-primary)]">
+          <span className="text-xs sm:text-sm font-semibold text-[var(--color-text-primary)]">
             {safePnlData.collapsedCount}
           </span>
         </div>
@@ -2065,14 +2080,10 @@ const StellarPortfolioUI: React.FC = () => {
   );
 
   const assetsList = (
-    <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] flex flex-col h-[440px] sm:h-[460px] overflow-hidden">
+    <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] flex flex-col h-[440px] lg:h-[calc(100vh-7rem)] lg:max-h-[680px] overflow-hidden">
       <div className="p-4 sm:p-5 border-b border-[var(--color-border)] bg-[var(--color-bg-tertiary)]/50 shrink-0">
-        <h3 className="text-base font-bold text-[var(--color-text-primary)] tracking-tight">
-          Your Assets
-        </h3>
-        <p className="text-[11px] text-[var(--color-text-secondary)] mt-0.5 font-medium">
-          Trusted network assets
-        </p>
+        <h3 className="text-sm font-medium text-[var(--color-text-primary)]">Your Assets</h3>
+        <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">Trusted network assets</p>
       </div>
       <div className="flex-1 relative overflow-y-auto">
         <UnifiedAssets
@@ -2084,78 +2095,79 @@ const StellarPortfolioUI: React.FC = () => {
     </div>
   );
 
-  const desktopKpiStrip = (
-    <div className="grid grid-cols-2 xl:grid-cols-4 gap-3.5 w-full tabular-nums">
-      <div className="rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-4 flex flex-col justify-between">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="text-[10px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider">
-            {isViewingPublicAddress ? 'Tracked Value' : 'Net Worth'}
+  const totalEquity = displayNetWorth + totalDefiValue;
+
+  const kpiStrip = (
+    <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 w-full tabular-nums">
+      <div className="rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-3.5 sm:p-4 flex flex-col justify-between min-w-0">
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="text-xs font-medium text-[var(--color-text-secondary)] truncate">
+            Total Equity
           </span>
-          <span
-            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-              safePnlData.totalPnL >= 0
-                ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
-                : 'bg-rose-500/10 text-rose-500 border-rose-500/20'
-            }`}
+          <Tooltip
+            content="Combined Wallet balance and active DeFi Vault positions."
+            position="top"
+            unstyled
           >
-            {formatUsd(safePnlData.totalPnL, true)}
+            <Info className="w-3.5 h-3.5 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors shrink-0" />
+          </Tooltip>
+        </div>
+        <div className="flex items-baseline gap-1.5 min-w-0">
+          <span className="text-lg sm:text-2xl font-bold text-[var(--color-text-primary)] tracking-tight truncate">
+            <FormattedUsd value={totalEquity} />
+          </span>
+          <span className="text-[10px] sm:text-xs font-medium text-[var(--color-text-secondary)] shrink-0">
+            USD
           </span>
         </div>
-        <div className="flex items-baseline gap-1.5">
-          <span className="text-2xl font-black text-[var(--color-text-primary)] tracking-tight">
-            $
-            {displayNetWorth.toLocaleString('en-US', {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })}
-          </span>
-          <span className="text-[11px] font-bold text-brand-primary">USD</span>
-        </div>
-        <div className="flex items-center gap-3 mt-2.5 pt-2.5 border-t border-[var(--color-border)] text-[10px] text-[var(--color-text-secondary)]">
-          <span>
-            Realized:{' '}
-            <strong className={getSignedTone(safePnlData.totalRealized)}>
-              {formatUsd(safePnlData.totalRealized, safePnlData.totalRealized !== 0)}
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-2.5 pt-2.5 border-t border-[var(--color-border)] text-[11px] text-[var(--color-text-secondary)]">
+          <span className="truncate">
+            Wallet:{' '}
+            <strong className="text-[var(--color-text-primary)]">
+              {formatUsd(displayNetWorth)}
             </strong>
           </span>
-          <span>
-            Unrealized:{' '}
-            <strong className={getSignedTone(safePnlData.totalUnrealized)}>
-              {formatUsd(safePnlData.totalUnrealized, safePnlData.totalUnrealized !== 0)}
+          <span className="truncate">
+            Vaults:{' '}
+            <strong className="text-[var(--color-text-primary)]">
+              {formatUsd(totalDefiValue)}
             </strong>
           </span>
         </div>
       </div>
 
-      <div className="rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-4 flex flex-col justify-between">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="text-[10px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider">
+      <div className="rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-3.5 sm:p-4 flex flex-col justify-between min-w-0">
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="text-xs font-medium text-[var(--color-text-secondary)] truncate">
             Total PnL
           </span>
-          <span className="text-[10px] font-semibold text-[var(--color-text-secondary)] uppercase">
-            {stellarTimeframe === 'custom' ? 'Custom' : stellarTimeframe.toUpperCase()}
+          <span className="px-1.5 py-0.5 rounded border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] text-[10px] font-medium text-[var(--color-text-secondary)] uppercase shrink-0">
+            {stellarTimeframe === 'custom' ? 'Custom' : stellarTimeframe.toUpperCase()} ·{' '}
+            {pnlMethod}
           </span>
         </div>
         <div
-          className={`text-2xl font-black tracking-tight ${getSignedTone(safePnlData.totalPnL)}`}
+          className={`text-lg sm:text-2xl font-bold tracking-tight truncate ${getSignedTone(
+            safePnlData.totalPnL
+          )}`}
         >
-          {formatUsd(safePnlData.totalPnL, safePnlData.totalPnL !== 0)}
+          <FormattedUsd value={safePnlData.totalPnL} signed={safePnlData.totalPnL !== 0} />
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2.5 pt-2.5 border-t border-[var(--color-border)] text-[10px] text-[var(--color-text-secondary)]">
-          <span>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-2.5 pt-2.5 border-t border-[var(--color-border)] text-[11px] text-[var(--color-text-secondary)]">
+          <span className="truncate">
             Spent:{' '}
             <strong className="text-[var(--color-text-primary)]">
               {formatUsd(safePnlData.usdcSpent)}
             </strong>
           </span>
-          <span>
-            Received:{' '}
+          <span className="truncate hidden sm:inline">
+            Rec:{' '}
             <strong className="text-[var(--color-text-primary)]">
               {formatUsd(safePnlData.usdcReceived)}
             </strong>
           </span>
-          <span>
-            Net Flow:{' '}
+          <span className="truncate">
+            Net:{' '}
             <strong className={getSignedTone(safePnlData.netUSDCFlow)}>
               {formatUsd(safePnlData.netUSDCFlow, safePnlData.netUSDCFlow !== 0)}
             </strong>
@@ -2163,30 +2175,30 @@ const StellarPortfolioUI: React.FC = () => {
         </div>
       </div>
 
-      <div className="rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-4 flex flex-col justify-between">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="text-[10px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider">
+      <div className="rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-3.5 sm:p-4 flex flex-col justify-between min-w-0">
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="text-xs font-medium text-[var(--color-text-secondary)] truncate">
             {safePnlData.defiPositions.length > 0 ? 'DeFi Vaults' : 'Open Positions'}
           </span>
-          <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-bold text-emerald-500">
+          <span className="px-1.5 py-0.5 rounded border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] text-[10px] font-medium text-[var(--color-text-secondary)] shrink-0">
             {safePnlData.defiPositions.length > 0
               ? `${safePnlData.defiPositions.length} Active`
               : `${safePnlData.positions.length} Open`}
           </span>
         </div>
-        <div className="text-2xl font-black text-[var(--color-text-primary)] tracking-tight">
-          {safePnlData.defiPositions.length > 0
-            ? formatUsd(totalDefiValue)
-            : formatUsd(openPositionsTotalValue)}
+        <div className="text-lg sm:text-2xl font-bold text-[var(--color-text-primary)] tracking-tight truncate">
+          <FormattedUsd
+            value={safePnlData.defiPositions.length > 0 ? totalDefiValue : openPositionsTotalValue}
+          />
         </div>
-        <div className="flex items-center gap-3 mt-2.5 pt-2.5 border-t border-[var(--color-border)] text-[10px] text-[var(--color-text-secondary)]">
-          <span>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-2.5 pt-2.5 border-t border-[var(--color-border)] text-[11px] text-[var(--color-text-secondary)]">
+          <span className="truncate">
             Yield:{' '}
             <strong className={getSignedTone(totalDefiPnl)}>
-              {formatUsd(totalDefiPnl, totalDefiPnl !== 0)}
+              <FormattedUsd value={totalDefiPnl} signed={totalDefiPnl !== 0} />
             </strong>
           </span>
-          <span>
+          <span className="truncate">
             Assets:{' '}
             <strong className="text-[var(--color-text-primary)]">
               {safePnlData.positions.length}
@@ -2195,27 +2207,49 @@ const StellarPortfolioUI: React.FC = () => {
         </div>
       </div>
 
-      <div className="rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-4 flex flex-col justify-between">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="text-[10px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider">
-            Execution & Win Rate
+      <div className="rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-3.5 sm:p-4 flex flex-col justify-between min-w-0">
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="text-xs font-medium text-[var(--color-text-secondary)] truncate">
+            Realized vs Unrealized
           </span>
-          <span className="px-2 py-0.5 rounded-full bg-purple-500/10 border border-purple-500/20 text-[10px] font-bold text-purple-400">
+          <span className="px-1.5 py-0.5 rounded border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] text-[10px] font-medium text-[var(--color-text-secondary)] shrink-0">
             {safePnlData.activeDays}d Active
           </span>
         </div>
-        <div className="flex items-baseline gap-2">
-          <span className="text-2xl font-black text-[var(--color-text-primary)] tracking-tight">
-            {safePnlData.winRate}%
-          </span>
-          <span className="text-xs font-semibold text-[var(--color-text-secondary)]">Win Rate</span>
+        <div className="flex items-baseline justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <span className="text-[10px] text-[var(--color-text-secondary)] block">Realized</span>
+            <span
+              className={`text-sm sm:text-base font-bold truncate block ${getSignedTone(
+                safePnlData.totalRealized
+              )}`}
+            >
+              <FormattedUsd
+                value={safePnlData.totalRealized}
+                signed={safePnlData.totalRealized !== 0}
+              />
+            </span>
+          </div>
+          <div className="text-right min-w-0">
+            <span className="text-[10px] text-[var(--color-text-secondary)] block">Unrealized</span>
+            <span
+              className={`text-sm sm:text-base font-bold truncate block ${getSignedTone(
+                safePnlData.totalUnrealized
+              )}`}
+            >
+              <FormattedUsd
+                value={safePnlData.totalUnrealized}
+                signed={safePnlData.totalUnrealized !== 0}
+              />
+            </span>
+          </div>
         </div>
-        <div className="flex items-center gap-3 mt-2.5 pt-2.5 border-t border-[var(--color-border)] text-[10px] text-[var(--color-text-secondary)]">
-          <span>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-2.5 pt-2.5 border-t border-[var(--color-border)] text-[11px] text-[var(--color-text-secondary)]">
+          <span className="truncate">
             Trades:{' '}
             <strong className="text-[var(--color-text-primary)]">{safePnlData.tradeCount}</strong>
           </span>
-          <span>
+          <span className="truncate">
             Disposals:{' '}
             <strong className="text-[var(--color-text-primary)]">
               {safePnlData.disposalCount}
@@ -2227,84 +2261,118 @@ const StellarPortfolioUI: React.FC = () => {
   );
 
   const mobileAppHeader = (
-    <div className="flex flex-col gap-2.5 w-full bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-3.5 rounded-2xl">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-black text-[var(--color-text-primary)] tracking-tight">
-          Stellar Portfolio
-        </h2>
-        {stellarPnlData && (
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 text-[9px] font-bold text-emerald-500 uppercase tracking-wider shrink-0">
-            <span className="relative flex h-1.5 w-1.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
-            </span>
-            Fresh: {stellarPnlData?.freshnessTime || '15 mins'}
-          </span>
+    <div className="flex flex-col gap-3 w-full bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-3.5 rounded-2xl">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex flex-col gap-1.5">
+          <h2 className="text-base font-semibold text-[var(--color-text-primary)] tracking-tight truncate">
+            Portfolio Dashboard
+          </h2>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {stellarAddress && (
+              <button
+                type="button"
+                onClick={() => handleCopyText(stellarAddress, 'mobile-addr')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] text-[11px] font-mono text-[var(--color-text-secondary)] cursor-pointer"
+              >
+                <span>{shortenAddress(stellarAddress)}</span>
+                {copiedId === 'mobile-addr' ? (
+                  <Check className="w-3 h-3 text-emerald-500" />
+                ) : (
+                  <Copy className="w-3 h-3 text-[var(--color-text-secondary)]" />
+                )}
+              </button>
+            )}
+            {isViewingPublicAddress && (
+              <span className="px-2 py-0.5 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] font-medium text-[10px]">
+                Public View
+              </span>
+            )}
+            {stellarPnlData && (
+              <span className="text-[11px] text-[var(--color-text-secondary)] tabular-nums">
+                Updated {safePnlData.freshnessTime || '15m'} ago
+              </span>
+            )}
+          </div>
+        </div>
+
+        {!stellarPnlError && (
+          <button
+            type="button"
+            onClick={() => setIsShareModalOpen(true)}
+            disabled={loadingStellarPnl}
+            className="inline-flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-brand text-white text-xs font-semibold shrink-0 disabled:opacity-50 cursor-pointer"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span>Share PnL</span>
+          </button>
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          {stellarAddress && (
-            <button
-              type="button"
-              onClick={() => handleCopyText(stellarAddress, 'mobile-addr')}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] text-[10px] font-mono text-[var(--color-text-secondary)] cursor-pointer"
-            >
-              <span>{shortenAddress(stellarAddress)}</span>
-              {copiedId === 'mobile-addr' ? (
-                <Check className="w-2.5 h-2.5 text-emerald-500" />
-              ) : (
-                <Copy className="w-2.5 h-2.5" />
-              )}
-            </button>
-          )}
-          {isViewingPublicAddress && (
-            <span className="px-1.5 py-0.5 rounded bg-blue-500/10 border border-blue-500/20 text-blue-400 font-bold text-[9px]">
-              Public
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
+      {!stellarPnlError && (
+        <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
-            onClick={() => setShowMobileFilters(v => !v)}
-            aria-label="Toggle filters"
-            title="Filters"
-            className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
-              showMobileFilters
-                ? 'bg-brand text-white border-brand'
-                : 'bg-[var(--color-bg-tertiary)] border-[var(--color-border)] text-[var(--color-text-secondary)]'
-            }`}
+            onClick={handleOpenCostBasis}
+            disabled={loadingCostBasisDetails || loadingStellarPnl}
+            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] text-xs font-medium disabled:opacity-50 cursor-pointer"
           >
-            <Filter className="w-3.5 h-3.5" />
+            <Clock className="w-3.5 h-3.5 text-[var(--color-text-secondary)] shrink-0" />
+            <span className="truncate">Cost Basis</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportReport}
+            disabled={loadingCostBasisDetails || loadingStellarPnl}
+            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] text-xs font-medium disabled:opacity-50 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-[var(--color-text-secondary)] shrink-0" />
+            <span className="truncate">Export Excel</span>
           </button>
           <button
             type="button"
             onClick={() => setRefreshTick(t => t + 1)}
             disabled={loadingStellarPnl}
-            aria-label="Refresh PnL"
-            className="w-8 h-8 rounded-lg bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-text-secondary)] disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] text-xs font-medium disabled:opacity-50 cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingStellarPnl ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`w-3.5 h-3.5 text-[var(--color-text-secondary)] shrink-0 ${loadingStellarPnl ? 'animate-spin' : ''}`}
+            />
+            <span>Refresh</span>
           </button>
-          {!stellarPnlError && (
-            <button
-              type="button"
-              onClick={() => setIsShareModalOpen(true)}
-              disabled={loadingStellarPnl}
-              aria-label="Share PnL"
-              className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 disabled:opacity-50 cursor-pointer"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-            </button>
-          )}
         </div>
-      </div>
+      )}
 
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex bg-[var(--color-bg-tertiary)] p-0.5 rounded-lg border border-[var(--color-border)] flex-1">
+      <form
+        onSubmit={e => {
+          e.preventDefault();
+          const val = new FormData(e.currentTarget).get('address') as string;
+          if (val !== null) handleSetManualAddress(val.trim());
+        }}
+        className="relative flex items-center w-full"
+      >
+        <Search className="w-3.5 h-3.5 absolute left-3 text-[var(--color-text-secondary)] pointer-events-none" />
+        <input
+          key={manualAddress}
+          name="address"
+          type="text"
+          disabled={loadingStellarPnl}
+          defaultValue={manualAddress || ''}
+          placeholder="Track any Stellar address (G...)"
+          className="w-full min-h-[40px] bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] rounded-xl py-2 pl-9 pr-12 text-xs text-[var(--color-text-primary)] placeholder-[var(--color-text-secondary)] focus:outline-none focus:border-[var(--color-border)] font-mono"
+        />
+        {manualAddress && (
+          <button
+            type="button"
+            onClick={() => handleSetManualAddress('')}
+            className="absolute right-2.5 text-[11px] font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] cursor-pointer"
+          >
+            Clear
+          </button>
+        )}
+      </form>
+
+      <div className="flex flex-col gap-2 w-full">
+        <div className="flex bg-[var(--color-bg-tertiary)] p-0.5 rounded-xl border border-[var(--color-border)] min-h-[40px] w-full">
           {TIMEFRAME_BUTTONS.map(tf => (
             <button
               key={tf.id}
@@ -2315,106 +2383,28 @@ const StellarPortfolioUI: React.FC = () => {
                 setToDate('');
               }}
               disabled={loadingStellarPnl}
-              className={`flex-1 py-1.5 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+              className={`flex-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer min-h-[34px] ${
                 stellarTimeframe === tf.id
                   ? 'bg-brand text-white'
-                  : 'text-[var(--color-text-secondary)]'
+                  : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
               }`}
             >
               {tf.label}
             </button>
           ))}
         </div>
-        {!stellarPnlError && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleOpenCostBasis}
-              disabled={loadingCostBasisDetails || loadingStellarPnl}
-              className="px-2.5 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 text-[11px] font-bold cursor-pointer"
-            >
-              Basis
-            </button>
-            <button
-              type="button"
-              onClick={handleExportReport}
-              disabled={loadingCostBasisDetails || loadingStellarPnl}
-              className="px-2.5 h-8 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-400 text-[11px] font-bold cursor-pointer"
-            >
-              Excel
-            </button>
-          </div>
-        )}
-      </div>
 
-      {showMobileFilters && (
-        <div className="flex flex-col gap-2 pt-2 border-t border-[var(--color-border)]">
-          <form
-            onSubmit={e => {
-              e.preventDefault();
-              const val = new FormData(e.currentTarget).get('address') as string;
-              if (val !== null) handleSetManualAddress(val.trim());
-            }}
-            className="relative flex items-center w-full"
-          >
-            <input
-              key={manualAddress}
-              name="address"
-              type="text"
-              disabled={loadingStellarPnl}
-              defaultValue={manualAddress || ''}
-              placeholder="Track any Stellar address (G...)"
-              className="w-full bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] rounded-xl py-2 px-3 text-xs text-[var(--color-text-primary)] placeholder-[var(--color-text-secondary)] focus:outline-none focus:border-brand-primary/60 font-mono"
-            />
-            {manualAddress && (
-              <button
-                type="button"
-                onClick={() => handleSetManualAddress('')}
-                className="absolute right-2.5 text-[10px] font-bold text-rose-400 cursor-pointer"
-              >
-                Clear
-              </button>
-            )}
-          </form>
-          <div className="grid grid-cols-2 gap-2">
-            <CustomDatePicker
-              label="From"
-              value={fromDate}
-              onChange={val => {
-                setFromDate(val);
-                setStellarTimeframe('custom');
-              }}
-              onClear={() => {
-                setFromDate('');
-                if (!toDate) setStellarTimeframe('1w');
-              }}
-              disabled={loadingStellarPnl}
-              max={toDate || todayIso}
-            />
-            <CustomDatePicker
-              label="To"
-              value={toDate}
-              onChange={val => {
-                setToDate(val);
-                setStellarTimeframe('custom');
-              }}
-              onClear={() => {
-                setToDate('');
-                if (!fromDate) setStellarTimeframe('1w');
-              }}
-              disabled={loadingStellarPnl}
-              min={fromDate || undefined}
-              max={todayIso}
-            />
-          </div>
+        <div className="flex items-center justify-between gap-2 w-full">
+          {methodToggle}
+          {dateRangeTrigger}
         </div>
-      )}
+      </div>
     </div>
   );
 
   if (loadingStellarPnl) {
     return (
-      <div className="relative flex flex-col gap-4 lg:gap-5 w-full max-w-[1600px] mx-auto pb-24 pt-2 sm:pt-4 px-3 sm:px-4 lg:px-6 min-h-screen font-sans">
+      <div className="relative flex flex-col gap-4 lg:gap-5 w-full max-w-[1600px] mx-auto pb-24 pt-2 sm:pt-4 px-3 sm:px-4 lg:px-6 min-h-screen font-sans overflow-x-clip">
         {isMobile ? mobileAppHeader : headerControls}
 
         <div className="absolute inset-0 top-40 z-10 flex flex-col items-center justify-start pointer-events-none mt-16">
@@ -2449,7 +2439,7 @@ const StellarPortfolioUI: React.FC = () => {
 
   return (
     <>
-      <div className="relative flex flex-col gap-4 lg:gap-5 w-full max-w-[1600px] mx-auto pb-24 pt-2 sm:pt-4 px-3 sm:px-4 lg:px-6 min-h-screen font-sans">
+      <div className="relative flex flex-col gap-4 lg:gap-5 w-full max-w-[1600px] mx-auto pb-24 pt-2 sm:pt-4 px-3 sm:px-4 lg:px-6 min-h-screen font-sans overflow-x-clip">
         {isMobile ? mobileAppHeader : headerControls}
 
         {stellarPnlError && (
@@ -2471,7 +2461,7 @@ const StellarPortfolioUI: React.FC = () => {
 
         {isMobile ? (
           <div className="flex flex-col gap-3.5 w-full">
-            {netWorthSection}
+            {kpiStrip}
 
             <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--color-bg-secondary)]/95 backdrop-blur-md border border-[var(--color-border)] sticky top-2 z-20">
               {(
@@ -2492,7 +2482,7 @@ const StellarPortfolioUI: React.FC = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => setMobileTab(tab.id)}
-                  className={`py-2 px-1.5 rounded-lg text-[11px] font-bold transition-all truncate cursor-pointer ${
+                  className={`min-h-[40px] py-2 px-1.5 rounded-lg text-[11px] font-semibold transition-colors truncate cursor-pointer ${
                     mobileTab === tab.id
                       ? 'bg-brand text-white'
                       : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
@@ -2506,13 +2496,9 @@ const StellarPortfolioUI: React.FC = () => {
             {mobileTab === 'overview' && (
               <>
                 {chartSection}
-                {defiPositionsSection}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
-                  {tradeOutcomeAnalysisSection}
-                  {tradingTimelineSection}
-                </div>
                 {assetAllocationSection}
-                {detailedMetricsSection}
+                {tradePerformanceSection}
+                {defiPositionsSection}
                 {portfolioDiagnosticsSection}
               </>
             )}
@@ -2527,8 +2513,7 @@ const StellarPortfolioUI: React.FC = () => {
             {mobileTab === 'trades' && (
               <>
                 {tablesSection}
-                {tradeOutcomeAnalysisSection}
-                {tradingTimelineSection}
+                {tradePerformanceSection}
               </>
             )}
 
@@ -2536,16 +2521,22 @@ const StellarPortfolioUI: React.FC = () => {
           </div>
         ) : (
           <div className="flex flex-col gap-4 w-full">
-            {desktopKpiStrip}
+            {kpiStrip}
 
-            <div className="flex flex-row items-start gap-4 w-full">
-              <div className="w-2/3 xl:w-8/12 flex flex-col gap-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
-                  {tradeOutcomeAnalysisSection}
-                  {tradingTimelineSection}
-                </div>
-                {chartSection}
-                {defiPositionsSection}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch w-full">
+              <div className="lg:col-span-8 flex flex-col">{chartSection}</div>
+              <div className="lg:col-span-4 flex flex-col">{assetAllocationSection}</div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch w-full">
+              <div className="lg:col-span-6 flex flex-col">{tradePerformanceSection}</div>
+              <div className="lg:col-span-6 flex flex-col">{portfolioDiagnosticsSection}</div>
+            </div>
+
+            {defiPositionsSection}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start w-full">
+              <div className="lg:col-span-8 flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)]">
                     {(
@@ -2563,7 +2554,7 @@ const StellarPortfolioUI: React.FC = () => {
                         key={tab.id}
                         type="button"
                         onClick={() => setDesktopActivityTab(tab.id)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                           desktopActivityTab === tab.id
                             ? 'bg-brand text-white'
                             : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
@@ -2577,11 +2568,7 @@ const StellarPortfolioUI: React.FC = () => {
                 {tablesSection}
               </div>
 
-              <div className="w-1/3 xl:w-4/12 flex flex-col gap-4 xl:sticky xl:top-4">
-                {assetAllocationSection}
-                {portfolioDiagnosticsSection}
-                {assetsList}
-              </div>
+              <div className="lg:col-span-4 flex flex-col lg:sticky lg:top-20">{assetsList}</div>
             </div>
           </div>
         )}
