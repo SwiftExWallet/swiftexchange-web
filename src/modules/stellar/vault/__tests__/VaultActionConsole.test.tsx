@@ -128,10 +128,54 @@ describe('VaultActionConsole', () => {
 
     expect(screen.queryByText(/exceeds your available balance/i)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Confirm withdraw/i }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /Confirm withdraw|earn\.confirmWithdraw/i })
+    );
     await waitFor(() => {
       expect(executeWithdraw).toHaveBeenCalledWith(10_000_000n, 12_000_000n);
       expect(onSuccess).toHaveBeenCalled();
+    });
+  });
+
+  it('withdraws full sub-cent precision balance (e.g. 0.2499123) without leaving dust', async () => {
+    executeWithdraw.mockResolvedValue('TXHASH_FULL');
+    const dustPosition: UserVaultPosition = {
+      vaultId: vault.id,
+      userAddress: 'GUSER123',
+      shares: 2_450_000n,
+      underlyingAssets: 2_499_123n,
+      depositedPrincipal: 2_450_000n,
+      accruedYield: 49_123n,
+      poolSharePercentage: 1,
+      formatted: {
+        shares: '0.2450',
+        underlying: '0.24',
+        deposited: '0.24',
+        yield: '+0.004912',
+      },
+    };
+
+    render(
+      <VaultActionConsole
+        vault={vault}
+        position={dustPosition}
+        userAddress="GUSER123"
+        network="testnet"
+        onSuccess={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /withdraw/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'MAX' }));
+
+    const input = screen.getByLabelText('Withdraw amount') as HTMLInputElement;
+    expect(input.value).toBe('0.2499123');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Confirm withdraw|earn\.confirmWithdraw/i })
+    );
+    await waitFor(() => {
+      expect(executeWithdraw).toHaveBeenCalledWith(2_450_000n, 2_499_123n);
     });
   });
 

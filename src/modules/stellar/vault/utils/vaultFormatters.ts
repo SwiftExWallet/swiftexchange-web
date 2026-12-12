@@ -24,6 +24,19 @@ export const formatPreciseUnits = (
 export const formatTokenUnits = (stroops: bigint | string | number, decimals: number = 7): string =>
   formatPreciseUnits(stroops, decimals, 2);
 
+export const formatMaxTokenUnits = (
+  stroops: bigint | string | number,
+  decimals: number = 7
+): string => {
+  const bn = new BigNumber(stroops.toString()).dividedBy(new BigNumber(10).pow(decimals));
+  if (bn.isNaN() || bn.isLessThanOrEqualTo(0)) return '0.00';
+  const full = bn.toFixed(decimals, BigNumber.ROUND_DOWN);
+  const [whole, frac = ''] = full.split('.');
+  const trimmedFrac = frac.replace(/0+$/, '');
+  const paddedFrac = trimmedFrac.length >= 2 ? trimmedFrac : trimmedFrac.padEnd(2, '0');
+  return `${whole}.${paddedFrac}`;
+};
+
 export const stroopsToNumber = (
   stroops: bigint | string | number,
   decimals: number = 7
