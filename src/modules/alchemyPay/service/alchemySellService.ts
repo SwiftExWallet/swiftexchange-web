@@ -6,9 +6,17 @@ export const createAlchemySellOrder = async (
 ): Promise<AlchemySellOrderResponse> => {
   try {
     const response = await fetchApiResponseFromServer<AlchemySellOrderResponse>(
-      '/alchemy/create-sell-order',
+      '/on-off-ramp/order',
       'POST',
-      orderData
+      {
+        provider: 'alchemy',
+        side: 'sell',
+        crypto: orderData.crypto,
+        network: orderData.network,
+        cryptoAmount: orderData.cryptoAmount,
+        fiat: orderData.fiat,
+        country: orderData.country,
+      }
     );
 
     if (!response.data) {

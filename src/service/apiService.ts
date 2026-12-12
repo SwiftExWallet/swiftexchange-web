@@ -258,18 +258,45 @@ async function fetchWithRetry(
   throw new Error('Max retries reached');
 }
 
+function sanitizeApiErrorMessage(rawMessage: string, status: number): string {
+  const cleaned = rawMessage
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/^API error:\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const leaksRoute =
+    /\bCannot\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\/\S*/i.test(cleaned) ||
+    /\/api\/v?\d*\//i.test(cleaned);
+
+  if (leaksRoute || status === 404) {
+    return 'Service is temporarily unavailable. Please try again later.';
+  }
+  if (status === 429) {
+    return 'Too many requests. Please wait a moment and try again.';
+  }
+  if (status >= 500) {
+    return 'Server error occurred. Please try again later.';
+  }
+  if (!cleaned || /^not found$/i.test(cleaned)) {
+    return 'Request could not be completed. Please try again.';
+  }
+
+  return cleaned;
+}
+
 async function parseError(res: Response): Promise<string> {
   try {
     const text = await res.text();
-    if (!text) return res.statusText;
+    if (!text) return sanitizeApiErrorMessage(res.statusText, res.status);
     const body = JSON.parse(text);
     const raw = body.message || body.error;
-    if (Array.isArray(raw)) return raw.join('. ');
-    if (typeof raw === 'string') return raw;
+    if (Array.isArray(raw)) return sanitizeApiErrorMessage(raw.join('. '), res.status);
+    if (typeof raw === 'string') return sanitizeApiErrorMessage(raw, res.status);
+    return sanitizeApiErrorMessage(res.statusText, res.status);
   } catch {
-    void 0;
+    return sanitizeApiErrorMessage(res.statusText, res.status);
   }
-  return res.statusText;
 }
 
 export function resolveConnectedWalletAddress(chainType?: 'evm' | 'stellar' | string): string {
@@ -512,7 +539,7 @@ export async function fetchApiResponseFromProxy<T>(
     },
     retries
   );
-  if (!res.ok) throw new Error(`API error: ${await parseError(res)}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return { data: await parseBody<T>(res) };
 }
 
@@ -545,7 +572,7 @@ export async function fetchApiResponseFromServer<T>(
     },
     retries
   );
-  if (!res.ok) throw new Error(`API error: ${await parseError(res)}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return { data: await parseBody<T>(res) };
 }
 

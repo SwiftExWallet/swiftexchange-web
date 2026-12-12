@@ -6,11 +6,14 @@ import type {
 
 export const fetchAlchemyQuote = async (quoteData: AlchemyQuoteRequest): Promise<any> => {
   try {
-    const response = await fetchApiResponseFromServer<any>(
-      '/alchemy/fetch-quotes',
-      'POST',
-      quoteData
-    );
+    const response = await fetchApiResponseFromServer<any>('/on-off-ramp/quote', 'POST', {
+      provider: 'alchemy',
+      side: quoteData.side.toLowerCase(),
+      crypto: quoteData.crypto,
+      network: quoteData.network,
+      fiat: quoteData.fiat,
+      amount: quoteData.amount,
+    });
     if (!response.data) {
       throw new Error('No quote data received from Alchemy Pay');
     }
