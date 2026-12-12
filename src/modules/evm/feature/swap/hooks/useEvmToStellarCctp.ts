@@ -36,7 +36,6 @@ import {
 } from '../../../../../service/evmToStellarCctpService';
 import { sendEVMTransaction } from '../../../../../utils/walletConnectUtils';
 import {
-  refreshStellarPreconditions,
   signAndSubmitTransaction,
   signStellarTransactionOnly,
 } from '../../../../stellar/utils/transactionService';
@@ -788,7 +787,7 @@ export function useEvmToStellarCctp({
         throw new Error('Backend did not return Stellar XDR.');
       }
 
-      const xdr = refreshStellarPreconditions(rawXdr, networkPassphrase);
+      const xdr = rawXdr;
 
       const isApproval =
         signingRequest?.purpose === 'APPROVAL' ||
