@@ -318,24 +318,60 @@ export interface FusionOrderStatusResponse {
   fills?: FusionOrderFill[];
 }
 
+const TERMINAL_FUSION_STATUSES = new Set([
+  'executed',
+  'completed',
+  'expired',
+  'refunded',
+  'cancelled',
+  'failed',
+  'filled',
+]);
+const fusionStatusInFlight = new Map<string, Promise<FusionOrderStatusResponse>>();
+const fusionStatusCache = new Map<string, { data: FusionOrderStatusResponse; expiresAt: number }>();
+
 // Get 1inch Fusion Order Status
 export async function getFusionOrderStatus(
   chain: string,
   orderHash: string,
   swapProvider: string
 ): Promise<FusionOrderStatusResponse> {
-  try {
-    const res = await fetchApiResponseFromProxy<any>(
-      `/swap/1inch/orderStatus?chain=${chain}&orderHash=${orderHash}&swapProvider=${swapProvider}`,
-      'GET'
-    );
-
-    const data = res.data?.data || res.data;
-    if (!data) throw new Error('Failed to fetch Fusion order status');
-
-    return data as FusionOrderStatusResponse;
-  } catch (error: any) {
-    const message = parseSwapError(error);
-    throw new Error(message);
+  const key = `${chain}:${orderHash.toLowerCase()}:${swapProvider}`;
+  const now = Date.now();
+  const cached = fusionStatusCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.data;
   }
+
+  const existing = fusionStatusInFlight.get(key);
+  if (existing) {
+    return existing;
+  }
+
+  const request = (async () => {
+    try {
+      const res = await fetchApiResponseFromProxy<any>(
+        `/swap/1inch/orderStatus?chain=${chain}&orderHash=${orderHash}&swapProvider=${swapProvider}`,
+        'GET'
+      );
+
+      const data = res.data?.data || res.data;
+      if (!data) throw new Error('Failed to fetch Fusion order status');
+
+      const typed = data as FusionOrderStatusResponse;
+      const statusLower = (typed.status || '').toLowerCase();
+      const ttlMs = TERMINAL_FUSION_STATUSES.has(statusLower) ? 10 * 60_000 : 10_000;
+      fusionStatusCache.set(key, { data: typed, expiresAt: Date.now() + ttlMs });
+
+      return typed;
+    } catch (error: any) {
+      const message = parseSwapError(error);
+      throw new Error(message);
+    } finally {
+      fusionStatusInFlight.delete(key);
+    }
+  })();
+
+  fusionStatusInFlight.set(key, request);
+  return request;
 }

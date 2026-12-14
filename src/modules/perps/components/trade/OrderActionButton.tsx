@@ -1,5 +1,6 @@
 import { AlertCircle, Loader2, Wallet, Zap } from 'lucide-react';
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { useWalletStore } from '../../../walletconnect/store/walletConnectStore';
 import { useAsterAgent } from '../../adapters/aster/hooks/useAsterAgent';
@@ -21,6 +22,7 @@ export const OrderActionButton: React.FC<OrderActionButtonProps> = ({
   walletBalance,
   actionSubtext,
 }) => {
+  const { t } = useTranslation('trading');
   const isEvmConnected = useWalletStore(state => !!state.connectedWallets.evm?.address);
   const openWalletModal = useWalletStore(state => state.openModal);
 
@@ -53,7 +55,7 @@ export const OrderActionButton: React.FC<OrderActionButtonProps> = ({
         className="w-full bg-brand hover:bg-brand-hover text-white rounded-lg py-2.5 font-semibold text-[13px] transition-all mt-2 cursor-pointer shadow-sm flex items-center justify-center gap-2"
       >
         <Wallet className="w-4 h-4" />
-        <span>Connect EVM Wallet</span>
+        <span>{t('wallet.connectEvmWallet')}</span>
       </button>
     );
   }

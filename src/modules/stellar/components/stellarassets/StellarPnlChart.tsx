@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { AreaSeries, ColorType, type ISeriesApi, type Time, createChart } from 'lightweight-charts';
 
@@ -28,6 +29,7 @@ const StellarPnlChart: React.FC<StellarPnlChartProps> = ({
   totalUnrealized = 0,
   totalRealized,
 }) => {
+  const { t } = useTranslation('portfolio');
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<any>(null);
   const seriesRef = useRef<ISeriesApi<'Area'> | null>(null);
@@ -190,7 +192,9 @@ const StellarPnlChart: React.FC<StellarPnlChartProps> = ({
         <div>
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="text-sm font-medium text-[var(--color-text-primary)]">
-              {activeMetric === 'holdings' ? 'Portfolio Value' : 'Cumulative Realized PnL'}
+              {activeMetric === 'holdings'
+                ? t('chart.portfolioValue')
+                : t('chart.cumulativeRealizedPnl')}
             </h3>
             {hasHoldingsPoints && (
               <div className="flex items-center bg-[var(--color-bg-tertiary)] rounded-lg p-0.5 border border-[var(--color-border)]">
@@ -203,7 +207,7 @@ const StellarPnlChart: React.FC<StellarPnlChartProps> = ({
                       : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
                   }`}
                 >
-                  PnL
+                  {t('chart.pnl')}
                 </button>
                 <button
                   type="button"
@@ -214,12 +218,12 @@ const StellarPnlChart: React.FC<StellarPnlChartProps> = ({
                       : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
                   }`}
                 >
-                  Value
+                  {t('chart.value')}
                 </button>
               </div>
             )}
           </div>
-          <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">Performance over time</p>
+          <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">{t('chart.subtitle')}</p>
         </div>
         {hasData && (
           <div className="text-right tabular-nums shrink-0">

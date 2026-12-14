@@ -382,11 +382,34 @@ export function normalizeTokenForDisplay(
   };
 }
 
+const STELLAR_CHAIN_IDS = new Set([
+  'STR',
+  'SRB',
+  'XLM',
+  'STELLAR',
+  'PUBNET',
+  'TESTNET',
+  'STELLAR-TESTNET',
+  'STELLAR_TESTNET',
+]);
+
+export function isStellarChainId(chainId: number | string): boolean {
+  return STELLAR_CHAIN_IDS.has(String(chainId).toUpperCase());
+}
+
 export function getExplorerUrl(
   chainId: number | string,
   type: 'tx' | 'block' | 'address',
   value: string
 ): string {
+  const upper = String(chainId).toUpperCase();
+  if (STELLAR_CHAIN_IDS.has(upper)) {
+    const isTestnet =
+      upper === 'TESTNET' || upper === 'STELLAR-TESTNET' || upper === 'STELLAR_TESTNET';
+    const base = `https://stellar.expert/explorer/${isTestnet ? 'testnet' : 'public'}`;
+    const path = type === 'address' ? 'account' : type === 'block' ? 'ledger' : 'tx';
+    return `${base}/${path}/${value}`;
+  }
   const base = getChainById(chainId)?.blockExplorerUrl ?? 'https://etherscan.io';
   return `${base}/${type}/${value}`;
 }

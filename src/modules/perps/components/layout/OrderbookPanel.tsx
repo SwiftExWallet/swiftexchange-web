@@ -8,6 +8,7 @@ import {
   PanelTop,
 } from 'lucide-react';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { useMarketStore } from '../../core/stores/marketStore';
 import { useOrderEntryStore } from '../../core/stores/orderEntryStore';
@@ -254,6 +255,7 @@ const TradesTabList = memo(function TradesTabList({ quote }: { quote: string }) 
 });
 
 export const OrderbookPanel: React.FC = () => {
+  const { t } = useTranslation('trading');
   const [activeTab, setActiveTab] = useState<'Book' | 'Trades'>('Book');
   const [viewMode, setViewMode] = useState<'both' | 'bids' | 'asks'>('both');
   const [unit, setUnit] = useState<'QUOTE' | 'BASE'>('QUOTE');
@@ -383,8 +385,8 @@ export const OrderbookPanel: React.FC = () => {
     <div className="w-full h-full min-h-0 bg-secondary border border-color rounded-lg overflow-hidden flex flex-col select-none">
       {/* Tab Header */}
       <div className="flex border-b border-color shrink-0 h-[32px]">
-        <TabBtn id="Book" label="Order Book" />
-        <TabBtn id="Trades" label="Trades" />
+        <TabBtn id="Book" label={t('perps.orderBook')} />
+        <TabBtn id="Trades" label={t('perps.trades')} />
       </div>
 
       {activeTab === 'Book' ? (
@@ -555,7 +557,7 @@ export const OrderbookPanel: React.FC = () => {
               <MidPriceBadge symbol={symbol} fallbackPrice={midFallbackPrice} />
 
               <div className="flex items-center gap-1.5 text-[11px]">
-                <span className="text-secondary/60">Spread</span>
+                <span className="text-secondary/60">{t('perps.spread')}</span>
                 {spread > 0 ? (
                   <>
                     <span className="font-mono-tabular text-secondary/80 font-medium">

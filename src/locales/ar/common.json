@@ -1,0 +1,31 @@
+{
+  "nav": {
+    "dashboard": "الرئيسية",
+    "send": "إرسال",
+    "receive": "استلام",
+    "spot": "فوري",
+    "perps": "عقود دائمة",
+    "swap": "مبادلة",
+    "markets": "الأسواق",
+    "earn": "اربح",
+    "history": "السجل",
+    "fiat": "نقدي",
+    "portfolio": "المحفظة",
+    "fundWallet": "تمويل المحفظة",
+    "notifications": "الإشعارات",
+    "toggleNavigation": "تبديل القائمة"
+  },
+  "actions": {
+    "refresh": "تحديث",
+    "clear": "مسح",
+    "reset": "إعادة تعيين",
+    "done": "تم",
+    "retry": "إعادة المحاولة",
+    "showAll": "عرض الكل ({{count}})",
+    "showTop5": "أفضل 5"
+  },
+  "language": {
+    "select": "اختر اللغة",
+    "label": "اللغة"
+  }
+}

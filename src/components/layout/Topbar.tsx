@@ -1,5 +1,6 @@
 import { Bell, Droplets, Flame, Menu } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { ROUTES } from '../../constants/routes';
@@ -11,8 +12,10 @@ import { hasStoredAgentKey } from '../../modules/walletconnect/services/asterAge
 import { useWalletStore } from '../../modules/walletconnect/store/walletConnectStore';
 import { useNotificationStore } from '../../store/notificationStore';
 import ThemeToggle from '../../utils/ThemeToggle';
+import { LanguageSwitcher } from '../common/LanguageSwitcher';
 
 const Topbar: React.FC = () => {
+  const { t } = useTranslation('common');
   const { connectedWallets, isRestoringSession } = useWalletConnect();
   const currentNetwork = useWalletStore(state => state.network);
   const navigate = useNavigate();
@@ -60,7 +63,7 @@ const Topbar: React.FC = () => {
             id="hamburger-btn"
             onClick={() => window.dispatchEvent(new CustomEvent('sidebar:toggle'))}
             className="lg:hidden p-1.5 rounded-lg text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)] transition-colors shrink-0 cursor-pointer"
-            aria-label="Toggle Navigation"
+            aria-label={t('nav.toggleNavigation')}
           >
             <Menu size={18} />
           </button>
@@ -68,11 +71,11 @@ const Topbar: React.FC = () => {
           {/* Quick Exchange Nav Pills (Desktop) */}
           <div className="hidden md:flex items-center gap-1 bg-[var(--color-bg-tertiary)]/50 p-0.5 rounded-lg border border-[var(--color-border)]/30 text-xs font-medium">
             {[
-              { label: 'Spot', href: ROUTES.TRADING_STELLAR },
-              { label: 'Perps', href: ROUTES.TRADING_PERPS, isHot: true },
-              { label: 'Swap', href: ROUTES.TRADING_EVM_SWAP },
-              { label: 'Markets', href: ROUTES.MARKETS },
-              { label: 'Earn', href: ROUTES.EARN, emoji: '💵' },
+              { label: t('nav.spot'), href: ROUTES.TRADING_STELLAR },
+              { label: t('nav.perps'), href: ROUTES.TRADING_PERPS, isHot: true },
+              { label: t('nav.swap'), href: ROUTES.TRADING_EVM_SWAP },
+              { label: t('nav.markets'), href: ROUTES.MARKETS },
+              { label: t('nav.earn'), href: ROUTES.EARN, emoji: '💵' },
             ].map(tab => {
               const isActive = loc.pathname === tab.href;
               return (
@@ -122,12 +125,16 @@ const Topbar: React.FC = () => {
                   size={13}
                   className="text-blue-400 group-hover:scale-110 transition-transform shrink-0"
                 />
-                <span className="hidden sm:inline font-bold tracking-wide">Fund Wallet</span>
+                <span className="hidden sm:inline font-bold tracking-wide">
+                  {t('nav.fundWallet')}
+                </span>
               </button>
             </div>
           )}
 
           <ConnectWalletButton />
+
+          <LanguageSwitcher />
 
           <ThemeToggle />
 
@@ -135,7 +142,7 @@ const Topbar: React.FC = () => {
             <button
               onClick={() => setGlobalPanelOpen(true)}
               className="relative rounded-lg p-1.5 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer shrink-0"
-              title="Notifications"
+              title={t('nav.notifications')}
             >
               <Bell size={17} />
               {unreadCount > 0 && (

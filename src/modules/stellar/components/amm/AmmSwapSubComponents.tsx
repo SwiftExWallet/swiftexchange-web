@@ -1,5 +1,6 @@
 import { AlertCircle, ChevronDown, Info } from 'lucide-react';
 import React, { memo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { getTokenIcon } from '../../../evm/utils/ChainUrlHelpers';
 import { getChainById } from '../../../evm/utils/Chainregistry';
@@ -198,6 +199,7 @@ interface SwapDetailsProps {
 
 export const SwapDetails: React.FC<SwapDetailsProps> = memo(
   ({ quote, isLoading }: SwapDetailsProps) => {
+    const { t } = useTranslation('trading');
     if (!quote) {
       if (isLoading) {
         return (
@@ -263,7 +265,7 @@ export const SwapDetails: React.FC<SwapDetailsProps> = memo(
         {/* Routing Provider */}
         <div className="flex items-center justify-between py-2 border-b border-white/5">
           <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-            Provider
+            {t('spot.provider')}
           </span>
           <div className="flex items-center gap-1.5">
             <img
@@ -283,7 +285,9 @@ export const SwapDetails: React.FC<SwapDetailsProps> = memo(
 
         {/* Rate */}
         <div className="flex items-center justify-between py-2 border-b border-white/5">
-          <span className="text-[10px] font-black uppercase tracking-widest text-muted">Rate</span>
+          <span className="text-[10px] font-black uppercase tracking-widest text-muted">
+            {t('swap.rate')}
+          </span>
           <span className="text-[11px] font-black text-primary truncate ml-2 flex-1 w-0 text-right min-w-0">
             1 {fromCode} ≈ {rate} {toCode}
           </span>
@@ -291,13 +295,15 @@ export const SwapDetails: React.FC<SwapDetailsProps> = memo(
 
         {/* Route */}
         <div className="flex items-center justify-between py-2 border-b border-white/5">
-          <span className="text-[10px] font-black uppercase tracking-widest text-muted">Route</span>
+          <span className="text-[10px] font-black uppercase tracking-widest text-muted">
+            {t('swap.route')}
+          </span>
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] font-black text-primary">
               {quote.path.path.map(t => t.code).join(' → ')}
             </span>
             <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-white/5 text-muted border border-white/10">
-              {hops === 1 ? 'Direct' : `${hops} hops`}
+              {hops === 1 ? t('swap.direct') : t('swap.hops', { count: hops })}
             </span>
           </div>
         </div>

@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Copy, KeyRound, Loader2, Plus, ShieldOff, X } from 'lucide-react';
 import React, { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { useAsterAgent } from '../../perps/adapters/aster/hooks/useAsterAgent';
 import { useHyperliquidAgent } from '../../perps/adapters/hyperliquid/hooks/useHyperliquidAgent';
@@ -21,6 +22,7 @@ function getWalletIcon(walletId: string, type: string, peerIcon?: string): strin
 }
 
 export const ConnectWalletButton: React.FC = () => {
+  const { t } = useTranslation('trading');
   const { connectedWallets, openModal, disconnect, disconnectAll } = useWalletConnect();
   const currentExchange = useExchangeManager(s => s.currentExchange);
   const asterAgent = useAsterAgent();
@@ -87,7 +89,7 @@ export const ConnectWalletButton: React.FC = () => {
           }}
           className="relative flex items-center justify-center gap-1.5 hover:bg-[var(--color-bg-hover)] rounded-[10px] px-4 py-1.5 text-sm font-semibold transition-colors duration-200 cursor-pointer select-none"
         >
-          <span className="font-bold tracking-wide">Connect</span>
+          <span className="font-bold tracking-wide">{t('wallet.connect')}</span>
         </button>
       </div>
     );

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { getAsterOpenInterest, getRealTimeFundingRate } from '../../adapters/aster/api/funding';
 import { getHyperliquidFundingRate } from '../../adapters/hyperliquid/api/funding';
@@ -25,6 +26,7 @@ function formatPrice(px: number): string {
 }
 
 export const ExchangeTopBar: React.FC = () => {
+  const { t } = useTranslation('trading');
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const symbol = useMarketStore(state => state.selectedSymbol);
@@ -263,7 +265,9 @@ export const ExchangeTopBar: React.FC = () => {
 
         <div className="flex items-center gap-5 sm:gap-6 md:gap-7 overflow-x-auto [&::-webkit-scrollbar]:hidden whitespace-nowrap flex-1 min-w-0 h-full px-1 mask-edges">
           <div className="flex flex-col gap-0.5">
-            <span className="text-muted text-[10px] tracking-tight font-medium">Mark</span>
+            <span className="text-muted text-[10px] tracking-tight font-medium">
+              {t('perps.mark')}
+            </span>
             <span className="text-primary text-[12px] font-semibold font-mono-tabular">
               {formatPrice(markPrice)}
               {markPxFromTicker === 0 && midPrice > 0 && (
@@ -273,14 +277,18 @@ export const ExchangeTopBar: React.FC = () => {
           </div>
 
           <div className="flex flex-col gap-0.5">
-            <span className="text-muted text-[10px] tracking-tight font-medium">Index</span>
+            <span className="text-muted text-[10px] tracking-tight font-medium">
+              {t('perps.index')}
+            </span>
             <span className="text-secondary text-[12px] font-semibold font-mono-tabular">
               {formatPrice(oraclePx > 0 ? oraclePx : markPrice)}
             </span>
           </div>
 
           <div className="flex flex-col gap-0.5">
-            <span className="text-muted text-[10px] tracking-tight font-medium">24h Change</span>
+            <span className="text-muted text-[10px] tracking-tight font-medium">
+              {t('perps.change24h')}
+            </span>
             <span
               className={`text-[12px] font-semibold font-mono-tabular ${isChangePositive ? 'text-success' : 'text-danger'}`}
             >
@@ -290,7 +298,7 @@ export const ExchangeTopBar: React.FC = () => {
 
           <div className="flex flex-col gap-0.5">
             <span className="text-muted text-[10px] tracking-tight font-medium">
-              Funding({fundingIntervalHours}h)/Countdown
+              {t('perps.fundingCountdown', { hours: fundingIntervalHours })}
             </span>
             <div className="flex items-center gap-1 font-mono-tabular">
               <span
@@ -304,7 +312,7 @@ export const ExchangeTopBar: React.FC = () => {
 
           <div className="flex flex-col gap-0.5">
             <span className="text-muted text-[10px] tracking-tight font-medium">
-              24h Volume ({quoteAsset})
+              {t('perps.volume24h', { quote: quoteAsset })}
             </span>
             <span className="text-primary text-[12px] font-semibold font-mono-tabular">
               {formatExactNumber(dayNtlVlm)}
@@ -313,7 +321,7 @@ export const ExchangeTopBar: React.FC = () => {
 
           <div className="flex flex-col gap-0.5 pr-2">
             <span className="text-muted text-[10px] tracking-tight font-medium">
-              Open Interest ({quoteAsset})
+              {t('perps.openInterest', { quote: quoteAsset })}
             </span>
             <span className="text-primary text-[12px] font-semibold font-mono-tabular">
               {formatExactNumber(oiQuoteValue > 0 ? oiQuoteValue : rawOiBase)}

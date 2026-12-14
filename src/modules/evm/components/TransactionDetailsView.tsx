@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { type LocalTransactionWithStatus } from '../hook/useLocalTransactions';
 import { type TransactionItem } from '../service/EvmTransactionService';
@@ -23,6 +24,7 @@ import {
   getChainName,
   getExplorerUrl,
   getGlobalAssetMetadata,
+  isStellarChainId,
 } from '../utils/Chainregistry';
 import { formatAssetName, formatTxAmount, getDisplayAmountWithSign } from '../utils/formatAmount';
 
@@ -45,6 +47,7 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
   backendStatus,
   onClose,
 }) => {
+  const { t } = useTranslation('trading');
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [fusionDetails, setFusionDetails] = useState<FusionOrderStatusResponse | null>(null);
 
@@ -69,6 +72,7 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
     isFusion && fusionDetails?.status
       ? fusionDetails.status
       : backendStatus?.status ||
+        (transaction as any).rawStatus ||
         (isLocal ? (transaction as LocalTransactionWithStatus).status : 'success');
 
   const getStatusType = (s: string | undefined): 'success' | 'failed' | 'pending' => {
@@ -104,14 +108,24 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
 
   const displayType = isLocal ? (description ? cleanLabel(description, type) : type) : type;
 
+  const txHash = transaction.hash;
+  const fromChainSymbol = (transaction as any).fromChainSymbol;
+
   useEffect(() => {
-    if (isFusion && transaction.hash) {
-      const chain = (transaction as any).fromChainSymbol || getChainName(chainId) || 'ETH';
-      getFusionOrderStatus(chain, transaction.hash, txProvider)
-        .then(res => setFusionDetails(res))
-        .catch(err => console.error('Failed to load Fusion order details:', err));
-    }
-  }, [isFusion, transaction, chainId, txProvider]);
+    if (!isFusion || !txHash) return;
+    let cancelled = false;
+    const chain = fromChainSymbol || getChainName(chainId) || 'ETH';
+    getFusionOrderStatus(chain, txHash, txProvider)
+      .then(res => {
+        if (!cancelled) setFusionDetails(res);
+      })
+      .catch(err => {
+        if (!cancelled) console.error('Failed to load Fusion order details:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isFusion, txHash, fromChainSymbol, chainId, txProvider]);
 
   let displayHash = transaction.hash;
   let showExplorerLink = true;
@@ -124,9 +138,13 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
     }
   }
 
+  const explorerChainId =
+    isStellarChainId(chainId) && (transaction as LocalTransactionWithStatus).network === 'testnet'
+      ? 'TESTNET'
+      : chainId;
   const explorerLinkUrl = isNearIntent
     ? `https://explorer.near-intents.org/transactions/${transaction.hash}`
-    : getExplorerUrl(chainId, 'tx', displayHash);
+    : getExplorerUrl(explorerChainId, 'tx', displayHash);
   const timestamp = isLocal
     ? (transaction as LocalTransactionWithStatus).timestamp
     : (transaction as TransactionItem).metadata?.blockTimestamp
@@ -163,23 +181,43 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
   }
 
   const getStatusDisplay = () => {
+    const rawLower = (rawStatus || '').toLowerCase();
+    const labelMap: Record<string, string> = {
+      pending: t('transactions.statusPending'),
+      success: t('transactions.statusSuccess'),
+      failed: t('transactions.statusFailed'),
+      expired: t('transactions.statusExpired'),
+      executed: t('transactions.statusExecuted'),
+      completed: t('transactions.statusCompleted'),
+      cancelled: t('transactions.statusCancelled'),
+      refunded: t('transactions.statusRefunded'),
+    };
+    const displayLabel = labelMap[rawLower] || labelMap[status] || status;
+
     if (status === 'pending') {
       return (
-        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-yellow-500/10 text-yellow-500 flex items-center gap-1">
-          <Loader2 size={12} className="animate-spin" /> Pending
+        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wide bg-yellow-500/10 border border-yellow-500/25 text-yellow-400 inline-flex items-center gap-1.5">
+          <Loader2 size={12} className="animate-spin" /> {displayLabel}
         </span>
       );
     }
     if (status === 'success') {
       return (
-        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-green-500/10 text-green-500 flex items-center gap-1">
-          <Check size={12} /> Success
+        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wide bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 inline-flex items-center gap-1.5">
+          <Check size={12} /> {displayLabel}
+        </span>
+      );
+    }
+    if (rawLower === 'expired' || rawLower === 'refunded') {
+      return (
+        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wide bg-amber-500/10 border border-amber-500/25 text-amber-400 inline-flex items-center gap-1.5">
+          {displayLabel}
         </span>
       );
     }
     return (
-      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-red-500/10 text-red-500 flex items-center gap-1">
-        Failed
+      <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wide bg-rose-500/10 border border-rose-500/25 text-rose-400 inline-flex items-center gap-1.5">
+        {displayLabel}
       </span>
     );
   };
@@ -259,11 +297,10 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
             {cleanLabel(description, type)}
           </div>
         )}
-        <div className="flex items-center gap-3 mt-2">
+        <div className="flex items-center gap-2.5 mt-2">
           {getStatusDisplay()}
-          <div className="h-1 w-1 rounded-full bg-muted/30" />
           <span
-            className={`text-xs font-bold text-muted uppercase tracking-[0.2em] px-3 py-1 rounded-full border border-color/30 ${type === 'approval' ? 'bg-blue-500/10 text-blue-500' : 'bg-tertiary/50'}`}
+            className={`text-[11px] font-semibold text-muted uppercase tracking-wider px-2.5 py-1 rounded-full border border-color/40 ${type === 'approval' ? 'bg-blue-500/10 text-blue-400 border-blue-500/25' : 'bg-tertiary/50'}`}
           >
             {isLocal ? displayType : (transaction as TransactionItem).category}
           </span>
@@ -275,7 +312,7 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
           <>
             <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
               <h4 className="text-xs font-bold text-muted uppercase tracking-wider">
-                Order Details
+                {t('transactions.orderDetails')}
               </h4>
 
               <div className="bg-tertiary/20 rounded-2xl border border-color/40 p-4 space-y-4 shadow-inner">
@@ -297,7 +334,7 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
                     </div>
                     <div>
                       <span className="text-[10px] text-muted block uppercase tracking-wider font-bold opacity-60">
-                        You Pay
+                        {t('transactions.youPay')}
                       </span>
                       <div className="flex items-baseline gap-1">
                         <span className="text-base font-black text-primary font-mono leading-none">
@@ -352,11 +389,22 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
                     </div>
                     <div>
                       <span className="text-[10px] text-muted block uppercase tracking-wider font-bold opacity-60">
-                        You Receive
+                        {t('transactions.youReceive')}
                       </span>
                       <div className="flex items-baseline gap-1">
-                        <span className="text-base font-black text-primary font-mono leading-none">
-                          {(transaction as any).amountOut}
+                        <span
+                          className="text-base font-black text-primary font-mono tabular-nums leading-none"
+                          title={String((transaction as any).amountOut ?? '')}
+                        >
+                          {(() => {
+                            const raw = String((transaction as any).amountOut ?? '');
+                            const num = Number(raw);
+                            return Number.isFinite(num) &&
+                              raw.includes('.') &&
+                              raw.split('.')[1].length > 6
+                              ? num.toFixed(6).replace(/\.?0+$/, '')
+                              : raw;
+                          })()}
                         </span>
                         <span className="text-xs font-black text-muted leading-none">
                           {(transaction as any).toToken}
@@ -395,11 +443,11 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
 
         <div className="space-y-2">
           <h4 className="text-xs font-bold text-muted uppercase tracking-wider">
-            Transaction Info
+            {t('transactions.transactionInfo')}
           </h4>
           <div className="space-y-3">
             <div className="flex justify-between items-center">
-              <span className="text-sm text-secondary">Tx Hash</span>
+              <span className="text-sm text-secondary">{t('transactions.txHash')}</span>
               <div className="flex items-center gap-2">
                 <span
                   className="text-sm font-mono text-primary truncate max-w-[120px] md:max-w-[200px]"

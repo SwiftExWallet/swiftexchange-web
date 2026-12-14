@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
 import { FixedSizeList } from 'react-window';
@@ -680,6 +681,7 @@ const MoverCard = ({
 
 //Main Section
 const WalletAssetsSection = () => {
+  const { t } = useTranslation('trading');
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const { network } = useWalletStore();
@@ -862,19 +864,19 @@ const WalletAssetsSection = () => {
                   <Wallet size={28} className="text-muted opacity-40" />
                 </div>
                 <p className="font-medium text-primary mb-1">
-                  {hasAnyConnectedWallet ? 'No assets' : 'Connect Wallet to View Assets'}
+                  {hasAnyConnectedWallet ? t('dashboard.noAssets') : t('dashboard.connectToView')}
                 </p>
                 <p className="text-sm text-muted mb-4 max-w-xs mx-auto">
                   {hasAnyConnectedWallet
-                    ? 'Your wallet has no balances yet.'
-                    : 'Connect your EVM or Stellar wallet to view balances, track your portfolio, and trade.'}
+                    ? t('dashboard.noBalancesDesc')
+                    : t('dashboard.connectToViewDesc')}
                 </p>
                 {hasAnyConnectedWallet ? (
                   <button
                     onClick={() => navigate(ROUTES.MY_ASSETS)}
                     className="group inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-primary font-bold text-xs uppercase tracking-wider bg-secondary border border-color hover:bg-hover active:scale-95 transition-all duration-200 cursor-pointer mx-auto shadow-sm"
                   >
-                    <span>View Full Portfolio</span>
+                    <span>{t('dashboard.viewFullPortfolio')}</span>
                     <ArrowUpRight
                       size={14}
                       className="text-muted group-hover:text-primary transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0"
@@ -886,7 +888,7 @@ const WalletAssetsSection = () => {
                     className="btn btn-primary px-6 py-2.5 rounded-xl font-bold text-sm inline-flex items-center gap-2"
                   >
                     <Wallet size={16} />
-                    Connect Wallet
+                    {t('wallet.connectWallet')}
                   </button>
                 )}
               </div>

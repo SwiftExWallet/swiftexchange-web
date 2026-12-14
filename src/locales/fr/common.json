@@ -1,0 +1,31 @@
+{
+  "nav": {
+    "dashboard": "Tableau",
+    "send": "Envoyer",
+    "receive": "Recevoir",
+    "spot": "Spot",
+    "perps": "Perpétuels",
+    "swap": "Échanger",
+    "markets": "Marchés",
+    "earn": "Gagner",
+    "history": "Historique",
+    "fiat": "Fiat",
+    "portfolio": "Portefeuille",
+    "fundWallet": "Alimenter",
+    "notifications": "Notifications",
+    "toggleNavigation": "Basculer la navigation"
+  },
+  "actions": {
+    "refresh": "Actualiser",
+    "clear": "Effacer",
+    "reset": "Réinitialiser",
+    "done": "Terminé",
+    "retry": "Réessayer",
+    "showAll": "Tout afficher ({{count}})",
+    "showTop5": "Top 5"
+  },
+  "language": {
+    "select": "Choisir la langue",
+    "label": "Langue"
+  }
+}

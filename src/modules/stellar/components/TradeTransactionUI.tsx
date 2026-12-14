@@ -1,5 +1,6 @@
 import { AlertCircle, ArrowRight, ExternalLink, Loader2, Search, Timer, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { ConfirmationModal } from '../../../components/common/ConfirmationModal';
 import { getExplorerUrl as getRegistryExplorerUrl } from '../../evm/utils/Chainregistry';
@@ -11,6 +12,7 @@ import { useTradeTransaction } from '../hook/useTradeTransaction';
 import { type ActiveOffer } from '../types/tradeTransaction.types';
 
 const TradeTransactionUI = () => {
+  const { t } = useTranslation('trading');
   const { connectedWallets, getProvider } = useWalletConnect();
   const network = useWalletStore(state => state.network);
   const stellarWallet = connectedWallets[WalletType.STELLAR];
@@ -147,10 +149,8 @@ const TradeTransactionUI = () => {
         <div className="w-16 h-16 rounded-full bg-warning/10 flex items-center justify-center mb-4">
           <AlertCircle className="w-8 h-8 text-warning" />
         </div>
-        <h4 className="heading-4 mb-2">Connect Wallet</h4>
-        <p className="text-muted max-w-xs mx-auto">
-          Please connect your Stellar wallet to view your trade history and active offers.
-        </p>
+        <h4 className="heading-4 mb-2">{t('wallet.connectWallet')}</h4>
+        <p className="text-muted max-w-xs mx-auto">{t('spot.connectWalletTradeDesc')}</p>
       </div>
     );
   }

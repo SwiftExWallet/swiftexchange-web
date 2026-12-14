@@ -1,5 +1,6 @@
 import { Check, ChevronDown } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { useExchangeManager } from '../../core/ExchangeManager';
 import type { OrderType } from '../../core/stores/orderEntryStore';
@@ -25,6 +26,7 @@ const HYPERLIQUID_ADVANCED_TYPES: { label: string; value: OrderType }[] = [
 ];
 
 export const OrderTypeSelector: React.FC<OrderTypeSelectorProps> = ({ activeType, onChange }) => {
+  const { t } = useTranslation('trading');
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const currentExchange = useExchangeManager(s => s.currentExchange);
@@ -51,9 +53,21 @@ export const OrderTypeSelector: React.FC<OrderTypeSelectorProps> = ({ activeType
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const translateOrderType = (val: OrderType, fallback: string) => {
+    if (val === 'STOP') return t('perps.stopLimit');
+    if (val === 'STOP_MARKET') return t('perps.stopMarket');
+    if (val === 'TRAILING_STOP_MARKET') return t('perps.trailingStop');
+    if (val === 'POST_ONLY') return t('perps.postOnly');
+    if (val === 'SCALED') return t('perps.scaledOrder');
+    if (val === 'CHASE') return t('perps.chaseOrder');
+    return fallback;
+  };
+
   const isAdvancedActive = advancedTypes.some(t => t.value === activeType);
   const activeAdvancedObj = advancedTypes.find(t => t.value === activeType);
-  const dropdownDisplayLabel = activeAdvancedObj ? activeAdvancedObj.label : 'Stop Limit';
+  const dropdownDisplayLabel = activeAdvancedObj
+    ? translateOrderType(activeAdvancedObj.value, activeAdvancedObj.label)
+    : t('perps.stopLimit');
 
   return (
     <div className="flex border-b border-color text-[11px] font-medium shrink-0">
@@ -66,7 +80,7 @@ export const OrderTypeSelector: React.FC<OrderTypeSelectorProps> = ({ activeType
             : 'text-secondary hover:text-primary'
         }`}
       >
-        Market
+        {t('perps.market')}
       </button>
 
       <button
@@ -78,7 +92,7 @@ export const OrderTypeSelector: React.FC<OrderTypeSelectorProps> = ({ activeType
             : 'text-secondary hover:text-primary'
         }`}
       >
-        Limit
+        {t('perps.limit')}
       </button>
 
       <div className="flex-1 relative" ref={dropdownRef}>
@@ -111,7 +125,7 @@ export const OrderTypeSelector: React.FC<OrderTypeSelectorProps> = ({ activeType
                     setIsOpen(false);
                   }}
                 >
-                  <span>{type.label}</span>
+                  <span>{translateOrderType(type.value, type.label)}</span>
                   {isSelected && <Check size={13} className="text-brand" />}
                 </button>
               );

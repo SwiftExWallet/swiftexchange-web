@@ -14,6 +14,7 @@ import {
   Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { useAssetSelectorModal } from '../../../../commonfeature/components/useAssetSelectorModal';
 import { WalletType } from '../../../../walletconnect/constants/Wallet';
@@ -33,6 +34,7 @@ interface CctpBridgeComponentProps {
 }
 
 export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ currentNetwork }) => {
+  const { t } = useTranslation('trading');
   const { connectedWallets, getProvider, openModal } = useWalletConnect();
   const { openAssetSelector } = useAssetSelectorModal();
   const evmWallet = connectedWallets[WalletType.EVM];
@@ -818,7 +820,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                           onClick={() => openModal?.()}
                           className="text-brand hover:underline font-bold ml-1"
                         >
-                          (Connect Stellar)
+                          ({t('cctp.connectStellar')})
                         </button>
                       )}
                 </div>
@@ -843,11 +845,13 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                   )}
                   {hasLowGas && (
                     <span className="text-red-400 text-[9px] font-bold bg-red-500/10 border border-red-500/20 px-1.5 py-0.5 rounded-full">
-                      Low Gas
+                      {t('cctp.lowGas')}
                     </span>
                   )}
                 </div>
-                <span className="text-[9px] text-muted/60 font-semibold">Needed for tx fees</span>
+                <span className="text-[9px] text-muted/60 font-semibold">
+                  {t('cctp.neededForTxFees')}
+                </span>
               </div>
             </div>
           </div>
@@ -1009,7 +1013,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                         onClick={() => openModal?.()}
                         className="text-brand hover:underline font-bold ml-1"
                       >
-                        (Connect Stellar)
+                        ({t('cctp.connectStellar')})
                       </button>
                     )}
               </div>
@@ -1020,7 +1024,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
             <div className="pt-4 sm:pt-5 mt-4 sm:mt-5 border-t border-dotted border-white/10 space-y-1">
               <div className="flex items-center justify-between py-2 border-b border-white/5">
                 <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                  Provider
+                  {t('cctp.provider')}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <img src={USDC_LOGO} className="w-4 h-4 rounded-full" alt="Circle Iris CCTP" />
@@ -1030,7 +1034,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
 
               <div className="flex items-center justify-between py-2 border-b border-white/5">
                 <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                  Route
+                  {t('swap.route')}
                 </span>
                 <span className="text-[11px] font-bold text-primary">
                   {isEvmSource

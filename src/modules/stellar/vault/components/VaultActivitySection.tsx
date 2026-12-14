@@ -8,6 +8,7 @@ import {
   Wallet2,
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { NetworkType } from '@/modules/walletconnect/config/chains';
 
@@ -119,6 +120,7 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
   network,
   onOpenConnectModal,
 }) => {
+  const { t } = useTranslation('trading');
   const [sectionTab, setSectionTab] = useState<'activity' | 'governance'>('activity');
   const [filterType, setFilterType] = useState<ActivityFilter>('all');
 
@@ -149,8 +151,8 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
         >
           {(
             [
-              { key: 'activity', label: 'Activity' },
-              { key: 'governance', label: 'On-Chain Governance' },
+              { key: 'activity', label: t('earn.activityTab') },
+              { key: 'governance', label: t('earn.governanceTab') },
             ] as const
           ).map(tab => {
             const isTabActive = sectionTab === tab.key;
@@ -246,7 +248,9 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
                 <Clock className="w-5 h-5" />
               </div>
               <div className="space-y-1">
-                <h4 className="text-xs font-bold text-(--color-text-primary)">No Activity Found</h4>
+                <h4 className="text-xs font-bold text-(--color-text-primary)">
+                  {t('earn.noActivityFound')}
+                </h4>
                 <p className="text-[11px] text-(--color-text-secondary) max-w-md mx-auto">
                   Your deposits and withdrawals will appear here automatically.
                 </p>
@@ -324,12 +328,12 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-(--color-border) text-[11px] font-semibold text-(--color-text-secondary) bg-(--color-bg-tertiary)/10 uppercase tracking-wider">
-                      <th className="py-3 px-4 sm:px-6">Action</th>
-                      <th className="py-3 px-4">Strategy</th>
-                      <th className="py-3 px-4">Amount</th>
-                      <th className="py-3 px-4">Timestamp</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4 sm:px-6 text-right">Explorer</th>
+                      <th className="py-3 px-4 sm:px-6">{t('earn.actionCol')}</th>
+                      <th className="py-3 px-4">{t('earn.strategyCol')}</th>
+                      <th className="py-3 px-4">{t('earn.amountCol')}</th>
+                      <th className="py-3 px-4">{t('earn.timestampCol')}</th>
+                      <th className="py-3 px-4">{t('earn.statusCol')}</th>
+                      <th className="py-3 px-4 sm:px-6 text-right">{t('earn.explorerCol')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-(--color-border)">
@@ -395,7 +399,7 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
                         <td className="py-3 px-4">
                           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                            <span>Confirmed</span>
+                            <span>{t('earn.confirmed')}</span>
                           </span>
                         </td>
 
@@ -431,7 +435,7 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
                   {isLoadingMore ? (
                     <div className="flex items-center gap-2 text-xs font-mono text-(--color-text-muted)">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-primary" />
-                      <span>Loading older transactions...</span>
+                      <span>{t('earn.loadingOlderTx')}</span>
                     </div>
                   ) : (
                     <button
@@ -440,7 +444,7 @@ export const VaultActivitySection: React.FC<VaultActivitySectionProps> = ({
                       disabled={isLoadingMore}
                       className="text-[11px] font-semibold text-(--color-text-secondary) hover:text-brand-primary disabled:opacity-50 transition-colors cursor-pointer"
                     >
-                      Load More
+                      {t('earn.loadMore')}
                     </button>
                   )}
                 </div>

@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle2, ChevronRight, Loader2, Search, Trash2 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { ConfirmationModal } from '../../../../components/common/ConfirmationModal';
 import { useTransactionModalStore } from '../../../../store/transactionModalStore';
@@ -53,6 +54,7 @@ const UnifiedAssets: React.FC<UnifiedAssetsProps> = ({
   onAssetClick,
   onlyTrusted,
 }) => {
+  const { t } = useTranslation('portfolio');
   const { connectedWallets, getProvider } = useWalletConnect();
   const currentNetwork = useWalletStore(state => state.network);
   const stellarAddress = connectedWallets[WalletType.STELLAR]?.address || userAddress || '';
@@ -198,7 +200,7 @@ const UnifiedAssets: React.FC<UnifiedAssetsProps> = ({
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted/50 pointer-events-none" />
           <input
             type="text"
-            placeholder="Search assets..."
+            placeholder={t('assetsCard.searchPlaceholder')}
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
             className="w-full pl-9 pr-10 py-2.5 lg:py-3 bg-transparent text-sm focus:outline-none placeholder:text-muted/50"
@@ -285,16 +287,16 @@ const UnifiedAssets: React.FC<UnifiedAssetsProps> = ({
                       {asset.isTrusted ? (
                         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 text-[9px] font-semibold uppercase tracking-wide shrink-0">
                           <CheckCircle2 size={10} className="shrink-0" />
-                          Active
+                          {t('assetsCard.active')}
                         </span>
                       ) : stellarAddress ? (
                         <span className="px-1.5 py-0.5 rounded bg-secondary text-muted/70 text-[9px] font-medium uppercase tracking-wide shrink-0">
-                          Inactive
+                          {t('assetsCard.inactive')}
                         </span>
                       ) : null}
                       {asset.isLowLiquidity && (
                         <span className="px-1 py-0.5 rounded bg-yellow-500/10 text-yellow-500 text-[8px] font-bold uppercase tracking-wider scale-90 shrink-0">
-                          Low Liquidity
+                          {t('assetsCard.lowLiquidity')}
                         </span>
                       )}
                     </div>
@@ -330,7 +332,7 @@ const UnifiedAssets: React.FC<UnifiedAssetsProps> = ({
                                 setConfirmModal({ isOpen: true, type: 'remove', asset });
                               }}
                               disabled={isProcessing}
-                              title="Revoke Trustline (reclaim 0.5 XLM)"
+                              title={t('assetsCard.revokeTooltip')}
                               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 rounded-md transition-colors disabled:opacity-50 cursor-pointer"
                             >
                               {isProcessing ? (
@@ -338,7 +340,7 @@ const UnifiedAssets: React.FC<UnifiedAssetsProps> = ({
                               ) : (
                                 <>
                                   <Trash2 size={12} />
-                                  <span>Revoke</span>
+                                  <span>{t('assetsCard.revoke')}</span>
                                 </>
                               )}
                             </button>

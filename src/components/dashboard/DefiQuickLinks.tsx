@@ -1,5 +1,6 @@
 import { ArrowUpRight, CandlestickChart, Coins, Layers, TrendingUp } from 'lucide-react';
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
 import { ROUTES } from '@/constants/routes';
@@ -14,46 +15,53 @@ interface DefiItem {
   iconClass: string;
 }
 
-const DEFI_ITEMS: DefiItem[] = [
+const DEFI_ITEMS_META = [
   {
     id: 'earn',
-    title: 'Earn',
-    subtitle: 'USDC & EURC vaults',
-    cta: 'Yield',
+    titleKey: 'dashboard.defi.earnTitle',
+    subtitleKey: 'dashboard.defi.earnSubtitle',
+    ctaKey: 'dashboard.defi.earnCta',
     to: ROUTES.EARN,
     icon: <Coins size={16} />,
     iconClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
   },
   {
     id: 'perps',
-    title: 'Perps',
-    subtitle: 'Leveraged perpetuals',
-    cta: 'Trade',
+    titleKey: 'dashboard.defi.perpsTitle',
+    subtitleKey: 'dashboard.defi.perpsSubtitle',
+    ctaKey: 'dashboard.defi.perpsCta',
     to: ROUTES.TRADING_PERPS,
     icon: <CandlestickChart size={16} />,
     iconClass: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
   },
   {
     id: 'rwa',
-    title: 'RWA',
-    subtitle: 'Stocks, gold & T-bills',
-    cta: 'Swap',
+    titleKey: 'dashboard.defi.rwaTitle',
+    subtitleKey: 'dashboard.defi.rwaSubtitle',
+    ctaKey: 'dashboard.defi.rwaCta',
     to: ROUTES.TRADING_EVM_SWAP,
     icon: <Layers size={16} />,
     iconClass: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
   },
   {
     id: 'pnl',
-    title: 'Stellar PnL',
-    subtitle: 'Live net worth & PnL',
-    cta: 'Track',
+    titleKey: 'dashboard.defi.pnlTitle',
+    subtitleKey: 'dashboard.defi.pnlSubtitle',
+    ctaKey: 'dashboard.defi.pnlCta',
     to: ROUTES.PORTFOLIO,
     icon: <TrendingUp size={16} />,
     iconClass: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
   },
-];
+] as const;
 
 export const DefiQuickLinks: React.FC = () => {
+  const { t } = useTranslation('trading');
+  const DEFI_ITEMS: DefiItem[] = DEFI_ITEMS_META.map(item => ({
+    ...item,
+    title: t(item.titleKey),
+    subtitle: t(item.subtitleKey),
+    cta: t(item.ctaKey),
+  }));
   return (
     <section
       aria-label="DeFi Products"
