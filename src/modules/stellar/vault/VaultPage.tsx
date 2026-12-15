@@ -8,6 +8,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import PageLayout from '@/components/layout/PageLayout';
 import { getChainById } from '@/modules/evm/utils/Chainregistry';
@@ -62,6 +63,7 @@ const VaultSummaryRow: React.FC<{ label: string; children: React.ReactNode }> = 
 );
 
 export const VaultPage: React.FC = () => {
+  const { t } = useTranslation('trading');
   const { connectedWallets, openModal } = useWalletConnect();
   const stellarAddress = connectedWallets.stellar?.address || '';
 
@@ -133,8 +135,8 @@ export const VaultPage: React.FC = () => {
 
   return (
     <PageLayout
-      title="Earn"
-      subtitle={`Simple, non-custodial ${tokenSymbol} yield powered by Blend & DeFindex`}
+      title={t('earn.title')}
+      subtitle={t('earn.subtitleToken', { token: tokenSymbol })}
       maxWidth="7xl"
       isBeta
       headerActions={
@@ -248,7 +250,7 @@ export const VaultPage: React.FC = () => {
               <span>Retry Connection</span>
             </button>
           </div>
-        ) : isLoading && Object.keys(metrics).length === 0 ? (
+        ) : isLoading && !currentMetrics ? (
           <div className="rounded-2xl border border-(--color-border) bg-(--color-bg-secondary) p-6 sm:p-8 space-y-5 animate-pulse">
             <div className="flex flex-col items-center space-y-3">
               <div className="w-12 h-12 rounded-full bg-(--color-bg-tertiary)" />
@@ -329,7 +331,7 @@ export const VaultPage: React.FC = () => {
                   </VaultSummaryRow>
                 )}
 
-                <VaultSummaryRow label="Vault TVL">
+                <VaultSummaryRow label={t('earn.vaultTvl')}>
                   <span className="font-mono font-semibold text-(--color-text-primary) text-xs sm:text-sm">
                     {formattedTvl}{' '}
                     <span className="text-(--color-text-muted) font-normal">
@@ -338,19 +340,19 @@ export const VaultPage: React.FC = () => {
                   </span>
                 </VaultSummaryRow>
 
-                <VaultSummaryRow label="Rewards">
+                <VaultSummaryRow label={t('earn.rewards')}>
                   <span className="font-medium text-(--color-text-primary) text-xs sm:text-sm">
-                    Auto-compounded continuously
+                    {t('earn.autoCompounded')}
                   </span>
                 </VaultSummaryRow>
 
-                <VaultSummaryRow label="Withdraw">
+                <VaultSummaryRow label={t('earn.withdraw')}>
                   <span className="font-medium text-(--color-text-primary) text-xs sm:text-sm">
-                    Any time (no lockup)
+                    {t('earn.anyTime')}
                   </span>
                 </VaultSummaryRow>
 
-                <VaultSummaryRow label="Strategy">
+                <VaultSummaryRow label={t('earn.strategy')}>
                   <a
                     href={strategyExplorerUrl}
                     target="_blank"
@@ -366,7 +368,7 @@ export const VaultPage: React.FC = () => {
               {/* How It Works */}
               <div className="px-4 py-4 sm:px-6 sm:py-5 border-t border-(--color-border) bg-(--color-bg-tertiary)/10 space-y-3">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-(--color-text-secondary)">
-                  How it works
+                  {t('earn.howItWorks')}
                 </h3>
                 <ul className="space-y-2 text-xs text-(--color-text-secondary)">
                   <li className="flex items-start gap-2.5">

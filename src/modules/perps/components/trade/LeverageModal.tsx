@@ -1,5 +1,6 @@
 import { AlertCircle, Loader2, Minus, Plus, Wallet, Zap } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { useWalletStore } from '../../../walletconnect/store/walletConnectStore';
 import { useAsterAgent } from '../../adapters/aster/hooks/useAsterAgent';
@@ -18,6 +19,7 @@ interface LeverageModalProps {
 }
 
 export const LeverageModal: React.FC<LeverageModalProps> = ({ isOpen, onClose }) => {
+  const { t } = useTranslation('trading');
   const store = useOrderEntryStore();
   const selectedSymbol = useMarketStore(state => state.selectedSymbol);
   const { isReady, updateLeverageForSymbol } = useUnifiedExecution();
@@ -117,7 +119,7 @@ export const LeverageModal: React.FC<LeverageModalProps> = ({ isOpen, onClose })
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={`${selectedSymbol} Adjust leverage`}
+      title={t('perps.adjustLeverageTitle', { symbol: selectedSymbol })}
       width="w-[400px]"
     >
       <div className="space-y-5">
@@ -126,10 +128,10 @@ export const LeverageModal: React.FC<LeverageModalProps> = ({ isOpen, onClose })
           <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-[11px] text-amber-300 space-y-2">
             <div className="flex items-center gap-1.5 font-semibold text-amber-400">
               <Wallet size={14} />
-              <span>Wallet Not Connected</span>
+              <span>{t('perps.walletNotConnected')}</span>
             </div>
             <p className="text-secondary leading-relaxed">
-              Connect your EVM wallet to update on-chain leverage on {exchangeName}.
+              {t('perps.connectEvmLeverageDesc', { exchange: exchangeName })}
             </p>
             <button
               type="button"
@@ -137,18 +139,17 @@ export const LeverageModal: React.FC<LeverageModalProps> = ({ isOpen, onClose })
               className="w-full py-2 bg-brand hover:bg-brand-hover text-white rounded-lg font-semibold text-[12px] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Wallet size={13} />
-              <span>Connect EVM Wallet</span>
+              <span>{t('wallet.connectEvmWallet')}</span>
             </button>
           </div>
         ) : !isReady ? (
           <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-[11px] text-amber-300 space-y-2">
             <div className="flex items-center gap-1.5 font-semibold text-amber-400">
               <AlertCircle size={14} />
-              <span>Trading Session Required</span>
+              <span>{t('perps.tradingSessionRequired')}</span>
             </div>
             <p className="text-secondary leading-relaxed">
-              Updating leverage sends an on-chain signed instruction to {exchangeName}. Please
-              enable 1-Click Trading first.
+              {t('perps.tradingSessionLeverageDesc', { exchange: exchangeName })}
             </p>
             <button
               type="button"
@@ -165,12 +166,12 @@ export const LeverageModal: React.FC<LeverageModalProps> = ({ isOpen, onClose })
               {activeAgent.deriveState === 'signing' ? (
                 <>
                   <Loader2 size={13} className="animate-spin" />
-                  <span>Waiting for Wallet Signature...</span>
+                  <span>{t('perps.waitingForSignature')}</span>
                 </>
               ) : (
                 <>
                   <Zap size={13} className="fill-white" />
-                  <span>Enable 1-Click Trading</span>
+                  <span>{t('perps.enableOneClickTrading')}</span>
                 </>
               )}
             </button>
@@ -178,7 +179,7 @@ export const LeverageModal: React.FC<LeverageModalProps> = ({ isOpen, onClose })
         ) : null}
 
         <div>
-          <label className="text-secondary text-[12px] block mb-2">Leverage</label>
+          <label className="text-secondary text-[12px] block mb-2">{t('perps.leverage')}</label>
           <div className="flex items-center justify-between border border-color bg-primary rounded-xl px-4 py-3">
             <button
               onClick={decrement}
@@ -220,19 +221,15 @@ export const LeverageModal: React.FC<LeverageModalProps> = ({ isOpen, onClose })
         </div>
 
         <div className="border border-color bg-primary p-4 rounded-xl text-center space-y-1">
-          <p className="text-secondary text-[11px]">Remaining openable notional value</p>
+          <p className="text-secondary text-[11px]">{t('perps.remainingNotionalLabel')}</p>
           <p className="text-primary text-[14px] font-semibold">
             {remainingNotional} {quoteAsset}
           </p>
-          <p className="text-secondary text-[10px] pt-1">
-            The maximum notional value you can open under your current leverage and system risk
-            control limits.
-          </p>
+          <p className="text-secondary text-[10px] pt-1">{t('perps.remainingNotionalDesc')}</p>
         </div>
 
         <p className="text-secondary text-[11px] leading-relaxed">
-          Please note that leverage changing will also apply for open positions and open orders.
-          Selecting higher leverage increases your chances of liquidation.
+          {t('perps.leverageLiquidationNote')}
         </p>
 
         {submitError && (
@@ -248,12 +245,12 @@ export const LeverageModal: React.FC<LeverageModalProps> = ({ isOpen, onClose })
           className="w-full bg-brand hover:bg-brand-hover text-white font-semibold py-2.5 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer text-[13px]"
         >
           {!isEvmConnected
-            ? 'Connect Wallet to Confirm'
+            ? t('perps.connectWalletToConfirm')
             : !isReady
-              ? 'Enable 1-Click Trading to Confirm'
+              ? t('perps.enableOneClickToConfirm')
               : isSubmitting
-                ? 'Confirming...'
-                : 'Confirm'}
+                ? t('perps.confirming')
+                : t('perps.confirm')}
         </button>
       </div>
     </Modal>

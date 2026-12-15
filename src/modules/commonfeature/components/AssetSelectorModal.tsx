@@ -1,5 +1,6 @@
 import { Check, Copy, Search, SearchX, X } from 'lucide-react';
 import { type FC, useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
 import { FixedSizeList } from 'react-window';
@@ -40,6 +41,7 @@ interface NetworkOption {
 }
 
 const AssetSelectorModal: FC = () => {
+  const { t } = useTranslation('trading');
   const navigate = useNavigate();
   const {
     isOpen,
@@ -726,7 +728,13 @@ const AssetSelectorModal: FC = () => {
           <div className="flex-1 min-w-0 flex flex-col">
             <div className="px-5 pt-2 pb-3 flex items-center justify-between">
               <h2 className="text-base font-bold text-text-primary uppercase tracking-widest">
-                {effectiveActionType}
+                {effectiveActionType === 'SEND'
+                  ? t('modal.send')
+                  : effectiveActionType === 'RECEIVE'
+                    ? t('modal.receive')
+                    : effectiveActionType === 'BRIDGE'
+                      ? t('modal.bridge')
+                      : t('modal.swap')}
               </h2>
               <button
                 onClick={closeAssetSelector}
@@ -746,8 +754,8 @@ const AssetSelectorModal: FC = () => {
                   type="text"
                   placeholder={
                     assetCategory === 'rwa'
-                      ? 'Search stocks, ETFs, gold, treasuries…'
-                      : 'Search by name, symbol, or address'
+                      ? t('modal.searchRwaPlaceholder')
+                      : t('modal.searchPlaceholder')
                   }
                   className="w-full bg-bg-primary border-none pl-11 pr-4 py-2.5 rounded-xl text-sm focus:ring-1 focus:ring-brand/30 transition-all"
                   value={searchQuery}
@@ -839,16 +847,18 @@ const AssetSelectorModal: FC = () => {
 
             {!forceNetwork && (
               <div className="sm:hidden pb-3 px-4 flex items-center gap-1.5 border-b border-divider overflow-x-auto hide-scrollbar">
-                <button
-                  onClick={() => setSelectedNetwork(allNetworkOption.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all flex-shrink-0 ${
-                    selectedNetwork === 'all'
-                      ? 'bg-white/10 text-text-primary border border-white/15'
-                      : 'text-text-secondary hover:text-text-primary'
-                  }`}
-                >
-                  All
-                </button>
+                {allNetworkOption && (
+                  <button
+                    onClick={() => setSelectedNetwork(allNetworkOption.id)}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all flex-shrink-0 ${
+                      selectedNetwork === 'all'
+                        ? 'bg-white/10 text-text-primary border border-white/15'
+                        : 'text-text-secondary hover:text-text-primary'
+                    }`}
+                  >
+                    All
+                  </button>
+                )}
                 {chainNetworks
                   .filter(net => assetCategory !== 'rwa' || rwaNetworkIds.has(String(net.id)))
                   .map(net => (
@@ -910,7 +920,7 @@ const AssetSelectorModal: FC = () => {
             <div className="hidden sm:flex sm:w-52 border-l border-divider flex-col bg-bg-primary/40">
               <div className="px-4 pt-2.5 pb-3 flex items-center justify-between border-b border-divider/60">
                 <span className="text-xs font-bold text-text-primary uppercase tracking-wider">
-                  Select network
+                  {t('modal.selectNetwork')}
                 </span>
                 <button
                   onClick={closeAssetSelector}
@@ -930,7 +940,7 @@ const AssetSelectorModal: FC = () => {
                         : 'text-text-secondary hover:text-text-primary hover:bg-white/5'
                     }`}
                   >
-                    <span>All networks</span>
+                    <span>{t('modal.allNetworks')}</span>
                     {selectedNetwork === 'all' && (
                       <Check size={14} className="shrink-0 text-text-primary" />
                     )}

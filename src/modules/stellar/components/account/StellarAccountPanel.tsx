@@ -1,5 +1,6 @@
 import { Check, Copy, Shield, Wallet } from 'lucide-react';
 import React, { memo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { WalletType } from '../../../walletconnect/constants/Wallet';
 import { useWalletConnect } from '../../../walletconnect/hooks/useWalletConnect';
@@ -12,6 +13,7 @@ interface StellarAccountPanelProps {
 
 export const StellarAccountPanel: React.FC<StellarAccountPanelProps> = memo(
   ({ xlmBalance = '0.00', spendableXlm = '0.00', subentryCount = 0 }) => {
+    const { t } = useTranslation('trading');
     const { connectedWallets } = useWalletConnect();
     const stellarWallet = connectedWallets[WalletType.STELLAR];
     const [copied, setCopied] = useState(false);
@@ -32,7 +34,7 @@ export const StellarAccountPanel: React.FC<StellarAccountPanelProps> = memo(
           <div className="flex justify-between items-center text-muted text-[11px]">
             <span className="flex items-center gap-1">
               <Wallet size={12} className="text-muted" />
-              <span>Stellar Account</span>
+              <span>{t('spot.stellarAccount')}</span>
             </span>
             {stellarWallet?.address ? (
               <button
@@ -46,12 +48,12 @@ export const StellarAccountPanel: React.FC<StellarAccountPanelProps> = memo(
                 {copied ? <Check size={11} className="text-green-400" /> : <Copy size={11} />}
               </button>
             ) : (
-              <span className="text-muted">Not Connected</span>
+              <span className="text-muted">{t('spot.notConnected')}</span>
             )}
           </div>
 
           <div className="flex justify-between items-center text-[11px]">
-            <span className="text-muted">Total XLM Balance</span>
+            <span className="text-muted">{t('spot.totalXlmBalance')}</span>
             <span className="text-primary font-mono font-semibold tabular-nums">
               {xlmBalance} XLM
             </span>

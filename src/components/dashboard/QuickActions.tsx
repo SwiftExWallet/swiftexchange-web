@@ -1,6 +1,7 @@
 import { RefreshCw, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
 import type { FC, JSX } from 'react';
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
 import { useAssetSelectorModal } from '@/modules/commonfeature/components/useAssetSelectorModal';
@@ -17,6 +18,7 @@ interface Action {
 }
 
 const QuickActions: FC = () => {
+  const { t } = useTranslation('trading');
   const { openAssetSelector } = useAssetSelectorModal();
 
   // Portfolio State reading
@@ -40,31 +42,31 @@ const QuickActions: FC = () => {
 
   const actions: Action[] = [
     {
-      name: 'Send',
+      name: t('dashboard.send'),
       icon: '🚀',
       color: 'bg-purple-500/10',
       onClick: () => openAssetSelector('SEND'),
     },
     {
-      name: 'Receive',
+      name: t('dashboard.receive'),
       icon: '📥',
       color: 'bg-blue-500/10',
       onClick: () => openAssetSelector('RECEIVE'),
     },
     {
-      name: 'Swap',
+      name: t('dashboard.swap'),
       icon: '🔄',
       color: 'bg-green-500/10',
       to: '/trading/swap',
     },
     {
-      name: 'Buy',
+      name: t('dashboard.buy'),
       icon: '💳',
       color: 'bg-orange-500/10',
       to: '/trading/evm/fiat',
     },
     {
-      name: 'Activity',
+      name: t('dashboard.activity'),
       icon: '🕒',
       color: 'bg-gray-500/10',
       to: '/transactions',
@@ -78,7 +80,9 @@ const QuickActions: FC = () => {
           <div>
             <div className="flex items-center gap-1.5 text-[var(--color-text-muted)] mb-1">
               <Wallet size={12} className="text-[var(--color-brand-primary)] shrink-0" />
-              <span className="text-[10px] font-bold uppercase tracking-wider">Portfolio</span>
+              <span className="text-[10px] font-bold uppercase tracking-wider">
+                {t('dashboard.portfolio')}
+              </span>
             </div>
             <div className="flex items-baseline gap-2 flex-wrap">
               <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--color-text-primary)] truncate leading-none">
@@ -101,7 +105,7 @@ const QuickActions: FC = () => {
             </div>
           </div>
           <span className="text-[10px] text-[var(--color-text-muted)] mt-1.5 block leading-none">
-            24h performance
+            {t('dashboard.performance24h')}
           </span>
         </div>
 
@@ -114,7 +118,7 @@ const QuickActions: FC = () => {
                 ? 'opacity-50 cursor-not-allowed'
                 : 'hover:bg-[var(--color-bg-tertiary)]'
             }`}
-            title="Refresh Portfolio"
+            title={t('dashboard.refreshPortfolio')}
           >
             <RefreshCw
               size={15}

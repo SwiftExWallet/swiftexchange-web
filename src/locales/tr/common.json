@@ -1,0 +1,31 @@
+{
+  "nav": {
+    "dashboard": "Panel",
+    "send": "Gönder",
+    "receive": "Al",
+    "spot": "Spot",
+    "perps": "Vadeli",
+    "swap": "Takas",
+    "markets": "Piyasalar",
+    "earn": "Kazan",
+    "history": "Geçmiş",
+    "fiat": "Fiat",
+    "portfolio": "Portföy",
+    "fundWallet": "Bakiye Ekle",
+    "notifications": "Bildirimler",
+    "toggleNavigation": "Menüyü aç/kapat"
+  },
+  "actions": {
+    "refresh": "Yenile",
+    "clear": "Temizle",
+    "reset": "Sıfırla",
+    "done": "Tamam",
+    "retry": "Tekrar dene",
+    "showAll": "Tümünü göster ({{count}})",
+    "showTop5": "İlk 5"
+  },
+  "language": {
+    "select": "Dil seçin",
+    "label": "Dil"
+  }
+}

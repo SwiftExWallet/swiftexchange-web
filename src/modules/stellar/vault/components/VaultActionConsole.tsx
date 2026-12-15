@@ -10,9 +10,9 @@ import {
   Wallet2,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { NetworkType } from '@/modules/walletconnect/config/chains';
-import BigNumber from 'bignumber.js';
 
 import type { SingleVaultConfig } from '../config/vault.config';
 import { getExplorerTxUrl } from '../config/vault.config';
@@ -21,6 +21,7 @@ import { VaultService } from '../service/vaultService';
 import type { UserVaultPosition, VaultTxStep } from '../types/vault.types';
 import {
   copyTextToClipboard,
+  formatMaxTokenUnits,
   parseTokenUnits,
   sanitizeDecimalInput,
   shortenAddress,
@@ -106,6 +107,7 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
   apy,
   feeBps,
 }) => {
+  const { t } = useTranslation('trading');
   const [activeTab, setActiveTab] = useState<'deposit' | 'withdraw'>('deposit');
   const [amountStr, setAmountStr] = useState<string>('');
   const [walletBalanceStr, setWalletBalanceStr] = useState<string>('0.00');
@@ -177,11 +179,7 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
   }, [activeTab, userAddress, vault.id, resetTxState]);
 
   const handleMaxClick = () => {
-    const raw =
-      activeTab === 'deposit'
-        ? walletBalanceStr.replace(/,/g, '')
-        : (position?.formatted?.underlying || '0.00').replace(/,/g, '');
-    setAmountStr(raw);
+    setAmountStr(formatMaxTokenUnits(walletBalanceStroops, decimals));
   };
 
   const handlePercentageClick = (pct: number) => {
@@ -189,10 +187,9 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
       handleMaxClick();
       return;
     }
-    const clean = walletBalanceStr.replace(/,/g, '');
-    const bn = new BigNumber(clean);
-    if (bn.isNaN() || bn.isLessThanOrEqualTo(0)) return;
-    setAmountStr(bn.multipliedBy(pct).dividedBy(100).toFixed(2, BigNumber.ROUND_DOWN));
+    if (walletBalanceStroops <= 0n) return;
+    const pctStroops = (walletBalanceStroops * BigInt(pct)) / 100n;
+    setAmountStr(formatMaxTokenUnits(pctStroops, decimals));
   };
 
   const handleCopyHash = async (hash: string) => {
@@ -394,7 +391,7 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
             </div>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-primary/10 text-brand-primary text-[11px] font-medium">
               <Loader2 className="w-3 h-3 animate-spin" />
-              In progress
+              {t('earn.inProgress')}
             </span>
           </div>
 
@@ -456,7 +453,7 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
             <div className="flex items-center justify-between p-3.5 rounded-xl bg-brand-primary/10 border border-brand-primary/20 text-xs text-(--color-text-primary)">
               <div className="flex items-center gap-2">
                 <Wallet2 className="w-4 h-4 text-brand-primary shrink-0" />
-                <span>Connect your Stellar wallet to start earning</span>
+                <span>{t('earn.connectToEarn')}</span>
               </div>
               {onOpenConnectModal && (
                 <button
@@ -464,7 +461,7 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
                   onClick={onOpenConnectModal}
                   className="btn btn-primary btn-sm text-xs font-bold cursor-pointer"
                 >
-                  Connect
+                  {t('wallet.connect')}
                 </button>
               )}
             </div>
@@ -473,7 +470,7 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
           <div className="bg-(--color-bg-tertiary) border border-(--color-border) rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between text-xs text-(--color-text-secondary)">
               <span className="font-medium">
-                {activeTab === 'deposit' ? 'Deposit Amount' : 'Withdraw Amount'}
+                {activeTab === 'deposit' ? t('earn.depositAmount') : t('earn.withdrawAmount')}
               </span>
               <span className="font-mono text-[11px] text-(--color-text-muted)">
                 Max: {walletBalanceStr}
@@ -530,7 +527,7 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
             <div className="space-y-2 p-3.5 rounded-xl bg-red-500/10 border border-red-500/25 text-xs text-red-400">
               <div className="flex items-center gap-2 font-bold">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>Transaction Failed</span>
+                <span>{t('earn.txFailed')}</span>
               </div>
               <p className="text-[11px] text-red-300 leading-relaxed">{txState.errorMessage}</p>
               <button
@@ -538,26 +535,28 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
                 onClick={resetTxState}
                 className="btn btn-secondary btn-sm mt-1 text-xs text-red-300 border-red-500/30 hover:bg-red-500/20 cursor-pointer"
               >
-                Dismiss & Try Again
+                {t('earn.dismissRetry')}
               </button>
             </div>
           )}
 
           <div className="bg-(--color-bg-tertiary) rounded-xl p-3.5 space-y-2 text-xs text-(--color-text-secondary) border border-(--color-border)">
             <div className="flex justify-between items-center">
-              <span>Current APY</span>
+              <span>{t('earn.currentApy')}</span>
               <span className="font-mono font-semibold text-emerald-400">
                 {effectiveApy.toFixed(2)}%
               </span>
             </div>
             <div className="flex justify-between items-center">
-              <span>Yield Fee</span>
+              <span>{t('earn.yieldFee')}</span>
               <span className="font-mono text-(--color-text-primary)">
-                {feeBps !== undefined ? `${(feeBps / 100).toFixed(2)}% (on yield)` : '--'}
+                {feeBps !== undefined
+                  ? `${(feeBps / 100).toFixed(2)}% (${t('earn.onYield')})`
+                  : '--'}
               </span>
             </div>
             <div className="flex justify-between items-center">
-              <span>Estimated Network Fee</span>
+              <span>{t('earn.estimatedNetworkFee')}</span>
               <span className="font-mono text-(--color-text-primary)">~0.00001 XLM</span>
             </div>
 
@@ -582,8 +581,9 @@ export const VaultActionConsole: React.FC<VaultActionConsoleProps> = ({
               isZeroOrNegative || isExceedingBalance ? 'opacity-60 cursor-not-allowed' : ''
             }`}
           >
-            <span className="capitalize">
-              Confirm {activeTab} {amountStr ? `${amountStr} ${vault.underlyingAsset.symbol}` : ''}
+            <span>
+              {activeTab === 'deposit' ? t('earn.confirmDeposit') : t('earn.confirmWithdraw')}{' '}
+              {amountStr ? `${amountStr} ${vault.underlyingAsset.symbol}` : ''}
             </span>
             <ArrowRight className="w-4 h-4" />
           </button>

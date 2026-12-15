@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { WalletType } from '../../walletconnect/constants/Wallet';
 import { useWalletConnect } from '../../walletconnect/hooks/useWalletConnect';
@@ -92,6 +93,7 @@ const SkeletonCards = () => (
 );
 
 const AllTransactionsUI = ({ embedded = false }: AllTransactionsUIProps) => {
+  const { t } = useTranslation('trading');
   const { connectedWallets, openModal } = useWalletConnect();
   const network = useWalletStore(state => state.network);
   const stellarWallet = connectedWallets[WalletType.STELLAR];
@@ -150,15 +152,13 @@ const AllTransactionsUI = ({ embedded = false }: AllTransactionsUIProps) => {
           <div className="w-16 h-16 bg-tertiary rounded-full flex items-center justify-center mb-4 text-muted">
             <AlertCircle size={32} />
           </div>
-          <h3 className="text-lg font-bold text-primary mb-2">Wallet Not Connected</h3>
-          <p className="text-muted text-sm max-w-xs mb-4">
-            Please connect your Stellar wallet to view your transaction history.
-          </p>
+          <h3 className="text-lg font-bold text-primary mb-2">{t('spot.walletNotConnected')}</h3>
+          <p className="text-muted text-sm max-w-xs mb-4">{t('spot.connectWalletTxDesc')}</p>
           <button
             onClick={openModal}
             className="btn btn-primary px-5 py-2.5 rounded-xl font-semibold text-sm shadow-md cursor-pointer"
           >
-            Connect Stellar Wallet
+            {t('wallet.connectStellarWallet')}
           </button>
         </div>
       );
@@ -168,15 +168,13 @@ const AllTransactionsUI = ({ embedded = false }: AllTransactionsUIProps) => {
         <div className="w-16 h-16 rounded-full bg-warning/10 flex items-center justify-center mb-4">
           <AlertCircle className="w-8 h-8 text-warning" />
         </div>
-        <h4 className="heading-4 mb-2">Connect Wallet</h4>
-        <p className="text-muted max-w-xs mx-auto mb-4">
-          Please connect your Stellar wallet to view your transaction history.
-        </p>
+        <h4 className="heading-4 mb-2">{t('wallet.connectWallet')}</h4>
+        <p className="text-muted max-w-xs mx-auto mb-4">{t('spot.connectWalletTxDesc')}</p>
         <button
           onClick={openModal}
           className="btn btn-primary px-5 py-2.5 rounded-xl font-semibold text-sm shadow-md cursor-pointer"
         >
-          Connect Stellar Wallet
+          {t('wallet.connectStellarWallet')}
         </button>
       </div>
     );

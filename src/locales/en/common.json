@@ -1,0 +1,31 @@
+{
+  "nav": {
+    "dashboard": "Dashboard",
+    "send": "Send",
+    "receive": "Receive",
+    "spot": "Spot",
+    "perps": "Perps",
+    "swap": "Swap",
+    "markets": "Markets",
+    "earn": "Earn",
+    "history": "History",
+    "fiat": "Fiat",
+    "portfolio": "Portfolio",
+    "fundWallet": "Fund Wallet",
+    "notifications": "Notifications",
+    "toggleNavigation": "Toggle Navigation"
+  },
+  "actions": {
+    "refresh": "Refresh",
+    "clear": "Clear",
+    "reset": "Reset",
+    "done": "Done",
+    "retry": "Retry",
+    "showAll": "Show all ({{count}})",
+    "showTop5": "Show top 5"
+  },
+  "language": {
+    "select": "Select language",
+    "label": "Language"
+  }
+}

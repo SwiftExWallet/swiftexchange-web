@@ -9,6 +9,7 @@ import {
   Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { ethers } from 'ethers';
@@ -69,6 +70,7 @@ interface SwapAssetsProps {
 }
 
 const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
+  const { t } = useTranslation('trading');
   const navigate = useNavigate();
   const { connectedWallets, getProvider } = useWalletConnect();
   const { showToast } = useNotificationStore();
@@ -1129,10 +1131,20 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
       )
     : null;
 
+  const displayButtonLabel = useMemo(() => {
+    if (buttonLabel === 'Connect EVM Wallet') return t('wallet.connectEvmWallet');
+    if (buttonLabel === 'Connect Stellar Wallet') return t('wallet.connectStellarWallet');
+    if (buttonLabel === 'Connect Wallet') return t('wallet.connectWallet');
+    if (buttonLabel === 'Enter amount') return t('swap.enterAmount');
+    if (buttonLabel === 'Pair not available') return t('swap.pairNotAvailable');
+    if (buttonLabel === 'Not available on testnet') return t('swap.notAvailableTestnet');
+    return buttonLabel;
+  }, [buttonLabel, t]);
+
   return (
     <PageLayout
-      title={swapTab === 'cctp' ? 'Circle CCTP Bridge' : 'Token Swap'}
-      subtitle={swapTab === 'cctp' ? 'Native Cross-Chain USDC (EVM ↔ Stellar)' : 'Swap & Bridge'}
+      title={swapTab === 'cctp' ? t('swap.cctpTitle') : t('swap.title')}
+      subtitle={swapTab === 'cctp' ? t('swap.cctpSubtitle') : t('swap.subtitle')}
       onBack={onClose}
       showBackButton={!!onClose}
       maxWidth="lg"
@@ -1147,7 +1159,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
             swapTab === 'swap' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'
           }`}
         >
-          Swap &amp; Bridge
+          {t('swap.subtitle')}
         </button>
         <button
           type="button"
@@ -1289,14 +1301,14 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
             <div className="flex justify-between items-center mb-4 sm:mb-6">
               <label className="text-xs font-black uppercase tracking-[0.15em] text-muted opacity-90">
-                You Pay
+                {t('swap.youPay')}
               </label>
               {isSellWalletConnected && (
                 <button
                   onClick={handleMaxAmount}
                   className="text-[10px] font-black text-brand hover:scale-110 active:scale-95 transition-all px-3 py-1 bg-brand/10 border border-brand/20 rounded-full"
                 >
-                  MAX
+                  {t('swap.max')}
                 </button>
               )}
             </div>
@@ -1423,7 +1435,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
               <div className="flex items-center gap-1.5 sm:gap-2 text-muted">
                 {!isSellWalletConnected ? (
                   <span className="text-muted text-[10px] sm:text-[11px] font-medium">
-                    Connect wallet to see balance
+                    {t('swap.connectForBalance')}
                   </span>
                 ) : (
                   <>
@@ -1434,7 +1446,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                     >
                       <RefreshCw size={12} />
                     </button>
-                    <span>Balance:</span>
+                    <span>{t('swap.balance')}</span>
                     <span className="text-primary font-black">
                       {isRefreshing || (selectedSellAsset as any)?.balance === undefined ? (
                         <span className="inline-block w-14 h-3.5 bg-brand/30 animate-pulse rounded-full align-middle ml-1" />
@@ -1454,8 +1466,8 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
               {isInsufficientBalance && (
                 <span className="text-red-500 bg-red-500/10 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full font-black flex items-center gap-1 sm:gap-1.5 text-[9px] sm:text-[11px] transition-all">
                   <span className="filter drop-shadow-[0_0_2px_rgba(239,68,68,0.5)]">☹️</span>
-                  <span className="hidden xs:inline">Insufficient Balance</span>
-                  <span className="xs:hidden">Insufficient</span>
+                  <span className="hidden xs:inline">{t('swap.insufficientBalance')}</span>
+                  <span className="xs:hidden">{t('swap.insufficient')}</span>
                 </span>
               )}
             </div>
@@ -1480,7 +1492,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
           <div className="bg-tertiary rounded-2xl  p-4 py-6 lg:p-6 shadow-sm relative overflow-hidden flex flex-col border border-divider/50 w-full max-w-full">
             <div className="flex justify-between items-center mb-4 sm:mb-6">
               <label className="text-xs font-black uppercase tracking-[0.15em] text-muted opacity-90">
-                You Receive
+                {t('swap.youReceive')}
               </label>
             </div>
 
@@ -1669,10 +1681,10 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                         <div className="flex items-center justify-between py-3 border-b border-white/5">
                           <div className="flex flex-col">
                             <span className="text-[11px] font-black uppercase tracking-widest text-[#00E08B]">
-                              Best Rate Available
+                              {t('swap.bestRate')}
                             </span>
                             <span className="text-[10px] text-muted mt-0.5 font-medium">
-                              Route via NEAR Intents
+                              {t('swap.routeNear')}
                             </span>
                           </div>
 
@@ -1767,7 +1779,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                       )}
                       <div className="flex items-center justify-between py-2 border-b border-white/5">
                         <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                          Rate
+                          {t('swap.rate')}
                         </span>
                         <span className="text-[11px] font-black text-primary truncate ml-2 flex-1 w-0 text-right min-w-0">
                           1 {sellAssetSymbol} ≈ {portfolioUtils.formatBalance(conversionRate)}{' '}
@@ -1782,7 +1794,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                             {/* Route */}
                             <div className="flex items-center justify-between py-2 border-b border-white/5">
                               <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                Route
+                                {t('swap.route')}
                               </span>
                               <div className="flex items-center gap-1.5">
                                 <span className="text-[11px] font-black text-primary">
@@ -1791,8 +1803,8 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                                 {currentQuote.data?.path?.hops && (
                                   <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-white/5 text-muted border border-white/10">
                                     {currentQuote.data.path.hops === 1
-                                      ? 'Direct'
-                                      : `${currentQuote.data.path.hops} hops`}
+                                      ? t('swap.direct')
+                                      : t('swap.hops', { count: currentQuote.data.path.hops })}
                                   </span>
                                 )}
                               </div>
@@ -1801,7 +1813,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                             {/* Price Impact */}
                             <div className="flex items-center justify-between py-2 border-b border-white/5">
                               <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                Price Impact
+                                {t('swap.priceImpact')}
                               </span>
                               <span
                                 className={`text-[11px] font-black ${
@@ -1831,7 +1843,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                             {/* Max Slippage */}
                             <div className="flex items-center justify-between py-2 border-b border-white/5">
                               <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                Max Slippage
+                                {t('swap.maxSlippage')}
                               </span>
                               <button
                                 onClick={() => setIsSettingsOpen(true)}
@@ -1840,7 +1852,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                               >
                                 <span className="text-[11px] font-black text-primary">
                                   {isDynamicSlippage
-                                    ? `Auto (${userSlippageTolerance}%)`
+                                    ? t('swap.autoSlippage', { pct: userSlippageTolerance })
                                     : `${userSlippageTolerance}%`}
                                 </span>
                                 <Settings
@@ -1853,7 +1865,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                             {/* Network Fee */}
                             <div className="flex items-center justify-between py-2 border-b border-white/5">
                               <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                Network Fee
+                                {t('swap.networkFee')}
                               </span>
                               <span className="text-[11px] font-black text-primary">
                                 ~0.00001 XLM
@@ -1868,7 +1880,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                           <>
                             <div className="flex items-center justify-between py-2 border-b border-white/5">
                               <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                Max Slippage
+                                {t('swap.maxSlippage')}
                               </span>
                               <button
                                 onClick={() => setIsSettingsOpen(true)}
@@ -1879,9 +1891,9 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                                   className={`text-[11px] font-black ${isGasless && showFusionScreen ? 'text-green-500' : 'text-primary'}`}
                                 >
                                   {isGasless && showFusionScreen
-                                    ? 'None'
+                                    ? t('swap.none')
                                     : isDynamicSlippage
-                                      ? `Auto (${userSlippageTolerance}%)`
+                                      ? t('swap.autoSlippage', { pct: userSlippageTolerance })
                                       : `${userSlippageTolerance}%`}
                                 </span>
                                 <Settings
@@ -1895,7 +1907,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                               <>
                                 <div className="flex items-center justify-between py-2 border-b border-white/5">
                                   <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                    Network Fee
+                                    {t('swap.networkFee')}
                                   </span>
                                   {isGasless && showFusionScreen ? (
                                     <div className="flex items-center gap-2">
@@ -1907,7 +1919,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                                           </span>
                                         )}
                                       <span className="text-[11px] font-black text-green-500">
-                                        Free
+                                        {t('swap.free')}
                                       </span>
                                     </div>
                                   ) : (
@@ -1923,7 +1935,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                                 {isSameChainEvm && (
                                   <div className="flex items-center justify-between py-2 border-b border-white/5">
                                     <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                      Gasless Swap
+                                      {t('swap.gaslessSwap')}
                                     </span>
                                     <button
                                       onClick={() => setIsGasless(!isGasless)}
@@ -1959,7 +1971,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                                 <>
                                   <div className="flex items-center justify-between py-2 border-b border-white/5">
                                     <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                      Price Impact
+                                      {t('swap.priceImpact')}
                                     </span>
                                     <span
                                       className={`text-[11px] font-black ${q.priceImpactPercent > 2 ? 'text-orange-500' : 'text-primary'}`}
@@ -1974,7 +1986,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
                                   <div className="flex items-center justify-between py-2 border-b border-white/5">
                                     <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                      Protocol Fee
+                                      {t('swap.protocolFee')}
                                     </span>
                                     <span className="text-[11px] font-black text-primary">
                                       {q.fee?.bps ? `${(q.fee.bps / 100).toFixed(2)}%` : '0.30%'}
@@ -1983,7 +1995,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
                                   <div className="flex items-center justify-between py-2 border-b border-white/5">
                                     <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                      Estimated Fee
+                                      {t('swap.estimatedFee')}
                                     </span>
                                     <span className="text-[11px] font-black text-primary">
                                       {(() => {
@@ -2140,7 +2152,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                       )}
                       <div className="flex items-center justify-between py-2">
                         <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                          Min. Received
+                          {t('swap.minReceived')}
                         </span>
                         <span className="text-[12px] font-black text-brand truncate ml-2 flex-1 w-0 text-right min-w-0">
                           {portfolioUtils.formatBalance(minimumReceived)} {buyAssetSymbol}
@@ -2171,12 +2183,11 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-semibold text-yellow-700 dark:text-yellow-300">
-                      High Price Impact
+                      {t('swap.highPriceImpact')}
                     </p>
 
                     <p className="mt-1 text-xs text-yellow-700/80 dark:text-yellow-200/80">
-                      This trade may execute at a significantly different price due to low
-                      liquidity. Price impact is greater than 5%.
+                      {t('swap.highPriceImpactDesc')}
                     </p>
                   </div>
                 </div>
@@ -2291,7 +2302,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
               </div>
             )}
             <ActionGuard
-              title="Connect Wallet"
+              title={t('wallet.connectWallet')}
               requiredWallets={requiredWallets}
               disabled={rwa.isActive ? rwa.submitting : isLoadingExecution}
             >
@@ -2299,13 +2310,13 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                 label={
                   rwa.isActive && !isWrongChain
                     ? rwa.submitting
-                      ? 'Submitting Order…'
+                      ? t('swap.submittingOrder')
                       : isInsufficientBalance
-                        ? `Insufficient ${sellAssetSymbol}`
-                        : `${rwa.side === 'buy' ? 'Buy' : 'Sell'} ${rwa.activeAsset?.symbol}`
-                    : buttonLabel
+                        ? `${t('swap.insufficient')} ${sellAssetSymbol}`
+                        : `${rwa.side === 'buy' ? t('dashboard.buy') : 'Sell'} ${rwa.activeAsset?.symbol}`
+                    : displayButtonLabel
                 }
-                loadingLabel={rwa.isActive ? 'Submitting Order…' : executionLoadingLabel}
+                loadingLabel={rwa.isActive ? t('swap.submittingOrder') : executionLoadingLabel}
                 isLoading={rwa.isActive ? rwa.submitting : isLoadingExecution}
                 isDisabled={
                   rwa.isActive && !isWrongChain

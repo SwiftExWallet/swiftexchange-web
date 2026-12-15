@@ -4,9 +4,19 @@ import type { AlchemyBuyOrderRequest, AlchemyBuyOrderResponse } from '../types/a
 export const createAlchemyBuyOrder = async (orderData: AlchemyBuyOrderRequest): Promise<any> => {
   try {
     const response = await fetchApiResponseFromServer<AlchemyBuyOrderResponse>(
-      '/alchemy/create-buy-order',
+      '/on-off-ramp/order',
       'POST',
-      orderData
+      {
+        provider: 'alchemy',
+        side: 'buy',
+        amount: orderData.amount,
+        fiatCurrency: orderData.fiatCurrency,
+        cryptoCurrency: orderData.cryptoCurrency,
+        address: orderData.address,
+        network: orderData.network,
+        payWayCode: orderData.payWayCode,
+        ...(orderData.memo ? { memo: orderData.memo } : {}),
+      }
     );
 
     if (!response.data) {

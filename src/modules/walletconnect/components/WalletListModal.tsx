@@ -1,5 +1,6 @@
 import { ArrowLeft, Check, ShieldCheck, Sparkles, Wallet, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { ROUTES } from '../../../constants/routes';
 import router from '../../../routes';
@@ -15,6 +16,7 @@ const WALLETCONNECT_ICON =
   'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRWu9CeO85RIMN2ixs9U_6YhnatWBxtCzn6L_e7QRO_CiEV1SB0LGbSXJijfHYt0N46slY&usqp=CAU';
 
 export const WalletListModal: React.FC = () => {
+  const { t } = useTranslation('trading');
   const {
     connectedWallets,
     isModalOpen,
@@ -888,10 +890,10 @@ export const WalletListModal: React.FC = () => {
                 className="text-base font-bold tracking-tight"
               >
                 {viewMode === 'onboarding'
-                  ? 'Account Setup'
+                  ? t('wallet.accountSetup')
                   : anyConnected
-                    ? 'Connected Wallets'
-                    : 'Connect Wallet'}
+                    ? t('wallet.connectedWallets')
+                    : t('wallet.connectWallet')}
               </h2>
             </div>
           </div>
@@ -933,14 +935,14 @@ export const WalletListModal: React.FC = () => {
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
-                          EVM Wallet
+                          {t('wallet.evmWallet')}
                         </span>
                         {!isSetupDone && (
                           <button
                             onClick={() => setViewMode('onboarding')}
                             className="text-[11px] font-semibold text-amber-400 hover:underline"
                           >
-                            Complete Setup →
+                            {t('wallet.completeSetup')}
                           </button>
                         )}
                       </div>
@@ -951,7 +953,7 @@ export const WalletListModal: React.FC = () => {
                   {stellarConnected && (
                     <div className="space-y-2">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
-                        Stellar Wallet
+                        {t('wallet.stellarWallet')}
                       </span>
                       {renderConnectedCard('stellar')}
                     </div>
@@ -973,14 +975,14 @@ export const WalletListModal: React.FC = () => {
                       >
                         <div className="flex items-center justify-between">
                           <h3 className="text-xs font-bold uppercase tracking-wider text-blue-300">
-                            Unified Multi-Chain
+                            {t('wallet.unifiedMultiChain')}
                           </h3>
                           <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/40 uppercase tracking-wider shadow-[0_0_10px_rgba(59,130,246,0.3)]">
-                            Recommended
+                            {t('wallet.recommended')}
                           </span>
                         </div>
                         <p style={{ color: 'var(--color-text-muted)' }} className="text-xs">
-                          Connect EVM & Stellar simultaneously in a single session
+                          {t('wallet.unifiedDesc')}
                         </p>
 
                         <div className="grid grid-cols-2 gap-2.5 pt-0.5">
@@ -1016,10 +1018,10 @@ export const WalletListModal: React.FC = () => {
                           style={{ color: 'var(--color-text-primary)' }}
                           className="text-xs font-bold uppercase tracking-wider"
                         >
-                          EVM Wallets
+                          {t('wallet.evmWallets')}
                         </h3>
                         <p style={{ color: 'var(--color-text-muted)' }} className="text-xs mt-0.5">
-                          MetaMask, Trust, Rainbow, or browser extension
+                          {t('wallet.evmWalletsDesc')}
                         </p>
                       </div>
                       {renderWalletGrid(dynamicEvmWallets, isAnyActionInProgress)}
@@ -1034,18 +1036,20 @@ export const WalletListModal: React.FC = () => {
                             style={{ color: 'var(--color-text-primary)' }}
                             className="text-xs font-bold uppercase tracking-wider"
                           >
-                            {evmConnected ? 'Add Stellar Wallet' : 'Stellar Wallets'}
+                            {evmConnected
+                              ? t('wallet.addStellarWallet')
+                              : t('wallet.stellarWallets')}
                           </h3>
                           <p
                             style={{ color: 'var(--color-text-muted)' }}
                             className="text-xs mt-0.5"
                           >
-                            Freighter, LOBSTR, SwiftEx for Stellar network
+                            {t('wallet.stellarWalletsDesc')}
                           </p>
                         </div>
                         {evmConnected && (
                           <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                            Multi-Chain
+                            {t('wallet.multiChain')}
                           </span>
                         )}
                       </div>
@@ -1062,7 +1066,7 @@ export const WalletListModal: React.FC = () => {
                     style={{ background: 'var(--color-brand-primary)', color: '#fff' }}
                     className="w-full py-3 px-4 rounded-xl text-sm font-semibold hover:opacity-90 transition-opacity flex items-center justify-center gap-2 shadow-md"
                   >
-                    Start Trading
+                    {t('wallet.startTrading')}
                   </button>
                 </div>
               )}

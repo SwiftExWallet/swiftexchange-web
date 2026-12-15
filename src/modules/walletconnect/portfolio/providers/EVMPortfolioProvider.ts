@@ -202,14 +202,10 @@ export class EVMPortfolioProvider implements IPortfolioProvider {
       const resData = (response.data as any)?.data || response.data;
       const backendTokens: BackendToken[] = Array.isArray(resData?.tokens) ? resData.tokens : [];
 
-      // If backend is still indexing this address, schedule a background update
+      // If backend is still indexing this address, notify caller to schedule a background update
       const isSyncing = resData?.syncStatus === 'syncing' || resData?.syncStatus === 'pending';
-      if (isSyncing && typeof window !== 'undefined') {
-        setTimeout(() => {
-          void import('../../store/portfolioStore').then(m => {
-            m.usePortfolioStore.getState().fetchAssets(connectedWallets, network, true);
-          });
-        }, 2500);
+      if (isSyncing) {
+        params.onSyncPending?.();
       }
 
       if (backendTokens.length === 0) {

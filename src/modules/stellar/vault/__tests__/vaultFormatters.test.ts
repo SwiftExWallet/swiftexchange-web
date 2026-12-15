@@ -6,6 +6,7 @@ import {
   copyTextToClipboard,
   formatCompactNumber,
   formatCurrency,
+  formatMaxTokenUnits,
   formatPreciseUnits,
   formatTokenUnits,
   parseTokenUnits,
@@ -28,6 +29,10 @@ describe('vaultFormatters', () => {
     expect(formatTokenUnits(123456789n, 7)).toBe('12.34');
     expect(formatPreciseUnits(0n, 7, 4)).toBe('0.0000');
     expect(formatPreciseUnits(123456789n, 7, 4)).toBe('12.3456');
+    expect(formatMaxTokenUnits(0n, 7)).toBe('0.00');
+    expect(formatMaxTokenUnits(500_000_000n, 7)).toBe('50.00');
+    expect(formatMaxTokenUnits(2_499_123n, 7)).toBe('0.2499123');
+    expect(formatMaxTokenUnits(12_500_000n, 7)).toBe('1.25');
   });
 
   it('converts stroops to number safely', () => {

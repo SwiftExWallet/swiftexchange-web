@@ -14,6 +14,7 @@ import {
   Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { useAssetSelectorModal } from '../../../../commonfeature/components/useAssetSelectorModal';
 import { WalletType } from '../../../../walletconnect/constants/Wallet';
@@ -21,6 +22,7 @@ import { useWalletAssets } from '../../../../walletconnect/hooks/useWalletAssets
 import { useWalletConnect } from '../../../../walletconnect/hooks/useWalletConnect';
 import { portfolioUtils } from '../../../../walletconnect/utils/portfolioUtils';
 import { useEvmToStellarCctp } from '../hooks/useEvmToStellarCctp';
+import { CctpManualClaimPanel } from './CctpManualClaimPanel';
 
 const STELLAR_LOGO =
   'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/stellar/info/logo.png';
@@ -33,6 +35,7 @@ interface CctpBridgeComponentProps {
 }
 
 export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ currentNetwork }) => {
+  const { t } = useTranslation('trading');
   const { connectedWallets, getProvider, openModal } = useWalletConnect();
   const { openAssetSelector } = useAssetSelectorModal();
   const evmWallet = connectedWallets[WalletType.EVM];
@@ -51,6 +54,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
   const [manualHash, setManualHash] = useState('');
   const [showManualInput, setShowManualInput] = useState(false);
   const [manualSubmitting, setManualSubmitting] = useState(false);
+  const [showClaimPanel, setShowClaimPanel] = useState(false);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const [isRefreshingBalance, setIsRefreshingBalance] = useState(false);
   const hasFetchedRef = useRef(false);
@@ -663,7 +667,21 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
         </div>
       )}
 
-      {!transfer ? (
+      {!transfer && showClaimPanel ? (
+        <CctpManualClaimPanel
+          currentNetwork={currentNetwork}
+          supportedEvmChains={supportedEvmChains}
+          defaultSourceChainId={selectedChainId}
+          recovery={recovery}
+          claimableBurns={claimableBurns}
+          isScanningBurns={isScanningBurns}
+          onBack={() => setShowClaimPanel(false)}
+          onLookup={checkClaimStatus}
+          onClaim={executeManualClaim}
+          onReattest={reattestAndCheck}
+          onRefreshBurns={scanUnclaimedBurns}
+        />
+      ) : !transfer ? (
         <div className="space-y-0 relative">
           {/* Pay Card - Monolithic Native Swap Style */}
           <div className="bg-tertiary rounded-2xl p-4 py-6 lg:p-6 shadow-sm relative overflow-hidden flex flex-col border border-divider/50 w-full max-w-full">
@@ -818,7 +836,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                           onClick={() => openModal?.()}
                           className="text-brand hover:underline font-bold ml-1"
                         >
-                          (Connect Stellar)
+                          ({t('cctp.connectStellar')})
                         </button>
                       )}
                 </div>
@@ -843,11 +861,13 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                   )}
                   {hasLowGas && (
                     <span className="text-red-400 text-[9px] font-bold bg-red-500/10 border border-red-500/20 px-1.5 py-0.5 rounded-full">
-                      Low Gas
+                      {t('cctp.lowGas')}
                     </span>
                   )}
                 </div>
-                <span className="text-[9px] text-muted/60 font-semibold">Needed for tx fees</span>
+                <span className="text-[9px] text-muted/60 font-semibold">
+                  {t('cctp.neededForTxFees')}
+                </span>
               </div>
             </div>
           </div>
@@ -1009,7 +1029,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                         onClick={() => openModal?.()}
                         className="text-brand hover:underline font-bold ml-1"
                       >
-                        (Connect Stellar)
+                        ({t('cctp.connectStellar')})
                       </button>
                     )}
               </div>
@@ -1020,7 +1040,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
             <div className="pt-4 sm:pt-5 mt-4 sm:mt-5 border-t border-dotted border-white/10 space-y-1">
               <div className="flex items-center justify-between py-2 border-b border-white/5">
                 <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                  Provider
+                  {t('cctp.provider')}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <img src={USDC_LOGO} className="w-4 h-4 rounded-full" alt="Circle Iris CCTP" />
@@ -1030,7 +1050,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
 
               <div className="flex items-center justify-between py-2 border-b border-white/5">
                 <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                  Route
+                  {t('swap.route')}
                 </span>
                 <span className="text-[11px] font-bold text-primary">
                   {isEvmSource
@@ -1644,22 +1664,31 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
       )}
 
       {/* Auto-Discovered Unclaimed Burns (compact fintech card, only when unclaimed burns exist) */}
-      {status === 'IDLE' && claimableBurns.length > 0 && (
+      {status === 'IDLE' && !showClaimPanel && claimableBurns.length > 0 && (
         <div className="rounded-xl bg-secondary/70 border border-divider/50 p-3 space-y-2">
           <div className="flex items-center justify-between px-0.5">
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
               <span>Pending Claim ({claimableBurns.length})</span>
             </div>
-            <button
-              type="button"
-              disabled={isScanningBurns}
-              onClick={() => void scanUnclaimedBurns()}
-              title="Refresh"
-              className="text-muted hover:text-primary transition-colors p-0.5"
-            >
-              <RefreshCw size={11} className={isScanningBurns ? 'animate-spin' : ''} />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowClaimPanel(true)}
+                className="text-[11px] font-medium text-brand hover:underline"
+              >
+                Manual / Copy Proof
+              </button>
+              <button
+                type="button"
+                disabled={isScanningBurns}
+                onClick={() => void scanUnclaimedBurns()}
+                title="Refresh"
+                className="text-muted hover:text-primary transition-colors p-0.5"
+              >
+                <RefreshCw size={11} className={isScanningBurns ? 'animate-spin' : ''} />
+              </button>
+            </div>
           </div>
 
           <div className="space-y-1.5">
@@ -1725,6 +1754,22 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
               </div>
             ))}
           </div>
+        </div>
+      )}
+      {!transfer && !showClaimPanel && (
+        <div className="flex justify-end px-1">
+          <button
+            type="button"
+            onClick={() => setShowClaimPanel(true)}
+            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted hover:text-primary transition-colors"
+          >
+            <span>Pending Claims / Manual Mint</span>
+            {claimableBurns.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-semibold">
+                {claimableBurns.length}
+              </span>
+            )}
+          </button>
         </div>
       )}
     </div>

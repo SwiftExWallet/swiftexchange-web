@@ -1,5 +1,6 @@
 import { ArrowUpDown, Check, ChevronDown, Plus } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import BigNumber from 'bignumber.js';
 
@@ -40,6 +41,7 @@ export const OrderForm: React.FC<OrderFormProps> = ({
   onOpenLeverageModal,
   onOpenDepositModal,
 }) => {
+  const { t } = useTranslation('trading');
   const store = useOrderEntryStore();
   const currentNetwork = useExchangeManager(state => state.currentNetwork);
   const currentExchange = useExchangeManager(state => state.currentExchange);
@@ -883,7 +885,7 @@ export const OrderForm: React.FC<OrderFormProps> = ({
                     className="rounded border-color bg-tertiary text-brand focus:ring-0 cursor-pointer"
                   />
                   <span className="group-hover:text-primary transition-colors text-[12px]">
-                    Reduce-Only
+                    {t('perps.reduceOnly')}
                   </span>
                 </label>
               )}
@@ -968,13 +970,13 @@ export const OrderForm: React.FC<OrderFormProps> = ({
       <div className="grid grid-cols-2 gap-2 text-[11px] pt-1 text-secondary">
         <div className="space-y-1">
           <div className="flex justify-between items-center">
-            <span>Margin</span>
+            <span>{t('perps.margin')}</span>
             <span className="text-primary font-medium font-mono">
               {orderCost > 0 ? orderCost.toFixed(2) : '0.00'}
             </span>
           </div>
           <div className="flex justify-between items-center">
-            <span>Max</span>
+            <span>{t('perps.max')}</span>
             <span className="text-primary font-medium font-mono truncate ml-1">
               {maxPossibleSize > 0
                 ? `${safeFormatNumber(maxPossibleSize, 2, store.sizeAsset === 'quote' ? 2 : baseDecimals)} ${currentCurrency}`
@@ -982,7 +984,7 @@ export const OrderForm: React.FC<OrderFormProps> = ({
             </span>
           </div>
           <div className="flex justify-between items-center">
-            <span>Est. Liq</span>
+            <span>{t('perps.estLiq')}</span>
             <span className="text-success font-medium font-mono">
               {estimatedIsolatedLiqPrice.long && estimatedIsolatedLiqPrice.long > 0
                 ? `$${safeFormatNumber(estimatedIsolatedLiqPrice.long, 2, 2)}`
@@ -993,13 +995,13 @@ export const OrderForm: React.FC<OrderFormProps> = ({
 
         <div className="space-y-1">
           <div className="flex justify-between items-center">
-            <span>Margin</span>
+            <span>{t('perps.margin')}</span>
             <span className="text-primary font-medium font-mono">
               {orderCost > 0 ? orderCost.toFixed(2) : '0.00'}
             </span>
           </div>
           <div className="flex justify-between items-center">
-            <span>Max</span>
+            <span>{t('perps.max')}</span>
             <span className="text-primary font-medium font-mono truncate ml-1">
               {maxPossibleSize > 0
                 ? `${safeFormatNumber(maxPossibleSize, 2, store.sizeAsset === 'quote' ? 2 : baseDecimals)} ${currentCurrency}`
@@ -1007,7 +1009,7 @@ export const OrderForm: React.FC<OrderFormProps> = ({
             </span>
           </div>
           <div className="flex justify-between items-center">
-            <span>Est. Liq</span>
+            <span>{t('perps.estLiq')}</span>
             <span className="text-danger font-medium font-mono">
               {estimatedIsolatedLiqPrice.short && estimatedIsolatedLiqPrice.short > 0
                 ? `$${safeFormatNumber(estimatedIsolatedLiqPrice.short, 2, 2)}`

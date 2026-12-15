@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { FC, JSX } from 'react';
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { ROUTES } from '../../constants/routes';
@@ -39,6 +40,7 @@ interface NavSection {
 }
 
 const Sidebar: FC = () => {
+  const { t } = useTranslation('common');
   const [isOpen, setIsOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
@@ -82,17 +84,17 @@ const Sidebar: FC = () => {
       items: [
         {
           href: ROUTES.DASHBOARD,
-          label: 'Dashboard',
+          label: t('nav.dashboard'),
           icon: <LayoutDashboard className="w-[17px] h-[17px]" />,
         },
         {
           href: ROUTES.SEND,
-          label: 'Send',
+          label: t('nav.send'),
           icon: <SendHorizontal className="w-[17px] h-[17px]" />,
         },
         {
           href: ROUTES.RECEIVE,
-          label: 'Receive',
+          label: t('nav.receive'),
           icon: <QrCode className="w-[17px] h-[17px]" />,
         },
       ],
@@ -101,24 +103,24 @@ const Sidebar: FC = () => {
       items: [
         {
           href: ROUTES.TRADING_EVM_SWAP,
-          label: 'Swap',
+          label: t('nav.swap'),
           icon: <Repeat2 className="w-[17px] h-[17px]" />,
         },
         {
           href: ROUTES.TRADING_STELLAR,
-          label: 'Spot',
+          label: t('nav.spot'),
           icon: <CandlestickChart className="w-[17px] h-[17px]" />,
         },
         {
           href: ROUTES.TRADING_PERPS,
-          label: 'Perps',
+          label: t('nav.perps'),
           icon: <InfinityIcon className="w-[17px] h-[17px]" />,
           isRestricted: isDydxRestricted,
           isHot: true,
         },
         {
           href: ROUTES.EARN,
-          label: 'Earn',
+          label: t('nav.earn'),
           icon: <Coins className="w-[17px] h-[17px]" />,
           emoji: '💵',
         },
@@ -128,23 +130,23 @@ const Sidebar: FC = () => {
       items: [
         {
           href: ROUTES.MARKETS,
-          label: 'Markets',
+          label: t('nav.markets'),
           icon: <BarChart2 className="w-[17px] h-[17px]" />,
           queryParam: '?view=markets',
         },
         {
           href: ROUTES.TRANSACTIONS,
-          label: 'History',
+          label: t('nav.history'),
           icon: <History className="w-[17px] h-[17px]" />,
         },
         {
           href: ROUTES.TRADING_EVM_FIAT,
-          label: 'Fiat',
+          label: t('nav.fiat'),
           icon: <Landmark className="w-[17px] h-[17px]" />,
         },
         {
           href: ROUTES.PORTFOLIO,
-          label: 'Portfolio',
+          label: t('nav.portfolio'),
           icon: <PieChart className="w-[17px] h-[17px]" />,
         },
       ],

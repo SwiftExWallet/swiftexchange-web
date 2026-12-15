@@ -1,5 +1,6 @@
 import { ArrowLeftRight, BookOpen, Gift, Wallet } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { StellarActivationBanner } from '../../../walletconnect/components/StellarActivationBanner';
@@ -15,6 +16,7 @@ const OrderBookSwapUI = lazy(() => import('../orderbook/OrderBookSwapUI'));
 const AssetManager = lazy(() => import('../stellarassets/AssetManager'));
 
 const StellarTradeScreen = () => {
+  const { t } = useTranslation('trading');
   const navigate = useNavigate();
   const location = useLocation();
   const { connectedWallets } = useWalletConnect();
@@ -104,7 +106,7 @@ const StellarTradeScreen = () => {
               : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)]/70'
           }`}
         >
-          AMM Swap
+          {t('spot.ammSwap')}
         </button>
         <button
           onClick={() => setActiveTab('orderbook')}
@@ -114,7 +116,7 @@ const StellarTradeScreen = () => {
               : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)]/70'
           }`}
         >
-          Order Book
+          {t('spot.orderBook')}
         </button>
 
         <button
@@ -125,7 +127,7 @@ const StellarTradeScreen = () => {
               : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)]/70'
           }`}
         >
-          Assets
+          {t('spot.assets')}
         </button>
         {stellarWallet?.address && (
           <button

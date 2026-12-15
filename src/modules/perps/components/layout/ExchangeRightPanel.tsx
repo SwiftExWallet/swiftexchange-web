@@ -1,5 +1,6 @@
 import { ExternalLink, HelpCircle, Sparkles } from 'lucide-react';
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import BigNumber from 'bignumber.js';
 
@@ -382,6 +383,7 @@ export const ExchangeOrderFormPanel: React.FC = () => {
 };
 
 export const ExchangeAccountPanel: React.FC = () => {
+  const { t } = useTranslation('trading');
   const asterAgent = useAsterAgent();
   const hyperliquidAgent = useHyperliquidAgent();
   const currentExchange = useExchangeManager(s => s.currentExchange);
@@ -452,14 +454,14 @@ export const ExchangeAccountPanel: React.FC = () => {
             onClick={() => handleOpenAccount('deposit')}
             className="flex-1 bg-brand hover:bg-brand-hover text-white py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer text-center shadow-xs"
           >
-            Deposit
+            {t('perps.deposit')}
           </button>
           <button
             type="button"
             onClick={() => handleOpenAccount('withdraw')}
             className="flex-1 bg-tertiary hover:bg-hover border border-color text-secondary hover:text-primary py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer text-center"
           >
-            Withdraw
+            {t('perps.withdraw')}
           </button>
         </div>
 
@@ -492,9 +494,11 @@ export const ExchangeAccountPanel: React.FC = () => {
 
         {/* Account Equity Section */}
         <div className="space-y-1">
-          <h4 className="text-[11px] font-medium text-primary mb-0.5">Account Equity</h4>
+          <h4 className="text-[11px] font-medium text-primary mb-0.5">
+            {t('perps.accountEquity')}
+          </h4>
           <div className="flex justify-between items-center text-[11px] text-secondary">
-            <span>Spot Total Value</span>
+            <span>{t('perps.spotTotalValue')}</span>
             {isLoadingBalance ? (
               <div className="h-3 w-16 bg-gradient-to-r from-tertiary via-hover to-tertiary bg-[length:200%_100%] animate-pulse rounded" />
             ) : (
@@ -504,7 +508,7 @@ export const ExchangeAccountPanel: React.FC = () => {
             )}
           </div>
           <div className="flex justify-between items-center text-[11px] text-secondary">
-            <span>Perp Total Value</span>
+            <span>{t('perps.perpTotalValue')}</span>
             {isLoadingBalance ? (
               <div className="h-3 w-16 bg-gradient-to-r from-tertiary via-hover to-tertiary bg-[length:200%_100%] animate-pulse rounded" />
             ) : (

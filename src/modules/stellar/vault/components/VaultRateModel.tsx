@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { InterestRateModelData } from '../types/vault.types';
 
@@ -19,6 +20,7 @@ export const VaultRateModel: React.FC<VaultRateModelProps> = ({
   targetUtil = 80.0,
   maxUtil = 90.0,
 }) => {
+  const { t } = useTranslation('trading');
   const currentUtil = data?.currentUtilization ?? utilizationPercent;
   const targetU = data?.targetUtilization ?? targetUtil;
   const maxU = data?.maxUtilization ?? maxUtil;
@@ -201,7 +203,7 @@ export const VaultRateModel: React.FC<VaultRateModelProps> = ({
 
       <div className="grid grid-cols-2 divide-x divide-(--color-border) bg-(--color-bg-tertiary)/20">
         <div className="p-4 sm:px-6">
-          <div className="text-[11px] text-(--color-text-secondary)">Current Util</div>
+          <div className="text-[11px] text-(--color-text-secondary)">{t('earn.currentUtil')}</div>
           <div className="text-sm font-bold text-brand-primary font-mono mt-0.5">
             {clampUtil.toFixed(2)}%
           </div>
@@ -209,13 +211,13 @@ export const VaultRateModel: React.FC<VaultRateModelProps> = ({
 
         <div className="p-4 sm:px-6 flex items-center justify-between">
           <div>
-            <div className="text-[11px] text-(--color-text-secondary)">Target Util</div>
+            <div className="text-[11px] text-(--color-text-secondary)">{t('earn.targetUtil')}</div>
             <div className="text-sm font-bold text-(--color-text-primary) font-mono mt-0.5">
               {targetU.toFixed(2)}%
             </div>
           </div>
           <div className="text-right">
-            <div className="text-[10px] text-(--color-text-muted)">Max Util</div>
+            <div className="text-[10px] text-(--color-text-muted)">{t('earn.maxUtil')}</div>
             <div className="text-xs font-mono font-bold text-(--color-text-secondary)">
               {maxU.toFixed(2)}%
             </div>

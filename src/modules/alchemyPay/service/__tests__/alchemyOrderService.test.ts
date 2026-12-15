@@ -98,11 +98,17 @@ describe('alchemyOrderService (Buy & Sell)', () => {
 
       const result = await createAlchemyBuyOrder(validBuyOrder);
 
-      expect(fetchApiResponseFromServer).toHaveBeenCalledWith(
-        '/alchemy/create-buy-order',
-        'POST',
-        validBuyOrder
-      );
+      expect(fetchApiResponseFromServer).toHaveBeenCalledWith('/on-off-ramp/order', 'POST', {
+        provider: 'alchemy',
+        side: 'buy',
+        amount: validBuyOrder.amount,
+        fiatCurrency: validBuyOrder.fiatCurrency,
+        cryptoCurrency: validBuyOrder.cryptoCurrency,
+        address: validBuyOrder.address,
+        network: validBuyOrder.network,
+        payWayCode: validBuyOrder.payWayCode,
+        ...(validBuyOrder.memo ? { memo: validBuyOrder.memo } : {}),
+      });
       expect(result).toEqual(mockResponse.data);
     });
 
@@ -174,11 +180,15 @@ describe('alchemyOrderService (Buy & Sell)', () => {
 
       const result = await createAlchemySellOrder(validSellOrder);
 
-      expect(fetchApiResponseFromServer).toHaveBeenCalledWith(
-        '/alchemy/create-sell-order',
-        'POST',
-        validSellOrder
-      );
+      expect(fetchApiResponseFromServer).toHaveBeenCalledWith('/on-off-ramp/order', 'POST', {
+        provider: 'alchemy',
+        side: 'sell',
+        crypto: validSellOrder.crypto,
+        network: validSellOrder.network,
+        cryptoAmount: validSellOrder.cryptoAmount,
+        fiat: validSellOrder.fiat,
+        country: validSellOrder.country,
+      });
       expect(result).toEqual(mockResponse.data);
     });
 

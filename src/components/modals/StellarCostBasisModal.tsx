@@ -1,5 +1,6 @@
 import { Download, RefreshCw, Sliders, X as XIcon } from 'lucide-react';
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { portfolioUtils } from '@/modules/walletconnect/utils/portfolioUtils';
 
@@ -28,6 +29,7 @@ export const StellarCostBasisModal: React.FC<StellarCostBasisModalProps> = ({
   handleExportReport,
   isExporting,
 }) => {
+  const { t } = useTranslation('portfolio');
   if (!isOpen) return null;
 
   return (
@@ -48,11 +50,10 @@ export const StellarCostBasisModal: React.FC<StellarCostBasisModalProps> = ({
             </div>
             <div>
               <h3 className="text-lg font-black text-(--color-text-primary) tracking-tight">
-                Adjust Cost Basis
+                {t('costBasisModal.title')}
               </h3>
               <p className="text-xs text-(--color-text-secondary) mt-0.5">
-                Specify opening amounts and cost per unit for your Stellar assets held prior to this
-                period.
+                {t('costBasisModal.subtitle')}
               </p>
             </div>
           </div>
@@ -71,9 +72,7 @@ export const StellarCostBasisModal: React.FC<StellarCostBasisModalProps> = ({
             <span className="shrink-0 flex items-center justify-center w-5 h-5 rounded-full bg-amber-500/10 font-bold select-none text-[11px]">
               !
             </span>
-            <div>
-              Calculations will update in real-time in the UI and inside any exported Excel report.
-            </div>
+            <div>{t('costBasisModal.notice')}</div>
           </div>
 
           {stellarPnlData?.positions && stellarPnlData.positions.length > 0 ? (
@@ -83,13 +82,21 @@ export const StellarCostBasisModal: React.FC<StellarCostBasisModalProps> = ({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-(--color-bg-tertiary) border-b border-(--color-border) text-(--color-text-secondary) font-bold uppercase tracking-wider text-[10px]">
-                      <th className="px-5 py-3">Asset</th>
-                      <th className="px-5 py-3 text-right">Holdings</th>
-                      <th className="px-5 py-3 text-right">Price (USD)</th>
-                      <th className="px-5 py-3 text-center w-[160px]">← Opening Amount</th>
-                      <th className="px-5 py-3 text-center w-[160px]">← Cost Per Unit</th>
-                      <th className="px-5 py-3 text-right w-[140px]">Opening Cost ($)</th>
-                      <th className="px-5 py-3 text-right w-[140px]">Unrealized P&L ($)</th>
+                      <th className="px-5 py-3">{t('costBasisModal.asset')}</th>
+                      <th className="px-5 py-3 text-right">{t('costBasisModal.holdings')}</th>
+                      <th className="px-5 py-3 text-right">{t('costBasisModal.priceUsd')}</th>
+                      <th className="px-5 py-3 text-center w-[160px]">
+                        {t('costBasisModal.openingAmount')}
+                      </th>
+                      <th className="px-5 py-3 text-center w-[160px]">
+                        {t('costBasisModal.costPerUnit')}
+                      </th>
+                      <th className="px-5 py-3 text-right w-[140px]">
+                        {t('costBasisModal.openingCost')}
+                      </th>
+                      <th className="px-5 py-3 text-right w-[140px]">
+                        {t('costBasisModal.unrealizedPnl')}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-(--color-border)/40">
@@ -338,7 +345,7 @@ export const StellarCostBasisModal: React.FC<StellarCostBasisModalProps> = ({
             </>
           ) : (
             <div className="p-8 text-center text-(--color-text-secondary) italic border border-dashed border-(--color-border) rounded-2xl bg-secondary">
-              No active position data found. Enter dates or verify your Stellar wallet.
+              {t('costBasisModal.noPositions')}
             </div>
           )}
         </div>
@@ -351,7 +358,7 @@ export const StellarCostBasisModal: React.FC<StellarCostBasisModalProps> = ({
                 onClick={handleClearAllCostBasis}
                 className="px-4 py-2 rounded-xl border border-red-500/30 text-red-500 hover:bg-red-500/10 text-xs font-bold transition-all duration-300"
               >
-                Reset All
+                {t('costBasisModal.resetAll')}
               </button>
             )}
           </div>
@@ -367,14 +374,16 @@ export const StellarCostBasisModal: React.FC<StellarCostBasisModalProps> = ({
               ) : (
                 <Download size={13} className="shrink-0" />
               )}
-              {isExporting ? 'Generating Excel...' : 'Export Excel Report'}
+              {isExporting
+                ? t('costBasisModal.generatingExcel')
+                : t('costBasisModal.exportExcelReport')}
             </button>
 
             <button
               onClick={onClose}
               className="px-5 py-2.5 rounded-xl bg-brand-primary hover:bg-brand-primary-hover text font-bold text-xs shadow-md hover:shadow-lg transition-all active:scale-95 w-full sm:w-auto"
             >
-              Save & Close
+              {t('costBasisModal.saveAndClose')}
             </button>
           </div>
         </div>
