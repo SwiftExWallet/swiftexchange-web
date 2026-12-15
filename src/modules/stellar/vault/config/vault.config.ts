@@ -101,7 +101,7 @@ export const MAINNET_VAULT_CONFIG: NetworkVaultEnvironment = {
     (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_HORIZON_MAINNET_URL) ||
     'https://horizon.stellar.org',
   explorerBaseUrl: 'https://stellar.expert/explorer/public',
-  factoryAddress: 'CA2A544F3C46L76U3G4I6636R5775P34Y775O3QG4N5P7A7E4F2T5A55',
+  factoryAddress: 'CDKFHFJIET3A73A2YN4KV7NSV32S6YGQMUFH3DNJXLBWL4SKEGVRNFKI',
   vaults: [
     {
       id: 'swiftex-usdc-mainnet',
