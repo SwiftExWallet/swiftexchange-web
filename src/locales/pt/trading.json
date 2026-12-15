@@ -170,7 +170,7 @@
     "rebalanceManager": "Gestor de rebalanceamento",
     "rebalanceManagerDesc": "Aloca e compõe liquidez ociosa em estratégias de rendimento ativas.",
     "emergencyManager": "Gestor de emergência",
-    "emergencyManagerDesc": "Pode pausar depósitos/saques estritamente em anomalias de alta volatilidade.",
+    "emergencyManagerDesc": "Pode pausar estratégias afetadas e resgatar fundos de volta para o cofre em anomalias do protocolo; não pode bloquear saques dos usuários.",
     "feeReceiver": "Recebedor de taxas",
     "feeReceiverDesc": "Conta designada que recebe as taxas de desempenho acumuladas pelo cofre.",
     "vaultContract": "Contrato do cofre:",

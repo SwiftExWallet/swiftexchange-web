@@ -170,7 +170,7 @@
     "rebalanceManager": "Dengeleme Yöneticisi",
     "rebalanceManagerDesc": "Atıl likiditeyi aktif getiri stratejilerine tahsis eder ve bileşik getiri sağlar.",
     "emergencyManager": "Acil Durum Yöneticisi",
-    "emergencyManagerDesc": "Yalnızca yüksek volatiliteli protokol anomalilerinde yatırma/çekme işlemlerini duraklatabilir.",
+    "emergencyManagerDesc": "Protokol anomalilerinde etkilenen stratejileri duraklatabilir ve fonları kasaya geri çekebilir; kullanıcı çekimlerini engelleyemez.",
     "feeReceiver": "Ücret Alıcısı",
     "feeReceiverDesc": "Kasa tarafından biriken performans ücretlerini alan belirlenmiş hesap.",
     "vaultContract": "Kasa Sözleşmesi:",

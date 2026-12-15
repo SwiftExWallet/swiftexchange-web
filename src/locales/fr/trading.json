@@ -170,7 +170,7 @@
     "rebalanceManager": "Gestionnaire de rééquilibrage",
     "rebalanceManagerDesc": "Alloue et capitalise la liquidité inactive dans des stratégies de rendement actives.",
     "emergencyManager": "Gestionnaire d'urgence",
-    "emergencyManagerDesc": "Peut suspendre les dépôts/retraits uniquement en cas d'anomalies de forte volatilité.",
+    "emergencyManagerDesc": "Peut suspendre les stratégies affectées et rapatrier les fonds vers le coffre en cas d'anomalie du protocole ; ne peut pas bloquer les retraits des utilisateurs.",
     "feeReceiver": "Bénéficiaire des frais",
     "feeReceiverDesc": "Compte désigné qui reçoit les frais de performance générés par le coffre.",
     "vaultContract": "Contrat du coffre :",

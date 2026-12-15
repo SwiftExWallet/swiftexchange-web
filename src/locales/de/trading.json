@@ -170,7 +170,7 @@
     "rebalanceManager": "Rebalance-Manager",
     "rebalanceManagerDesc": "Verteilt und reinvestiert ungenutzte Liquidität in aktive Renditestrategien.",
     "emergencyManager": "Notfall-Manager",
-    "emergencyManagerDesc": "Kann Ein-/Auszahlungen ausschließlich bei extremen Protokollanomalien pausieren.",
+    "emergencyManagerDesc": "Kann betroffene Strategien pausieren und Gelder bei Protokollanomalien zurück in den Vault sichern; kann Nutzer-Auszahlungen nicht blockieren.",
     "feeReceiver": "Gebührenempfänger",
     "feeReceiverDesc": "Designiertes Konto, das die vom Vault erzielten Performance-Gebühren erhält.",
     "vaultContract": "Vault-Vertrag:",

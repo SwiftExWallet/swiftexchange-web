@@ -170,7 +170,7 @@
     "rebalanceManager": "Gestor de rebalanceo",
     "rebalanceManagerDesc": "Asigna y capitaliza la liquidez inactiva en estrategias de rendimiento activas.",
     "emergencyManager": "Gestor de emergencia",
-    "emergencyManagerDesc": "Puede pausar depósitos/retiros estrictamente ante anomalías de alta volatilidad.",
+    "emergencyManagerDesc": "Puede pausar estrategias afectadas y rescatar fondos hacia la bóveda ante anomalías del protocolo; no puede bloquear retiros de usuarios.",
     "feeReceiver": "Receptor de comisiones",
     "feeReceiverDesc": "Cuenta designada que recibe las comisiones de rendimiento acumuladas por la bóveda.",
     "vaultContract": "Contrato de bóveda:",

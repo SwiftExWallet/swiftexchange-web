@@ -170,7 +170,7 @@
     "rebalanceManager": "Rebalance Manager",
     "rebalanceManagerDesc": "Allocates and compounds idle liquidity into active yield strategies.",
     "emergencyManager": "Emergency Manager",
-    "emergencyManagerDesc": "Can pause deposits/withdrawals strictly in high-volatility protocol anomalies.",
+    "emergencyManagerDesc": "Can pause affected strategies and rescue funds back to the vault in protocol anomalies; cannot block user withdrawals.",
     "feeReceiver": "Fee Receiver",
     "feeReceiverDesc": "Designated account that receives performance fees accrued by the vault.",
     "vaultContract": "Vault Contract:",
