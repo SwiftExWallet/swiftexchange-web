@@ -21,6 +21,7 @@ import {
   type CctpCreateBridgeRequest,
   type CctpEvmChainConfig,
   type CctpTransferStatus,
+  cancelCctpBridge,
   createCctpBridge,
   formatBridgeError,
   generateCctpIdempotencyKey,
@@ -505,8 +506,7 @@ export function useEvmToStellarCctp({
       setMessage('Creating bridge transfer...');
 
       const targetChain = sourceChainKey;
-
-      const result = await createCctpBridge({
+      const createPayload: CctpCreateBridgeRequest = {
         direction,
         evmAddress: evmVal.normalized || currentEvmAddress,
         stellarAddress: currentStellarAddress,
@@ -514,11 +514,63 @@ export function useEvmToStellarCctp({
         ...(isStellarSource ? { destinationChain: targetChain } : { sourceChain: targetChain }),
         fast: effectiveFast,
         ...(isStellarSource ? { idempotencyKey: generateCctpIdempotencyKey() } : {}),
-      });
+      };
 
-      setTransfer(result);
-      setMessage('Transfer created.');
-      return result;
+      try {
+        const result = await createCctpBridge(createPayload);
+        setTransfer(result);
+        setMessage('Transfer created.');
+        return result;
+      } catch (createErr: any) {
+        const errStatus = createErr?.status ?? createErr?.response?.status;
+        const blockingId = createErr?.data?.transferId ?? createErr?.response?.data?.transferId;
+        const blockingStatus = String(
+          createErr?.data?.transferStatus ?? createErr?.response?.data?.transferStatus ?? ''
+        );
+
+        if (errStatus === 409 && blockingId && isStellarSource) {
+          const isInFlightPostBurn = [
+            'SOURCE_PENDING',
+            'ATTESTATION_PENDING',
+            'MINT_SIGNATURE_REQUIRED',
+            'DESTINATION_PENDING',
+          ].includes(blockingStatus);
+
+          if (!isInFlightPostBurn) {
+            try {
+              await cancelCctpBridge(blockingId);
+              const retried = await createCctpBridge({
+                ...createPayload,
+                idempotencyKey: generateCctpIdempotencyKey(),
+              });
+              setTransfer(retried);
+              setMessage('Transfer created.');
+              return retried;
+            } catch {
+              void 0;
+            }
+          }
+
+          try {
+            const existing = await getCctpBridgeTransfer(blockingId);
+            if (existing && !['FAILED', 'CANCELLED', 'COMPLETED'].includes(existing.status)) {
+              setTransfer(existing);
+              setMessage('Resumed active bridge transfer.');
+              return existing;
+            }
+            const retried = await createCctpBridge({
+              ...createPayload,
+              idempotencyKey: generateCctpIdempotencyKey(),
+            });
+            setTransfer(retried);
+            setMessage('Transfer created.');
+            return retried;
+          } catch {
+            void 0;
+          }
+        }
+        throw createErr;
+      }
     } catch (err: any) {
       const formatted = formatBridgeError(err);
       const errMsg = formatted.error.message;
@@ -1040,6 +1092,17 @@ export function useEvmToStellarCctp({
 
         const isUserRejection = formatted.error.code === 'USER_REJECTED';
         if (isUserRejection) {
+          if (
+            currentTransfer.direction === 'STELLAR_TO_EVM' &&
+            !currentTransfer.sourceTxHash &&
+            [
+              'APPROVAL_SIGNATURE_REQUIRED',
+              'BURN_SIGNATURE_REQUIRED',
+              'BRIDGE_SIGNATURE_REQUIRED',
+            ].includes(currentTransfer.status)
+          ) {
+            void cancelCctpBridge(currentTransfer.id).catch(() => {});
+          }
           setMessage('Transaction rejected by user.');
           setTransfer(prev =>
             prev ? { ...prev, status: 'CANCELLED', signingRequest: null, error: errMsg } : null
@@ -1401,6 +1464,9 @@ export function useEvmToStellarCctp({
         const formatted = formatBridgeError(err);
         setError(formatted.error.message);
         if (formatted.error.code === 'USER_REJECTED') {
+          if (!readyTransfer.sourceTxHash) {
+            void cancelCctpBridge(readyTransfer.id).catch(() => {});
+          }
           setMessage('Transaction rejected by user.');
           setTransfer(prev =>
             prev
@@ -1518,6 +1584,10 @@ export function useEvmToStellarCctp({
     }
 
     if (transfer.status === 'CANCELLED') {
+      if (transfer.direction === 'STELLAR_TO_EVM' && !transfer.sourceTxHash) {
+        await startBridge();
+        return;
+      }
       const savedSigning = lastSigningRequestRef.current;
       if (savedSigning) {
         const restored: CctpBridgeTransfer = {
@@ -2111,6 +2181,14 @@ export function useEvmToStellarCctp({
   );
 
   const reset = useCallback(() => {
+    if (
+      transfer?.id &&
+      transfer.direction === 'STELLAR_TO_EVM' &&
+      !transfer.sourceTxHash &&
+      !['COMPLETED', 'FAILED', 'CANCELLED'].includes(transfer.status)
+    ) {
+      void cancelCctpBridge(transfer.id).catch(() => {});
+    }
     setAmount('');
     setQuote(null);
     setTransfer(null);
@@ -2129,7 +2207,7 @@ export function useEvmToStellarCctp({
     } catch {
       void 0;
     }
-  }, [storageKey]);
+  }, [storageKey, transfer?.id, transfer?.direction, transfer?.sourceTxHash, transfer?.status]);
 
   return {
     direction,

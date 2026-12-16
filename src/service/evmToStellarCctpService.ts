@@ -473,6 +473,16 @@ export async function createCctpBridge(
  * Resume From Already Broadcast Source Tx
  * Informs backend that the source chain transaction (EVM or Stellar) has been broadcasted by the client wallet.
  */
+export async function cancelCctpBridge(transferId: string): Promise<CctpBridgeTransfer | null> {
+  if (!transferId) return null;
+  const res = await fetchApiResponseFromProxy<CctpBridgeTransfer>(
+    `/bridge/${transferId}/cancel`,
+    'POST',
+    {}
+  );
+  return res.data;
+}
+
 export async function submitCctpSourceTx(
   transferId: string,
   txHash: string
