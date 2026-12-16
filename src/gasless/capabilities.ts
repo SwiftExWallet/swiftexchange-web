@@ -1,0 +1,207 @@
+import type { Eip1193Provider, WalletCapabilities } from './types';
+
+/**
+ * Chains where Pimlico bundler/paymaster AND EIP-7702 delegation are supported.
+ * Keep in sync with `api/gasless/pimlico.ts`.
+ */
+export const PIMLICO_7702_SUPPORTED_CHAINS = new Set<number>([
+  1, // Ethereum Mainnet
+  10, // Optimism
+  56, // BNB Smart Chain
+  100, // Gnosis
+  137, // Polygon
+  8453, // Base
+  42161, // Arbitrum One
+  43114, // Avalanche
+  84532, // Base Sepolia
+  11155111, // Ethereum Sepolia
+]);
+
+/**
+ * Chains supported by 1inch Fusion / Fusion+ (mainnet only).
+ */
+export const FUSION_SUPPORTED_CHAINS = new Set<number>([
+  1, // Ethereum
+  10, // Optimism
+  56, // BSC
+  100, // Gnosis
+  137, // Polygon
+  8453, // Base
+  42161, // Arbitrum
+  43114, // Avalanche
+]);
+
+export function isPimlico7702ChainSupported(chainId: number): boolean {
+  return PIMLICO_7702_SUPPORTED_CHAINS.has(Number(chainId));
+}
+
+export function isFusionChainSupported(chainId: number): boolean {
+  return FUSION_SUPPORTED_CHAINS.has(Number(chainId));
+}
+
+export function toHexChainId(chainId: number): `0x${string}` {
+  return `0x${chainId.toString(16)}`;
+}
+
+export function parseChainId(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string') {
+    const parsed = raw.startsWith('0x') ? parseInt(raw, 16) : Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * Queries EIP-5792 `wallet_getCapabilities` on the connected EIP-1193 provider
+ * (extension or WalletConnect v2) to detect:
+ * 1. `wallet_sendCalls` with ERC-7677 `paymasterService`
+ * 2. Native or custom EIP-7702 authorization signing support
+ */
+export async function detectWalletCapabilities(
+  provider: Eip1193Provider | null | undefined,
+  address: string,
+  chainId: number
+): Promise<WalletCapabilities> {
+  if (!provider || !address) {
+    return {
+      supportsGetCapabilities: false,
+      supportsPaymasterService: false,
+      supportsEip7702: false,
+      reason: 'Wallet not connected',
+    };
+  }
+
+  const hexChainId = toHexChainId(chainId);
+
+  try {
+    const caps = (await withTimeout(
+      provider.request({
+        method: 'wallet_getCapabilities',
+        params: [address],
+      }),
+      6000,
+      'wallet_getCapabilities timed out'
+    )) as Record<string, Record<string, unknown>> | null;
+
+    if (!caps || typeof caps !== 'object') {
+      return {
+        supportsGetCapabilities: false,
+        supportsPaymasterService: false,
+        supportsEip7702: false,
+        reason: 'Wallet returned empty capabilities',
+      };
+    }
+
+    const chainCaps = caps[hexChainId] || caps[String(chainId)] || caps['0x0'] || {};
+    const paymasterCap = chainCaps?.paymasterService as { supported?: boolean } | undefined;
+    const eip7702Cap = chainCaps?.eip7702 as
+      { supported?: boolean; method?: string } | boolean | undefined;
+
+    const supportsPaymasterService = Boolean(paymasterCap?.supported);
+    const supportsEip7702 =
+      typeof eip7702Cap === 'boolean' ? eip7702Cap : Boolean(eip7702Cap?.supported);
+    const eip7702SignMethod =
+      typeof eip7702Cap === 'object' && eip7702Cap?.method
+        ? eip7702Cap.method
+        : 'wallet_signAuthorization';
+
+    return {
+      supportsGetCapabilities: true,
+      supportsPaymasterService,
+      supportsEip7702,
+      eip7702SignMethod: supportsEip7702 ? eip7702SignMethod : undefined,
+      rawCapabilities: caps as Record<string, unknown>,
+      reason:
+        !supportsPaymasterService && !supportsEip7702
+          ? 'Connected wallet does not support ERC-7677 paymasterService or EIP-7702 authorization on this chain.'
+          : undefined,
+    };
+  } catch {
+    // Most standard EOAs (e.g. MetaMask without 5792/7702) reject wallet_getCapabilities with -32601 / 4200
+    return {
+      supportsGetCapabilities: false,
+      supportsPaymasterService: false,
+      supportsEip7702: false,
+      reason: 'Wallet does not support EIP-5792 wallet_getCapabilities.',
+    };
+  }
+}
+
+/**
+ * Ensures the connected wallet is on `targetChainId`, prompting `wallet_switchEthereumChain`
+ * if needed. Throws a clear error if the user rejects (4001) or switching fails.
+ */
+export async function ensureWalletChain(
+  provider: Eip1193Provider,
+  targetChainId: number
+): Promise<void> {
+  const rawChain = await provider.request({ method: 'eth_chainId' });
+  const currentChain = parseChainId(rawChain);
+
+  const wcProvider = provider as unknown as {
+    setDefaultChain?: (chain: string) => void;
+    session?: unknown;
+  };
+
+  if (currentChain === targetChainId) {
+    if (wcProvider.session && typeof wcProvider.setDefaultChain === 'function') {
+      try {
+        wcProvider.setDefaultChain(`eip155:${targetChainId}`);
+      } catch {
+        // ignore if provider expects numeric string or already set
+      }
+    }
+    return;
+  }
+
+  try {
+    await provider.request({
+      method: 'wallet_switchEthereumChain',
+      params: [{ chainId: toHexChainId(targetChainId) }],
+    });
+  } catch (err: unknown) {
+    const code = (err as { code?: number })?.code;
+    if (code === 4001) {
+      throw new Error('User rejected network switch');
+    }
+    throw new Error(`Please switch your wallet to chain ${targetChainId} before signing.`);
+  }
+
+  const verifiedRaw = await provider.request({ method: 'eth_chainId' });
+  const verified = parseChainId(verifiedRaw);
+  if (verified !== targetChainId) {
+    throw new Error(
+      `Wallet is still on chain ${verified ?? 'unknown'} instead of ${targetChainId}.`
+    );
+  }
+
+  if (wcProvider.session && typeof wcProvider.setDefaultChain === 'function') {
+    try {
+      wcProvider.setDefaultChain(`eip155:${targetChainId}`);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/**
+ * Wraps any promise with a timeout (useful for mobile WalletConnect app-switch delays).
+ */
+export async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage = 'Request timed out waiting for wallet response'
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}

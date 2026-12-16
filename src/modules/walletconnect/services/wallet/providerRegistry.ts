@@ -606,11 +606,18 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
         'eth_signTypedData_v4',
         'eth_signTypedData',
         'personal_sign',
+        'wallet_sendCalls',
+        'wallet_signAuthorization',
         'stellar_signXDR',
         'stellar_signAndSubmitXDR',
       ];
 
       if (SIGNING_METHODS.includes(method)) {
+        const depth = parentCallingDepth.get(this) ?? 0;
+        if (depth > 0) {
+          return originalRequest.apply(this, args);
+        }
+
         let signingType: WalletType = 'evm';
         if (method.startsWith('stellar_')) {
           signingType = 'stellar';
@@ -631,11 +638,6 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
         console.info(
           `[WalletRequest:${networkTag}] ➔ Dispatching '${method}' on ${chainIdentifier} (${activeSession?.walletId || 'wallet'})`
         );
-
-        const depth = parentCallingDepth.get(this) ?? 0;
-        if (depth > 0) {
-          return originalRequest.apply(this, args);
-        }
 
         if (ctx.isSignRequestInFlight.get(signingType)) {
           const error = new Error(
