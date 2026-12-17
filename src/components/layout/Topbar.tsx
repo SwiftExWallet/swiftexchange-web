@@ -1,5 +1,5 @@
 import { Bell, Droplets, Flame, Menu } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
@@ -29,7 +29,7 @@ const Topbar: React.FC = () => {
       setGlobalPanelOpen: s.setGlobalPanelOpen,
     }))
   );
-  const unreadCount = notifications.filter(n => !n.read).length;
+  const unreadCount = useMemo(() => notifications.filter(n => !n.read).length, [notifications]);
 
   const isAnyWalletConnected = Object.keys(connectedWallets).length > 0;
 
