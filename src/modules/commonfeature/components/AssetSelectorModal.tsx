@@ -90,13 +90,12 @@ const AssetSelectorModal: FC = () => {
   }, [rwaAssets, currentNetwork]);
 
   useEffect(() => {
-    if (!isOpen) return;
     if (currentNetwork === 'mainnet') {
       fetchNearIntentTokens('mainnet').then(setNearTokens).catch(console.error);
     } else {
       setNearTokens([]);
     }
-  }, [isOpen, currentNetwork]);
+  }, [currentNetwork]);
 
   useEffect(() => {
     const handleUpdate = () => setRegistryVersion(v => v + 1);
