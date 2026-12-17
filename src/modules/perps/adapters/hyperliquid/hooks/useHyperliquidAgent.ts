@@ -43,7 +43,10 @@ interface HyperliquidAgentStoreState {
   purge: () => void;
 }
 
-let activeHlRestorePromise: Promise<any> | null = null;
+const activeHlRestorePromises = new Map<
+  string,
+  Promise<HyperliquidIsolatedSigner | Wallet | null>
+>();
 let lastFailedHlRestoreKey = '';
 let lastFailedHlRestoreTime = 0;
 
@@ -146,12 +149,14 @@ export const useHyperliquidAgentStore = create<HyperliquidAgentStoreState>((set,
       return null;
     }
 
-    if (activeHlRestorePromise) return activeHlRestorePromise;
+    const existingPromise = activeHlRestorePromises.get(restoreKeyId);
+    if (existingPromise) return existingPromise;
 
     set({ isRestoring: true });
-    activeHlRestorePromise = (async () => {
+    const restorePromise = (async () => {
       try {
         const wallet = await restoreAgentWallet(isTestnet);
+        if (useWalletStore.getState().network !== network) return null;
         if (wallet) {
           lastFailedHlRestoreKey = '';
           set({
@@ -166,7 +171,12 @@ export const useHyperliquidAgentStore = create<HyperliquidAgentStoreState>((set,
       } catch (e) {
         console.error('[HyperliquidAgentStore] Failed to restore agent wallet:', e);
       } finally {
-        activeHlRestorePromise = null;
+        activeHlRestorePromises.delete(restoreKeyId);
+      }
+
+      if (useWalletStore.getState().network !== network) {
+        set({ isRestoring: false });
+        return null;
       }
 
       lastFailedHlRestoreKey = restoreKeyId;
@@ -188,7 +198,8 @@ export const useHyperliquidAgentStore = create<HyperliquidAgentStoreState>((set,
       return null;
     })();
 
-    return activeHlRestorePromise;
+    activeHlRestorePromises.set(restoreKeyId, restorePromise);
+    return restorePromise;
   },
 
   deriveAgentKey: async (userAddr: string) => {

@@ -269,6 +269,7 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
                 },
               }));
             } catch (e) {
+              if (get().lastConnectedWalletsStr !== currentWalletsStr) return;
               console.error(`[PortfolioStore] Provider ${p.id} failed`, e);
               set(s => {
                 // 'stale' when we have old cached data to still show; hard 'error' when there's nothing.
@@ -291,7 +292,10 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
               });
             } finally {
               completedCount++;
-              if (completedCount === providersToFetch.length) {
+              if (
+                completedCount === providersToFetch.length &&
+                get().lastConnectedWalletsStr === currentWalletsStr
+              ) {
                 const finalState = get();
                 const allStatuses = Object.values(finalState.providerStatus);
                 // hasError = true ONLY when every active provider is in hard 'error' (no cache at all).
