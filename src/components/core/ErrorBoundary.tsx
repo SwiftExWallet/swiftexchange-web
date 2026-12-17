@@ -3,6 +3,8 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 interface Props {
   children?: ReactNode;
+  fallback?: ReactNode;
+  widgetName?: string;
 }
 
 interface State {
@@ -27,8 +29,33 @@ export class ErrorBoundary extends Component<Props, State> {
     window.location.reload();
   };
 
+  private handleReset = () => {
+    this.setState({ hasError: false, error: undefined });
+  };
+
   public render() {
     if (this.state.hasError) {
+      if (this.props.fallback) {
+        return this.props.fallback;
+      }
+      if (this.props.widgetName) {
+        return (
+          <div className="w-full h-full min-h-[160px] flex flex-col items-center justify-center gap-2 p-4 bg-secondary border border-color rounded-lg text-center">
+            <AlertOctagon className="h-6 w-6 text-red-500" />
+            <p className="text-xs font-medium text-primary">
+              {this.props.widgetName} failed to render
+            </p>
+            <button
+              type="button"
+              onClick={this.handleReset}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-tertiary hover:bg-hover border border-color text-primary cursor-pointer"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Retry
+            </button>
+          </div>
+        );
+      }
       return <ErrorScreen error={this.state.error} onReload={this.handleReload} />;
     }
 

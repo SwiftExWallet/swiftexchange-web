@@ -22,6 +22,7 @@ import { AutoSizer } from 'react-virtualized-auto-sizer';
 import { FixedSizeList as List } from 'react-window';
 
 import { Tooltip } from '@/components/common/Tooltip';
+import { ErrorBoundary } from '@/components/core/ErrorBoundary';
 import { StellarCostBasisModal } from '@/components/modals/StellarCostBasisModal';
 import { ExportProgressModal } from '@/pages/profile/components/ExportProgressModal';
 import { type StellarPnlMethod, fetchStellarPnl } from '@/service/apiService';
@@ -1016,14 +1017,16 @@ const StellarPortfolioUI: React.FC = () => {
 
   const chartSection = (
     <div className="flex flex-col gap-4 sm:gap-5">
-      <Suspense fallback={null}>
-        <StellarPnlChart
-          chart={safePnlData.chart}
-          disposals={reversedDisposals}
-          totalUnrealized={safePnlData.totalUnrealized}
-          totalRealized={safePnlData.totalRealized}
-        />
-      </Suspense>
+      <ErrorBoundary widgetName="PnL Chart">
+        <Suspense fallback={null}>
+          <StellarPnlChart
+            chart={safePnlData.chart}
+            disposals={reversedDisposals}
+            totalUnrealized={safePnlData.totalUnrealized}
+            totalRealized={safePnlData.totalRealized}
+          />
+        </Suspense>
+      </ErrorBoundary>
     </div>
   );
 

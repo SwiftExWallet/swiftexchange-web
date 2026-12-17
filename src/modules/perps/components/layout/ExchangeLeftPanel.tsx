@@ -2,6 +2,8 @@ import { ChevronDown } from 'lucide-react';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ErrorBoundary } from '@/components/core/ErrorBoundary';
+
 import { useAsterAgent } from '../../adapters/aster/hooks/useAsterAgent';
 import { useHyperliquidAgent } from '../../adapters/hyperliquid/hooks/useHyperliquidAgent';
 import { useExchangeManager } from '../../core/ExchangeManager';
@@ -34,10 +36,14 @@ export const ExchangeChartPanel: React.FC<ExchangeChartPanelProps> = ({ hideTopB
       <div className="flex-1 w-full h-full bg-primary relative">
         <div className="absolute inset-0">
           {activeTab === 'price' && (
-            <TradingChart activeChartTab={activeTab} onChartTabChange={setActiveTab} />
+            <ErrorBoundary widgetName="Price Chart">
+              <TradingChart activeChartTab={activeTab} onChartTabChange={setActiveTab} />
+            </ErrorBoundary>
           )}
           {activeTab === 'depth' && (
-            <DepthChart activeChartTab={activeTab} onChartTabChange={setActiveTab} />
+            <ErrorBoundary widgetName="Depth Chart">
+              <DepthChart activeChartTab={activeTab} onChartTabChange={setActiveTab} />
+            </ErrorBoundary>
           )}
           {activeTab === 'details' && (
             <DetailsTab activeChartTab={activeTab} onChartTabChange={setActiveTab} />

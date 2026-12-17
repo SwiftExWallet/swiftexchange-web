@@ -12,6 +12,8 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 
+import { ErrorBoundary } from '@/components/core/ErrorBoundary';
+
 // import InfoBanner from '../../../../components/common/InfoBanner';
 import { useTransactionModalStore } from '../../../../store/transactionModalStore';
 import { storeSwapOrder } from '../../../evm/service/evmTransactionStatusService';
@@ -628,15 +630,17 @@ const AmmSwapUI = () => {
           ) : (
             /* Chart View on Mobile */
             <div className="w-full h-[400px] sm:h-[460px] bg-[var(--color-bg-secondary)] rounded-2xl overflow-hidden shrink-0 border border-[var(--color-border)]/60 shadow-sm">
-              <Suspense
-                fallback={
-                  <div className="w-full h-full flex items-center justify-center bg-secondary">
-                    <div className="w-8 h-8 border-4 border-brand border-t-transparent rounded-full animate-spin"></div>
-                  </div>
-                }
-              >
-                <StellarTradingChart />
-              </Suspense>
+              <ErrorBoundary widgetName="Trading Chart">
+                <Suspense
+                  fallback={
+                    <div className="w-full h-full flex items-center justify-center bg-secondary">
+                      <div className="w-8 h-8 border-4 border-brand border-t-transparent rounded-full animate-spin"></div>
+                    </div>
+                  }
+                >
+                  <StellarTradingChart />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           )}
         </div>
@@ -646,15 +650,17 @@ const AmmSwapUI = () => {
           {/* Left Column: Chart (Top) + Trade Transactions (Bottom) */}
           <div className="flex-1 min-w-0 flex flex-col gap-2 w-full">
             <div className="w-full h-[400px] sm:h-[460px] lg:h-[520px] bg-[var(--color-bg-secondary)] rounded-2xl overflow-hidden shrink-0 border border-[var(--color-border)]/60 shadow-sm">
-              <Suspense
-                fallback={
-                  <div className="w-full h-full flex items-center justify-center bg-secondary">
-                    <div className="w-8 h-8 border-4 border-brand border-t-transparent rounded-full animate-spin"></div>
-                  </div>
-                }
-              >
-                <StellarTradingChart />
-              </Suspense>
+              <ErrorBoundary widgetName="Trading Chart">
+                <Suspense
+                  fallback={
+                    <div className="w-full h-full flex items-center justify-center bg-secondary">
+                      <div className="w-8 h-8 border-4 border-brand border-t-transparent rounded-full animate-spin"></div>
+                    </div>
+                  }
+                >
+                  <StellarTradingChart />
+                </Suspense>
+              </ErrorBoundary>
             </div>
 
             <div className="w-full bg-[var(--color-bg-secondary)] rounded-2xl border border-[var(--color-border)]/60 overflow-hidden shadow-sm min-h-[300px]">
