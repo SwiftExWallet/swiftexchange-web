@@ -1,4 +1,5 @@
 import { Contract, Networks, TransactionBuilder, nativeToScVal, rpc } from '@stellar/stellar-sdk';
+import BigNumber from 'bignumber.js';
 import { Interface } from 'ethers';
 
 import { getStellarConfig } from '../modules/walletconnect/config/chains';
@@ -310,10 +311,15 @@ export async function fetchIrisMessage(params: {
 
   const decoded = msgEntry.decodedMessage || {};
   const rawAmount = decoded.decodedMessageBody?.amount ?? decoded.amount;
-  const amountUsdc =
-    rawAmount !== undefined && rawAmount !== null && !Number.isNaN(Number(rawAmount))
-      ? (Number(rawAmount) / 1_000_000).toFixed(2)
-      : undefined;
+  let amountUsdc: string | undefined;
+  if (rawAmount !== undefined && rawAmount !== null && String(rawAmount).trim() !== '') {
+    const parsed = new BigNumber(String(rawAmount));
+    if (parsed.isFinite() && !parsed.isNegative()) {
+      const scaled = parsed.dividedBy(1_000_000);
+      const dp = scaled.decimalPlaces() ?? 0;
+      amountUsdc = dp > 2 ? scaled.toFixed() : scaled.toFixed(2);
+    }
+  }
 
   return {
     status: 'COMPLETE',
