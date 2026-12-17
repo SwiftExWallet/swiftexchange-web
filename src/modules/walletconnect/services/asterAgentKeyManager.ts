@@ -353,7 +353,6 @@ export async function submitDeleteAgent(params: {
       method: 'DELETE',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
-        'User-Agent': 'NodeApp/1.0',
       },
       signal: controller.signal,
     });
