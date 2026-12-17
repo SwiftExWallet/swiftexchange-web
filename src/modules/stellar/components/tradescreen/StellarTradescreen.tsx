@@ -30,7 +30,7 @@ const StellarTradeScreen = () => {
     return 'amm';
   });
   const [showClaimModal, setShowClaimModal] = useState(false);
-  const { setPreSelectedToken } = useAmmSwapStore();
+  const setPreSelectedToken = useAmmSwapStore(s => s.setPreSelectedToken);
 
   useEffect(() => {
     if (location.state?.selectedAsset && location.state?.fromTradeButton) {

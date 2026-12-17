@@ -10,6 +10,7 @@ import {
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 
 // import InfoBanner from '../../../../components/common/InfoBanner';
 import { useTransactionModalStore } from '../../../../store/transactionModalStore';
@@ -87,7 +88,16 @@ const AmmSwapUI = () => {
     setSelectedChartPair,
     preSelectedToken,
     setPreSelectedToken,
-  } = useAmmSwapStore();
+  } = useAmmSwapStore(
+    useShallow(s => ({
+      setDefaultSlippage: s.setDefaultSlippage,
+      isDynamicSlippage: s.isDynamicSlippage,
+      setIsDynamicSlippage: s.setIsDynamicSlippage,
+      setSelectedChartPair: s.setSelectedChartPair,
+      preSelectedToken: s.preSelectedToken,
+      setPreSelectedToken: s.setPreSelectedToken,
+    }))
+  );
 
   const isMainnet = currentNetwork === 'mainnet';
   const stellarChainId = isMainnet ? 'pubnet' : 'testnet';

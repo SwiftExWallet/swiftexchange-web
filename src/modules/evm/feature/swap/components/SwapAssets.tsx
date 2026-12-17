@@ -73,7 +73,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const { t } = useTranslation('trading');
   const navigate = useNavigate();
   const { connectedWallets, getProvider } = useWalletConnect();
-  const { showToast } = useNotificationStore();
+  const showToast = useNotificationStore(s => s.showToast);
 
   const evmWallet = connectedWallets[WalletType.EVM];
   const stellarWallet = connectedWallets[WalletType.STELLAR];

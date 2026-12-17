@@ -265,7 +265,7 @@ export default function StellarTradingChart({
     autoStream,
   });
 
-  const { selectedChartPair } = useAmmSwapStore();
+  const selectedChartPair = useAmmSwapStore(s => s.selectedChartPair);
 
   useEffect(() => {
     if (selectedChartPair) {

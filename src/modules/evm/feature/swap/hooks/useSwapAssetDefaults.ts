@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useSwapStore } from '../../../../../store/swapStore';
 import { getStellarConfig } from '../../../../walletconnect/config/chains';
@@ -48,7 +49,23 @@ export function useSwapAssetDefaults(params: {
     buyAssetAddress,
     setBuyAssetAddress,
     resetInputs,
-  } = useSwapStore();
+  } = useSwapStore(
+    useShallow(s => ({
+      fromChainId: s.fromChainId,
+      setFromChainId: s.setFromChainId,
+      toChainId: s.toChainId,
+      setToChainId: s.setToChainId,
+      sellAssetSymbol: s.sellAssetSymbol,
+      setSellAssetSymbol: s.setSellAssetSymbol,
+      sellAssetAddress: s.sellAssetAddress,
+      setSellAssetAddress: s.setSellAssetAddress,
+      buyAssetSymbol: s.buyAssetSymbol,
+      setBuyAssetSymbol: s.setBuyAssetSymbol,
+      buyAssetAddress: s.buyAssetAddress,
+      setBuyAssetAddress: s.setBuyAssetAddress,
+      resetInputs: s.resetInputs,
+    }))
+  );
 
   const [isChainSwitching, setIsChainSwitching] = useState<boolean>(false);
   const hasInitializedDefaults = useRef(false);

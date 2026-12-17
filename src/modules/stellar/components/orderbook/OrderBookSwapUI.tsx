@@ -102,8 +102,8 @@ const OrderBookSwapUI = () => {
     }
   };
 
-  const { addTransaction } = useLargeOrderStore();
-  const { setSelectedChartPair } = useAmmSwapStore();
+  const addTransaction = useLargeOrderStore(s => s.addTransaction);
+  const setSelectedChartPair = useAmmSwapStore(s => s.setSelectedChartPair);
   const isMainnet = currentNetwork === 'mainnet';
   const stellarChainId = isMainnet ? 'pubnet' : 'testnet';
   const chainConfig = getChainById(stellarChainId);
