@@ -698,7 +698,7 @@ const StellarPortfolioUI: React.FC = () => {
         <div className="relative w-full max-w-[580px] rounded-2xl overflow-hidden bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-8 sm:p-10 text-center">
           <div className="absolute top-0 left-0 right-0 h-44 w-full overflow-hidden z-0 pointer-events-none">
             <img
-              src="/5ed91b71e3c44c41b4e5274b67ba6ba6.png"
+              src="/stellar-portfolio-banner.jpg"
               alt="Stellar Portfolio"
               className="w-full h-full object-cover object-center opacity-55"
             />
