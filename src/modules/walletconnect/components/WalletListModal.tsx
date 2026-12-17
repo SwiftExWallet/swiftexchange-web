@@ -1,6 +1,7 @@
 import { ArrowLeft, Check, ShieldCheck, Sparkles, Wallet, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 
 import { ROUTES } from '../../../constants/routes';
 import router from '../../../routes';
@@ -32,7 +33,24 @@ export const WalletListModal: React.FC = () => {
     authenticateEvm,
     authenticateStellar,
     pairingUri,
-  } = useWalletStore();
+  } = useWalletStore(
+    useShallow(s => ({
+      connectedWallets: s.connectedWallets,
+      isModalOpen: s.isModalOpen,
+      closeModal: s.closeModal,
+      cancelConnection: s.cancelConnection,
+      connectWallet: s.connectWallet,
+      connectUnified: s.connectUnified,
+      disconnect: s.disconnect,
+      connectionStatus: s.connectionStatus,
+      isAuthenticated: s.isAuthenticated,
+      isAuthenticating: s.isAuthenticating,
+      authError: s.authError,
+      authenticateEvm: s.authenticateEvm,
+      authenticateStellar: s.authenticateStellar,
+      pairingUri: s.pairingUri,
+    }))
+  );
 
   const asterAgent = useAsterAgent();
   const hyperliquidAgent = useHyperliquidAgent();

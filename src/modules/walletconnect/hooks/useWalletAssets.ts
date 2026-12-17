@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { getEffectiveAuthToken } from '../../../service/apiService';
 import { type Asset, type ProviderStatus, usePortfolioStore } from '../store/portfolioStore';
@@ -17,7 +18,9 @@ interface UseWalletAssetsReturn {
 }
 
 export function useWalletAssets(network: string): UseWalletAssetsReturn {
-  const { connectedWallets, isAuthenticated } = useWalletStore();
+  const { connectedWallets, isAuthenticated } = useWalletStore(
+    useShallow(s => ({ connectedWallets: s.connectedWallets, isAuthenticated: s.isAuthenticated }))
+  );
 
   const storeAssets = usePortfolioStore(state => state.assets);
   const isLoading = usePortfolioStore(state => state.isLoading);

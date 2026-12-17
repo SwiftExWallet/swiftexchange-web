@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
 import { FixedSizeList } from 'react-window';
+import { useShallow } from 'zustand/react/shallow';
 
 import { POPULAR } from '@/modules/rwa/data/groups';
 import { useRwaAvailability } from '@/modules/rwa/hooks/useRwaAvailability';
@@ -56,7 +57,9 @@ const AssetSelectorModal: FC = () => {
     onSelect,
     closeAssetSelector,
   } = useAssetSelectorModal();
-  const { network: currentNetwork, connectedWallets } = useWalletStore();
+  const { network: currentNetwork, connectedWallets } = useWalletStore(
+    useShallow(s => ({ network: s.network, connectedWallets: s.connectedWallets }))
+  );
   const { assets: walletAssets } = useWalletAssets(currentNetwork);
 
   const isChainConnected = useCallback(

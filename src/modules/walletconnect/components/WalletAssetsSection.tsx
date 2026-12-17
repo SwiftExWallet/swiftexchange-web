@@ -684,7 +684,7 @@ const WalletAssetsSection = () => {
   const { t } = useTranslation('trading');
   const navigate = useNavigate();
   const isMobile = useIsMobile();
-  const { network } = useWalletStore();
+  const network = useWalletStore(s => s.network);
   const { connectedWallets, openModal } = useWalletConnect();
   const { assets, loading, isRefreshing, hasError, errorMessage, providerStatus, refetch } =
     useWalletAssets(network);
