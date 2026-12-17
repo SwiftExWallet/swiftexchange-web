@@ -1,4 +1,5 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { EvmTransactionModal } from '@/modules/evm/components/EvmTransactionModal';
 import { TransactionMonitor } from '@/modules/evm/components/TransactionMonitor';
@@ -11,8 +12,15 @@ import { PendingTransactionBanner } from './PendingTransactionBanner';
 import { ToastContainer } from './ToastContainer';
 
 export const GlobalNotifications: React.FC = () => {
-  const { isGlobalPanelOpen, setGlobalPanelOpen } = useNotificationStore();
-  const { isOpen, modalParams, closeModal } = useTransactionModalStore();
+  const { isGlobalPanelOpen, setGlobalPanelOpen } = useNotificationStore(
+    useShallow(s => ({
+      isGlobalPanelOpen: s.isGlobalPanelOpen,
+      setGlobalPanelOpen: s.setGlobalPanelOpen,
+    }))
+  );
+  const { isOpen, modalParams, closeModal } = useTransactionModalStore(
+    useShallow(s => ({ isOpen: s.isOpen, modalParams: s.modalParams, closeModal: s.closeModal }))
+  );
 
   return (
     <>

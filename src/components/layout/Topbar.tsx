@@ -2,6 +2,7 @@ import { Bell, Droplets, Flame, Menu } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 
 import { ROUTES } from '../../constants/routes';
 import { FundWalletModal } from '../../modules/commonfeature/components/FundWalletModal';
@@ -22,7 +23,12 @@ const Topbar: React.FC = () => {
   const loc = useLocation();
   const hasRedirected = useRef(false);
 
-  const { notifications, setGlobalPanelOpen } = useNotificationStore();
+  const { notifications, setGlobalPanelOpen } = useNotificationStore(
+    useShallow(s => ({
+      notifications: s.notifications,
+      setGlobalPanelOpen: s.setGlobalPanelOpen,
+    }))
+  );
   const unreadCount = notifications.filter(n => !n.read).length;
 
   const isAnyWalletConnected = Object.keys(connectedWallets).length > 0;

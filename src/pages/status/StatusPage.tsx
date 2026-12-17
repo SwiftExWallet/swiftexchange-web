@@ -1,6 +1,7 @@
 import { RefreshCw } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 
 import { ROUTES } from '@/constants/routes';
 import { SWIFTEX_SOCIAL_LINKS } from '@/constants/socials';
@@ -97,8 +98,15 @@ const formatTimeAgo = (timestamp?: string | number | null) => {
 const TOTAL_UPTIME_BARS = 30;
 
 const StatusPage: React.FC = () => {
-  const { availability, isLoading, lastChecked, fetchAvailability } = useAppAvailabilityStore();
-  const { location } = useGeolocationStore();
+  const { availability, isLoading, lastChecked, fetchAvailability } = useAppAvailabilityStore(
+    useShallow(s => ({
+      availability: s.availability,
+      isLoading: s.isLoading,
+      lastChecked: s.lastChecked,
+      fetchAvailability: s.fetchAvailability,
+    }))
+  );
+  const location = useGeolocationStore(s => s.location);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   useEffect(() => {
