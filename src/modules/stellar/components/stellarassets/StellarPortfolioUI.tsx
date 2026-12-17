@@ -15,7 +15,7 @@ import {
   Share2,
   X,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
@@ -33,9 +33,10 @@ import { WalletType } from '../../../walletconnect/constants/Wallet';
 import { useProfilePortfolio } from '../../../walletconnect/hooks/useProfilePortfolio';
 import { useWalletConnect } from '../../../walletconnect/hooks/useWalletConnect';
 import { CustomDatePicker } from '../CustomDatePicker';
-import StellarPnlChart from './StellarPnlChart';
 import { StellarSharePnlModal } from './StellarSharePnlModal';
 import UnifiedAssets from './UnifiedAssets';
+
+const StellarPnlChart = lazy(() => import('./StellarPnlChart'));
 
 type TimeframeOption = '1w' | '1m' | '2m' | '3m' | 'custom';
 
@@ -1015,12 +1016,14 @@ const StellarPortfolioUI: React.FC = () => {
 
   const chartSection = (
     <div className="flex flex-col gap-4 sm:gap-5">
-      <StellarPnlChart
-        chart={safePnlData.chart}
-        disposals={reversedDisposals}
-        totalUnrealized={safePnlData.totalUnrealized}
-        totalRealized={safePnlData.totalRealized}
-      />
+      <Suspense fallback={null}>
+        <StellarPnlChart
+          chart={safePnlData.chart}
+          disposals={reversedDisposals}
+          totalUnrealized={safePnlData.totalUnrealized}
+          totalRealized={safePnlData.totalRealized}
+        />
+      </Suspense>
     </div>
   );
 
