@@ -1,5 +1,6 @@
+import type { Trade } from '../core/models';
 import { useMarketStore } from '../core/stores/marketStore';
-import { type Trade, useTradeStore } from '../core/stores/tradeStore';
+import { useTradeStore } from '../core/stores/tradeStore';
 
 const EMPTY_TRADES: Trade[] = [];
 

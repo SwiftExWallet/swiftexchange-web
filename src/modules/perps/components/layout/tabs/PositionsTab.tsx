@@ -171,7 +171,7 @@ const PositionRow = memo(
           ? storedLeverage
           : 20;
 
-    const { marginCalc, pnlVal, roe, breakEven } = useMemo(() => {
+    const { bnNotional, marginCalc, pnlVal, roe, breakEven } = useMemo(() => {
       const bnEntry = new BigNumber(entryVal);
       const bnAbsSize = new BigNumber(absSize);
       const bnMark = new BigNumber(markVal);
@@ -204,6 +204,7 @@ const PositionRow = memo(
         : bnEntry.times(1 - ASTER_TAKER_FEE_RATE).toNumber();
 
       return {
+        bnNotional,
         marginCalc: calcMargin,
         pnlVal: calcPnl,
         roe: calcRoe,

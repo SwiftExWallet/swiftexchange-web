@@ -5,7 +5,6 @@ import { destroyAESKey, generateAndStoreAESKey, retrieveAESKey } from '../keyVau
 describe('keyVaultIndexedDB', () => {
   const storeMap = new Map<string, unknown>();
   const originalIndexedDB = globalThis.indexedDB;
-  const originalGenerateKey = crypto.subtle?.generateKey?.bind(crypto.subtle);
 
   beforeEach(() => {
     storeMap.clear();
@@ -75,9 +74,7 @@ describe('keyVaultIndexedDB', () => {
       configurable: true,
       value: originalIndexedDB,
     });
-    if (originalGenerateKey && crypto.subtle) {
-      vi.restoreAllMocks();
-    }
+    vi.restoreAllMocks();
   });
 
   it('generates and retrieves a non-extractable AES key by keyId', async () => {

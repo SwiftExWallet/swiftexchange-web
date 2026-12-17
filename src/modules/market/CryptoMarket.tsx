@@ -1,5 +1,5 @@
 import { ChevronDown, RefreshCw, TrendingUp, Wallet, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import PageLayout from '../../components/layout/PageLayout';
