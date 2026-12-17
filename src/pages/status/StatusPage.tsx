@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -108,6 +108,13 @@ const StatusPage: React.FC = () => {
   );
   const location = useGeolocationStore(s => s.location);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     fetchAvailability().catch(() => {});
@@ -120,7 +127,8 @@ const StatusPage: React.FC = () => {
     } catch {
       /* handled in store */
     } finally {
-      setTimeout(() => setIsRefreshing(false), 300);
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = setTimeout(() => setIsRefreshing(false), 300);
     }
   };
 

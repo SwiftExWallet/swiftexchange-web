@@ -5,6 +5,7 @@ import type { Trade } from '../models';
 const MAX_TRADES_PER_SYMBOL = 100;
 
 const pendingTradesBySymbol = new Map<string, Trade[]>();
+const syncTimersBySymbol = new Map<string, ReturnType<typeof setTimeout>>();
 let tradesRafId: number | null = null;
 
 function mergeTrades(existing: Trade[], incoming: Trade[]): Trade[] {
@@ -55,11 +56,15 @@ export const useTradeStore = create<TradeStoreState>((set, get) => ({
       },
     }));
 
-    setTimeout(() => {
+    const existingTimer = syncTimersBySymbol.get(symbol);
+    if (existingTimer) clearTimeout(existingTimer);
+    const timer = setTimeout(() => {
+      syncTimersBySymbol.delete(symbol);
       if (get().isSyncingBySymbol[symbol]) {
         get().reconcileAndFlush(symbol, 0);
       }
     }, 4000);
+    syncTimersBySymbol.set(symbol, timer);
   },
 
   applySnapshot: (symbol, trades) => {
@@ -84,6 +89,11 @@ export const useTradeStore = create<TradeStoreState>((set, get) => ({
   },
 
   reconcileAndFlush: (symbol, latestTimestamp) => {
+    const syncTimer = syncTimersBySymbol.get(symbol);
+    if (syncTimer) {
+      clearTimeout(syncTimer);
+      syncTimersBySymbol.delete(symbol);
+    }
     const state = get();
     const buffer = state.syncBuffers[symbol] || [];
     const existing = state.tradesBySymbol[symbol] || [];
@@ -183,6 +193,11 @@ export const useTradeStore = create<TradeStoreState>((set, get) => ({
 
   clear: symbol => {
     if (symbol) {
+      const syncTimer = syncTimersBySymbol.get(symbol);
+      if (syncTimer) {
+        clearTimeout(syncTimer);
+        syncTimersBySymbol.delete(symbol);
+      }
       pendingTradesBySymbol.delete(symbol);
       set(state => {
         const nextTrades = { ...state.tradesBySymbol };
@@ -198,6 +213,8 @@ export const useTradeStore = create<TradeStoreState>((set, get) => ({
         };
       });
     } else {
+      syncTimersBySymbol.forEach(t => clearTimeout(t));
+      syncTimersBySymbol.clear();
       pendingTradesBySymbol.clear();
       if (tradesRafId !== null && typeof cancelAnimationFrame !== 'undefined') {
         cancelAnimationFrame(tradesRafId);
