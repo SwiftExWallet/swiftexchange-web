@@ -1,6 +1,7 @@
 import { AlertCircle, Loader2, Minus, Plus, Wallet, Zap } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useWalletStore } from '../../../walletconnect/store/walletConnectStore';
 import { useAsterAgent } from '../../adapters/aster/hooks/useAsterAgent';
@@ -20,7 +21,13 @@ interface LeverageModalProps {
 
 export const LeverageModal: React.FC<LeverageModalProps> = ({ isOpen, onClose }) => {
   const { t } = useTranslation('trading');
-  const store = useOrderEntryStore();
+  const store = useOrderEntryStore(
+    useShallow(s => ({
+      leverage: s.leverage,
+      marginType: s.marginType,
+      setLeverage: s.setLeverage,
+    }))
+  );
   const selectedSymbol = useMarketStore(state => state.selectedSymbol);
   const { isReady, updateLeverageForSymbol } = useUnifiedExecution();
 
