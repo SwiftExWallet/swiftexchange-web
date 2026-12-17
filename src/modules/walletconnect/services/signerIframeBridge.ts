@@ -267,8 +267,7 @@ class SignerIframeBridge implements IAsterSigner {
       }, timeoutMs);
 
       this.pendingRequests.set(requestId, { resolve, reject, timer });
-      const targetOrigin = import.meta.env.DEV ? '*' : getSignerOrigin();
-      this.iframe.contentWindow.postMessage(message, targetOrigin);
+      this.iframe.contentWindow.postMessage(message, getSignerOrigin());
     });
   }
 
