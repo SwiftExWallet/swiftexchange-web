@@ -116,12 +116,36 @@ function formatTriggerPrice(o: Order, tickSize?: number): { label: string; value
   return null;
 }
 
+const OrderValueText: React.FC<{ symbol: string; price: string; size: string }> = ({
+  symbol,
+  price,
+  size,
+}) => {
+  const rawPrice = parseFloat(price);
+  const cleanSym = symbol.replace('-', '');
+  const markPriceStr = useTickerStore(state => {
+    if (rawPrice > 0) return '';
+    return (
+      state.assetCtxByMarket[cleanSym]?.markPx ||
+      state.assetCtxByMarket[`${cleanSym}USDT`]?.markPx ||
+      state.assetCtxByMarket[symbol]?.markPx ||
+      '0'
+    );
+  });
+  const effectivePx = rawPrice > 0 ? rawPrice : parseFloat(markPriceStr) || 0;
+  const sizeNum = parseFloat(size) || 0;
+  return (
+    <>
+      {effectivePx > 0 && sizeNum > 0 ? `$${safeFormatNumber(effectivePx * sizeNum, 2, 2)}` : '--'}
+    </>
+  );
+};
+
 export const OpenOrdersTab: React.FC<Props> = ({ hideOtherSymbols, currentSymbol, userAddr }) => {
   const orders = useOrderStore(state => state.orders);
   const currentNetwork = useExchangeManager(state => state.currentNetwork);
   const currentExchange = useExchangeManager(state => state.currentExchange);
   const { isReady, cancelSingleOrder, cancelAll } = useUnifiedExecution();
-  const assetCtxByMarket = useTickerStore(state => state.assetCtxByMarket);
   const markets = useMarketStore(state => state.markets);
 
   const [cancelingId, setCancelingId] = useState<string | null>(null);
@@ -203,21 +227,6 @@ export const OpenOrdersTab: React.FC<Props> = ({ hideOtherSymbols, currentSymbol
           const priceDisplay = formatOrderPrice(o, tickSize);
           const triggerInfo = formatTriggerPrice(o, tickSize);
 
-          const cleanSym = o.symbol.replace('-', '');
-          const markPriceStr =
-            assetCtxByMarket[cleanSym]?.markPx ||
-            assetCtxByMarket[`${cleanSym}USDT`]?.markPx ||
-            assetCtxByMarket[o.symbol]?.markPx ||
-            '0';
-          const markPx = parseFloat(markPriceStr) || 0;
-          const rawPrice = parseFloat(o.price);
-          const effectivePx = rawPrice > 0 ? rawPrice : markPx;
-          const sizeNum = parseFloat(o.size) || 0;
-          const orderValue =
-            effectivePx > 0 && sizeNum > 0
-              ? `$${safeFormatNumber(effectivePx * sizeNum, 2, 2)}`
-              : '--';
-
           const leverage = o.leverage || 20;
           const marginType = (o.marginType || 'cross').toLowerCase();
           const marginTypeDisplay = marginType.charAt(0).toUpperCase() + marginType.slice(1);
@@ -264,7 +273,9 @@ export const OpenOrdersTab: React.FC<Props> = ({ hideOtherSymbols, currentSymbol
                 </div>
                 <div>
                   <span className="text-secondary block">Value</span>
-                  <span className="text-primary font-mono-tabular">{orderValue}</span>
+                  <span className="text-primary font-mono-tabular">
+                    <OrderValueText symbol={o.symbol} price={o.price} size={o.size} />
+                  </span>
                 </div>
                 {triggerInfo && (
                   <div>
@@ -353,21 +364,6 @@ export const OpenOrdersTab: React.FC<Props> = ({ hideOtherSymbols, currentSymbol
               const priceDisplay = formatOrderPrice(o, tickSize);
               const triggerInfo = formatTriggerPrice(o, tickSize);
 
-              const cleanSym = o.symbol.replace('-', '');
-              const markPriceStr =
-                assetCtxByMarket[cleanSym]?.markPx ||
-                assetCtxByMarket[`${cleanSym}USDT`]?.markPx ||
-                assetCtxByMarket[o.symbol]?.markPx ||
-                '0';
-              const markPx = parseFloat(markPriceStr) || 0;
-              const rawPrice = parseFloat(o.price);
-              const effectivePx = rawPrice > 0 ? rawPrice : markPx;
-              const sizeNum = parseFloat(o.size) || 0;
-              const orderValue =
-                effectivePx > 0 && sizeNum > 0
-                  ? `$${safeFormatNumber(effectivePx * sizeNum, 2, 2)}`
-                  : '--';
-
               const leverage = o.leverage || 20;
               const marginType = (o.marginType || 'cross').toLowerCase();
               const marginTypeDisplay = marginType.charAt(0).toUpperCase() + marginType.slice(1);
@@ -414,7 +410,9 @@ export const OpenOrdersTab: React.FC<Props> = ({ hideOtherSymbols, currentSymbol
                     {formatNum(o.size, baseDec, baseDec)} {symInfo.base}
                   </td>
 
-                  <td className="px-3 py-2 text-primary font-mono-tabular">{orderValue}</td>
+                  <td className="px-3 py-2 text-primary font-mono-tabular">
+                    <OrderValueText symbol={o.symbol} price={o.price} size={o.size} />
+                  </td>
 
                   <td className="px-3 py-2 text-secondary">
                     {triggerInfo ? (

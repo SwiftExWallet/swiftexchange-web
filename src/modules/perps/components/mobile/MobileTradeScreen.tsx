@@ -198,13 +198,14 @@ export const MobileTradeScreen: React.FC<MobileTradeScreenProps> = ({
   const baseAsset = currentMarket?.baseAsset || selectedSymbol.split('-')[0] || 'BTC';
   const quoteAsset = currentMarket?.quoteAsset || selectedSymbol.split('-')[1] || 'USDT';
 
-  const assetCtxByMarket = useTickerStore(state => state.assetCtxByMarket);
   const cleanSym = selectedSymbol.replace('-', '');
-  const markPriceStr =
-    assetCtxByMarket[cleanSym]?.markPx ||
-    assetCtxByMarket[`${cleanSym}USDT`]?.markPx ||
-    assetCtxByMarket[selectedSymbol]?.markPx ||
-    '0';
+  const markPriceStr = useTickerStore(
+    state =>
+      state.assetCtxByMarket[cleanSym]?.markPx ||
+      state.assetCtxByMarket[`${cleanSym}USDT`]?.markPx ||
+      state.assetCtxByMarket[selectedSymbol]?.markPx ||
+      '0'
+  );
   const currentPrice = parseFloat(markPriceStr) || 0;
 
   const currentExchange = useExchangeManager(state => state.currentExchange);
