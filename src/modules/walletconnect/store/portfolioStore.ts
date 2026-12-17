@@ -384,7 +384,10 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
       }),
       {
         name: 'portfolio-storage',
+        version: 1,
         storage: createJSONStorage(() => localStorage),
+        migrate: persisted =>
+          persisted && typeof persisted === 'object' ? (persisted as Partial<PortfolioState>) : {},
         partialize: state => ({
           assets: state.assets,
           lastFetched: state.lastFetched,

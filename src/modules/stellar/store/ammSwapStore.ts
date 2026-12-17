@@ -93,6 +93,8 @@ export const useAmmSwapStore = create<AmmSwapStore>()(
     }),
     {
       name: 'amm-swap-storage',
+      version: 1,
+      migrate: persisted => (persisted && typeof persisted === 'object' ? persisted : {}),
       partialize: state => ({
         favorites: state.favorites,
         defaultSlippage: state.defaultSlippage,

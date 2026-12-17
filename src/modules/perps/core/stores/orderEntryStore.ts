@@ -307,6 +307,8 @@ export const useOrderEntryStore = create<OrderEntryStoreState>()(
     }),
     {
       name: 'swiftex_perps_order_entry_settings',
+      version: 1,
+      migrate: persisted => (persisted && typeof persisted === 'object' ? persisted : {}),
       partialize: state => ({
         leverage: state.leverage,
         marginType: state.marginType,

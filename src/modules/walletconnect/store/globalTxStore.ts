@@ -50,6 +50,8 @@ export const useGlobalTxStore = create<GlobalTxState>()(
     }),
     {
       name: 'global-tx-storage',
+      version: 1,
+      migrate: persisted => (persisted && typeof persisted === 'object' ? persisted : {}),
       // Only persist the raw data fields; actions are always re-created
       partialize: state => ({
         status: state.status,

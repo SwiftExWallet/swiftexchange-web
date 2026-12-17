@@ -159,6 +159,9 @@ export const useSwapStore = create<SwapState>()(
     }),
     {
       name: 'swiftex-swap-selection',
+      version: 1,
+      migrate: persisted =>
+        persisted && typeof persisted === 'object' ? (persisted as Partial<SwapState>) : {},
       partialize: state => ({
         fromChainId: state.fromChainId,
         toChainId: state.toChainId,
