@@ -460,9 +460,7 @@ export async function createCctpBridge(
     payload.idempotencyKey = params.idempotencyKey || generateCctpIdempotencyKey();
   } else {
     payload.sourceChain = params.sourceChain || params.destinationChain || defaultEvmChain;
-    if (params.idempotencyKey) {
-      payload.idempotencyKey = params.idempotencyKey;
-    }
+    payload.idempotencyKey = params.idempotencyKey || generateCctpIdempotencyKey();
   }
 
   const res = await fetchApiResponseFromProxy<CctpBridgeTransfer>('/bridge', 'POST', payload);

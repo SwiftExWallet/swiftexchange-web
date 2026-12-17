@@ -96,4 +96,18 @@ describe('evmToStellarCctpService', () => {
     expect(payload.destinationChain).toBe('base');
     expect(payload.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/i);
   });
+
+  it('auto-generates idempotencyKey for EVM_TO_STELLAR in createCctpBridge when omitted', async () => {
+    await createCctpBridge({
+      evmAddress: validEvm,
+      stellarAddress: validStellar,
+      amount: '10',
+      direction: 'EVM_TO_STELLAR',
+      sourceChain: 'base',
+    });
+
+    const payload = mockFetchProxy.mock.calls[0][2];
+    expect(payload.sourceChain).toBe('base');
+    expect(payload.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/i);
+  });
 });
