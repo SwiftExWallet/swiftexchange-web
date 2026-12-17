@@ -9,6 +9,8 @@ import {
 } from 'lucide-react';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { AutoSizer } from 'react-virtualized-auto-sizer';
+import { FixedSizeList, type ListChildComponentProps } from 'react-window';
 
 import { useMarketStore } from '../../core/stores/marketStore';
 import { useOrderEntryStore } from '../../core/stores/orderEntryStore';
@@ -206,48 +208,63 @@ const TradesTabList = memo(function TradesTabList({ quote }: { quote: string }) 
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 ob-scroll overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-hidden">
         {trades.length === 0 ? (
           <div className="text-center text-muted py-8 text-[11px]">Waiting for trades…</div>
         ) : (
-          <div>
-            {trades.map(trade => {
-              const px = parseFloat(trade.price);
-              const sz = parseFloat(trade.size);
-              const isBuy = trade.side === 'buy';
-              const d = new Date(trade.timestamp);
-              const t = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}`;
-              const quoteVal = px * sz;
+          <AutoSizer
+            renderProp={({ height, width }) => (
+              <FixedSizeList
+                height={height || 200}
+                width={width || 240}
+                itemCount={trades.length}
+                itemSize={20}
+                itemData={{ trades, formatPrice }}
+                className="ob-scroll"
+              >
+                {({ index, style, data }: ListChildComponentProps) => {
+                  const trade = data.trades[index];
+                  const px = parseFloat(trade.price);
+                  const sz = parseFloat(trade.size);
+                  const isBuy = trade.side === 'buy';
+                  const d = new Date(trade.timestamp);
+                  const t = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}`;
+                  const quoteVal = px * sz;
 
-              return (
-                <div
-                  key={trade.id}
-                  className="trade-row-enter flex justify-between items-center px-2 py-[2.5px] hover:bg-hover cursor-pointer leading-none"
-                  onClick={() => useOrderEntryStore.getState().applyOrderbookPrice(px.toString())}
-                >
-                  <span
-                    className={`font-mono-tabular text-[11px] font-medium ${
-                      isBuy ? 'text-success' : 'text-danger'
-                    }`}
-                  >
-                    {formatPrice(px)}
-                  </span>
-                  <div className="flex">
-                    <span className="font-mono-tabular text-[11px] text-primary opacity-80 w-[75px] text-right">
-                      {quoteVal >= 1000
-                        ? safeFormatNumber(quoteVal, 2, 2)
-                        : Number.isFinite(quoteVal)
-                          ? quoteVal.toFixed(4)
-                          : '--'}
-                    </span>
-                    <span className="font-mono-tabular text-[11px] text-secondary w-[65px] text-right">
-                      {t}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                  return (
+                    <div
+                      key={trade.id}
+                      style={style}
+                      className="trade-row-enter flex justify-between items-center px-2 py-[2.5px] hover:bg-hover cursor-pointer leading-none"
+                      onClick={() =>
+                        useOrderEntryStore.getState().applyOrderbookPrice(px.toString())
+                      }
+                    >
+                      <span
+                        className={`font-mono-tabular text-[11px] font-medium ${
+                          isBuy ? 'text-success' : 'text-danger'
+                        }`}
+                      >
+                        {data.formatPrice(px)}
+                      </span>
+                      <div className="flex">
+                        <span className="font-mono-tabular text-[11px] text-primary opacity-80 w-[75px] text-right">
+                          {quoteVal >= 1000
+                            ? safeFormatNumber(quoteVal, 2, 2)
+                            : Number.isFinite(quoteVal)
+                              ? quoteVal.toFixed(4)
+                              : '--'}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-secondary w-[65px] text-right">
+                          {t}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                }}
+              </FixedSizeList>
+            )}
+          />
         )}
       </div>
     </div>
