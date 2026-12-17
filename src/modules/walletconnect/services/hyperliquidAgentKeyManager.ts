@@ -313,7 +313,9 @@ export function purgeAgentKey(isTestnet?: boolean): void {
     localStorage.removeItem(ADDR_KEY_PREFIX);
   }
   destroyAESKey(HL_AES_KEY_ID).catch(() => {});
-  signerIframeBridge.revokeKey().catch(() => {});
+  if (isTestnet === undefined) {
+    signerIframeBridge.revokeKey().catch(() => {});
+  }
 }
 
 export async function purgeAgentKeyAndAes(isTestnet?: boolean): Promise<void> {

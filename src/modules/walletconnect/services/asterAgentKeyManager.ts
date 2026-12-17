@@ -652,7 +652,7 @@ export async function restoreAgentWallet(network?: string): Promise<IAsterSigner
   if (!isReady) return null;
 
   const bridgeAddr = await signerIframeBridge.getAddress().catch(() => null);
-  if (!bridgeAddr) return null;
+  if (!bridgeAddr || bridgeAddr.toLowerCase() !== storedAddr.toLowerCase()) return null;
 
   return signerIframeBridge;
 }
@@ -675,7 +675,9 @@ export function purgeAgentKey(network?: string): void {
   }
 
   destroyAESKey(ASTER_AES_KEY_ID).catch(() => {});
-  signerIframeBridge.revokeKey().catch(() => {});
+  if (!network) {
+    signerIframeBridge.revokeKey().catch(() => {});
+  }
 }
 
 export async function purgeAgentKeyAndAes(network?: string): Promise<void> {

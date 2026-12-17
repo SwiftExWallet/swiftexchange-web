@@ -137,13 +137,17 @@ describe('hyperliquidAgentKeyManager', () => {
     await expect(restoreAgentWallet(false)).resolves.toBeNull();
   });
 
-  it('purgeAgentKey clears network-scoped localStorage and revokes bridge key', () => {
+  it('purgeAgentKey clears network-scoped localStorage without revoking shared bridge key for other networks', () => {
     localStorage.setItem('_sx_hl_agentaddr_testnet', agentAddr);
     localStorage.setItem('_sx_hl_agentaddr_mainnet', agentAddr);
 
     purgeAgentKey(true);
     expect(getStoredAgentAddress(true)).toBeNull();
     expect(getStoredAgentAddress(false)).toBe(agentAddr);
+    expect(mockRevokeKey).not.toHaveBeenCalled();
+
+    purgeAgentKey();
+    expect(getStoredAgentAddress(false)).toBeNull();
     expect(mockRevokeKey).toHaveBeenCalledTimes(1);
   });
 
