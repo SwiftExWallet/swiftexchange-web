@@ -156,7 +156,7 @@ export const useHyperliquidAgentStore = create<HyperliquidAgentStoreState>((set,
     const restorePromise = (async () => {
       try {
         const wallet = await restoreAgentWallet(isTestnet);
-        if (useWalletStore.getState().network !== network) return null;
+        if ((useWalletStore.getState().network === 'testnet') !== isTestnet) return null;
         if (wallet) {
           lastFailedHlRestoreKey = '';
           set({
@@ -174,7 +174,7 @@ export const useHyperliquidAgentStore = create<HyperliquidAgentStoreState>((set,
         activeHlRestorePromises.delete(restoreKeyId);
       }
 
-      if (useWalletStore.getState().network !== network) {
+      if ((useWalletStore.getState().network === 'testnet') !== isTestnet) {
         set({ isRestoring: false });
         return null;
       }
