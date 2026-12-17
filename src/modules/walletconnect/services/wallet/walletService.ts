@@ -95,8 +95,10 @@ class WalletService {
         if (!provider.session) continue;
         try {
           const relayer = provider.client?.core?.relayer;
-          if (relayer && typeof relayer.transportOpen === 'function') {
-            console.debug('[WalletService] Tab visible — reopening WC relay transport');
+          if (relayer && typeof relayer.transportOpen === 'function' && !relayer.connected) {
+            console.debug(
+              '[WalletService] Tab visible — reopening disconnected WC relay transport'
+            );
             relayer.transportOpen().catch((err: any) => {
               console.warn('[WalletService] Relay transportOpen error:', err);
             });

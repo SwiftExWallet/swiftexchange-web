@@ -16,6 +16,7 @@ import { ethers } from 'ethers';
 
 import { Tooltip } from '../../../../../components/common/Tooltip';
 import PageLayout from '../../../../../components/layout/PageLayout';
+import { GaslessSwapModal, useGaslessSwap } from '../../../../../gasless';
 import { useNotificationStore } from '../../../../../store/notificationStore';
 import { useSwapStore } from '../../../../../store/swapStore';
 import { useTransactionModalStore } from '../../../../../store/transactionModalStore';
@@ -54,6 +55,7 @@ import { useSwapError } from '../hooks/useSwapError';
 import { useSwapExecution } from '../hooks/useSwapExecution';
 import { useSwapQuote } from '../hooks/useSwapQuote';
 import { useSwapValidation } from '../hooks/useSwapValidation';
+import { getSwapQuote, prepareSwapTransaction } from '../services/evmSwapService';
 import type { FusionQuote } from '../types/swap.types';
 import { calculateMaxSwapAmount, toPlainString } from '../utils/swapAmountUtils';
 import { isSameAsset, isStellar, matchesAddress } from '../utils/swapAssetUtils';
@@ -107,6 +109,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const resetInputs = useSwapStore(s => s.resetInputs);
 
   const ammService = useAmmService(fromChainId, toChainId, currentNetwork);
+  const gasless = useGaslessSwap();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const [trustlineRefreshNonce, setTrustlineRefreshNonce] = useState(0);
@@ -123,6 +126,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
   const [crossChainWarning, setCrossChainWarning] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [gaslessRoute, setGaslessRoute] = useState<'fusion' | 'pimlico_uniswap'>('fusion');
   const [swapTab, setSwapTab] = useState<'swap' | 'cctp'>('swap');
 
   const rwa = useRwaSwapIntegration({
@@ -542,7 +546,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
   const { currentQuote, setCurrentQuote, isQuoteLoading, fetchUnifiedQuote } = useSwapQuote({
     sellAmount: rwa.isActive ? '' : sellAmount,
-    showFusionScreen: showFusionScreenRef.current,
+    showFusionScreen: showFusionScreenRef.current || gasless.isModalOpen,
     actionType,
     fromChainId,
     toChainId,
@@ -566,7 +570,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     stellarAddress,
     isStellarAccountActive,
     currentNetwork,
-    isGasless,
+    isGasless: isGasless && gaslessRoute === 'fusion',
   });
 
   const { executeDeposit: executeNearIntentDeposit } = useNearIntentCrossChain({
@@ -673,10 +677,15 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const targetChainName = fromChainConfig?.name || 'network';
 
   useEffect(() => {
-    if (!isSameChainEvm && isGasless) {
+    const isEvmToEvm = !isStellar(fromChainId) && !isStellar(toChainId);
+    if (gasless.isEnabled) {
+      if (!isEvmToEvm && isGasless) {
+        setIsGasless(false);
+      }
+    } else if (!isSameChainEvm && isGasless) {
       setIsGasless(false);
     }
-  }, [fromChainId, toChainId, isSameChainEvm, isGasless, setIsGasless]);
+  }, [fromChainId, toChainId, isSameChainEvm, isGasless, setIsGasless, gasless.isEnabled]);
 
   const {
     isInsufficientBalance,
@@ -1151,28 +1160,84 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
       isBeta
       betaMessage="This feature is in Beta. Please double-check the network and address crypto transactions can't be reversed."
     >
-      <div className="flex items-center gap-1.5 p-1 bg-secondary/80 rounded-xl border border-divider/40 w-fit mb-4">
-        <button
-          type="button"
-          onClick={() => setSwapTab('swap')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
-            swapTab === 'swap' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'
-          }`}
-        >
-          {t('swap.subtitle')}
-        </button>
-        <button
-          type="button"
-          onClick={() => setSwapTab('cctp')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-            swapTab === 'cctp' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'
-          }`}
-        >
-          <span>Circle CCTP</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/20 text-white font-extrabold uppercase">
-            USDC
-          </span>
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="flex items-center gap-1.5 p-1 bg-secondary/80 rounded-xl border border-divider/40 w-fit">
+          <button
+            type="button"
+            onClick={() => setSwapTab('swap')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+              swapTab === 'swap' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'
+            }`}
+          >
+            {t('swap.subtitle')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSwapTab('cctp')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+              swapTab === 'cctp' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'
+            }`}
+          >
+            <span>Circle CCTP</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/20 text-white font-extrabold uppercase">
+              USDC
+            </span>
+          </button>
+        </div>
+
+        {swapTab === 'swap' &&
+          gasless.isEnabled &&
+          !isStellar(fromChainId) &&
+          !isStellar(toChainId) && (
+            <div className="flex items-center gap-2">
+              {isGasless && String(fromChainId) === String(toChainId) && (
+                <div className="flex items-center p-0.5 rounded-xl bg-secondary/80 border border-divider/40 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setGaslessRoute('fusion')}
+                    className={`px-2.5 py-1 rounded-lg transition-all ${
+                      gaslessRoute === 'fusion'
+                        ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                        : 'text-muted hover:text-primary'
+                    }`}
+                  >
+                    1inch Fusion
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGaslessRoute('pimlico_uniswap')}
+                    className={`px-2.5 py-1 rounded-lg transition-all ${
+                      gaslessRoute === 'pimlico_uniswap'
+                        ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                        : 'text-muted hover:text-primary'
+                    }`}
+                  >
+                    Uniswap (Pimlico)
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsGasless(!isGasless)}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${
+                  isGasless
+                    ? 'bg-green-500/15 border-green-500/40 text-green-400 shadow-sm'
+                    : 'bg-secondary/80 border-divider/40 text-muted hover:text-primary'
+                }`}
+                title="Toggle 0-native-gas execution via Pimlico / 1inch Fusion"
+              >
+                <Zap size={13} className={isGasless ? 'fill-green-400 text-green-400' : ''} />
+                <span>{t('swap.gaslessSwap')}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                    isGasless ? 'bg-green-500 text-black' : 'bg-white/10 text-muted'
+                  }`}
+                >
+                  {isGasless ? 'ON' : 'OFF'}
+                </span>
+              </button>
+            </div>
+          )}
       </div>
 
       {swapTab === 'cctp' ? (
@@ -1931,22 +1996,6 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                                     </span>
                                   )}
                                 </div>
-
-                                {isSameChainEvm && (
-                                  <div className="flex items-center justify-between py-2 border-b border-white/5">
-                                    <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                      {t('swap.gaslessSwap')}
-                                    </span>
-                                    <button
-                                      onClick={() => setIsGasless(!isGasless)}
-                                      className={`relative w-8 h-4 rounded-full transition-colors ${isGasless ? 'bg-green-500' : 'bg-white/10'}`}
-                                    >
-                                      <div
-                                        className={`absolute top-0.5 left-0.5 w-3 h-3 bg-white rounded-full transition-transform ${isGasless ? 'translate-x-4' : 'translate-x-0'}`}
-                                      />
-                                    </button>
-                                  </div>
-                                )}
                               </>
                             )}
                           </>
@@ -2340,7 +2389,99 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                       }
                     : rwa.isActive
                       ? rwa.executeSwap
-                      : handleUnifiedSwap
+                      : gasless.isEnabled &&
+                          isGasless &&
+                          !isStellar(fromChainId) &&
+                          !isStellar(toChainId) &&
+                          selectedSellAsset &&
+                          selectedBuyAsset
+                        ? () => {
+                            const sellDecimals = (selectedSellAsset as any).decimals ?? 18;
+                            const rawAmt = ethers
+                              .parseUnits(sellAmount || '0', sellDecimals)
+                              .toString();
+                            gasless.prepareGaslessSwap(
+                              {
+                                fromChainId: Number(fromChainId),
+                                toChainId: Number(toChainId),
+                                sellToken: {
+                                  address: (selectedSellAsset as any).address || '',
+                                  symbol: sellAssetSymbol,
+                                  decimals: sellDecimals,
+                                  chainId: Number(fromChainId),
+                                  isNative: Boolean((selectedSellAsset as any).isNative),
+                                },
+                                buyToken: {
+                                  address: (selectedBuyAsset as any).address || '',
+                                  symbol: buyAssetSymbol,
+                                  decimals: (selectedBuyAsset as any).decimals ?? 18,
+                                  chainId: Number(toChainId),
+                                  isNative: Boolean((selectedBuyAsset as any).isNative),
+                                },
+                                amount: rawAmt,
+                                humanAmount: sellAmount,
+                                senderAddress: evmAddress as `0x${string}`,
+                                rawQuote: currentQuote.data ?? undefined,
+                                preferPimlicoUniswap:
+                                  gaslessRoute === 'pimlico_uniswap' ||
+                                  currentQuote.source === 'EVM_SWAP',
+                                resolveCalls: async () => {
+                                  const tokenInPayload = {
+                                    address: (selectedSellAsset as any).address || '',
+                                    symbol: sellAssetSymbol,
+                                    decimals: sellDecimals,
+                                    chainId: Number(fromChainId),
+                                    isNative: Boolean((selectedSellAsset as any).isNative),
+                                  };
+                                  const tokenOutPayload = {
+                                    address: (selectedBuyAsset as any).address || '',
+                                    symbol: buyAssetSymbol,
+                                    decimals: (selectedBuyAsset as any).decimals ?? 18,
+                                    chainId: Number(toChainId),
+                                    isNative: Boolean((selectedBuyAsset as any).isNative),
+                                  };
+                                  const evmQuote =
+                                    currentQuote.source === 'EVM_SWAP' && currentQuote.data
+                                      ? (currentQuote.data as any)
+                                      : await getSwapQuote(Number(fromChainId), {
+                                          tokenIn: {
+                                            ...tokenInPayload,
+                                            name: sellAssetSymbol,
+                                            balance: '0',
+                                            logoUri: null,
+                                          },
+                                          tokenOut: {
+                                            ...tokenOutPayload,
+                                            name: buyAssetSymbol,
+                                            balance: '0',
+                                            logoUri: null,
+                                          },
+                                          amount: sellAmount,
+                                          recipient: evmAddress,
+                                          slippage: userSlippageTolerance.toString(),
+                                        });
+                                  const txs = await prepareSwapTransaction({
+                                    chainId: Number(fromChainId),
+                                    quote: evmQuote,
+                                    tokenIn: tokenInPayload,
+                                    tokenOut: tokenOutPayload,
+                                    amount: sellAmount,
+                                    senderAddress: evmAddress,
+                                    slippageTolerance: userSlippageTolerance,
+                                  });
+                                  return txs
+                                    .filter(tx => tx && tx.to && tx.data)
+                                    .map(tx => ({
+                                      to: tx.to as `0x${string}`,
+                                      data: tx.data as `0x${string}`,
+                                      value: BigInt(tx.value || '0'),
+                                    }));
+                                },
+                              },
+                              getProvider(WalletType.EVM)
+                            );
+                          }
+                        : handleUnifiedSwap
                 }
                 icon={
                   isGasless && actionType === 'SWAP' ? (
@@ -2454,6 +2595,25 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
         isStellar={isStellar(fromChainId) || isStellar(toChainId)}
       />
       <ActivationModal />
+      <GaslessSwapModal
+        isOpen={gasless.isModalOpen}
+        phase={gasless.phase}
+        quote={gasless.quote}
+        signingRequest={gasless.signingRequest}
+        statusResult={gasless.statusResult}
+        error={gasless.error}
+        shouldFallbackToNormal={gasless.shouldFallbackToNormal}
+        isWaitingOnMobileApp={gasless.isWaitingOnMobileApp}
+        onConfirm={() =>
+          gasless.confirmAndSign(getProvider(WalletType.EVM), evmAddress as `0x${string}`)
+        }
+        onDevLocalSign={import.meta.env.DEV ? gasless.confirmWithLocalKey : undefined}
+        onFallbackToNormal={() => {
+          setIsGasless(false);
+          gasless.reset();
+        }}
+        onClose={gasless.reset}
+      />
     </PageLayout>
   );
 };
