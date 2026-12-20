@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Copy, KeyRound, Loader2, Plus, ShieldOff, X } from 'lucide-react';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useAsterAgent } from '../../perps/adapters/aster/hooks/useAsterAgent';
@@ -29,10 +30,21 @@ export const ConnectWalletButton: React.FC = () => {
   const hyperliquidAgent = useHyperliquidAgent();
   const activeAgent = currentExchange === 'hyperliquid' ? hyperliquidAgent : asterAgent;
   const [showDropdown, setShowDropdown] = useState(false);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+  );
   const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
   const [disconnectHint, setDisconnectHint] = useState<string | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
 
   const formatAddress = (addr: string) => `${addr.slice(0, 6)}...${addr.slice(-4)}`;
 
@@ -141,270 +153,290 @@ export const ConnectWalletButton: React.FC = () => {
         />
       </button>
 
-      {showDropdown && (
-        <>
-          <div
-            className="fixed inset-0 z-40 bg-black/40 lg:bg-black/5 backdrop-blur-[2px] lg:backdrop-blur-none transition-all duration-300"
-            onClick={() => setShowDropdown(false)}
-          />
-
-          <div
-            style={{
-              background: 'var(--color-bg-secondary)',
-            }}
-            className="fixed lg:absolute bottom-0 lg:bottom-auto lg:top-full left-0 lg:left-auto lg:right-0 w-full lg:w-80 z-50 overflow-hidden border-t lg:border border-color rounded-t-[2.5rem] lg:rounded-xl shadow-premium animate-slide-up lg:animate-fade-in pb-[env(safe-area-inset-bottom)] lg:pb-0"
-          >
-            <div className="lg:hidden flex justify-center pt-4 pb-1">
-              <div className="w-12 h-1.5 rounded-full bg-divider/20" />
-            </div>
-
-            <div
-              style={{ borderBottom: '1px solid var(--color-border)' }}
-              className="flex items-center justify-between px-6 py-4"
-            >
-              <span
-                style={{ color: 'var(--color-text-primary)' }}
-                className="text-sm font-semibold"
-              >
-                Connected Wallets
-              </span>
-              <button
+      {showDropdown &&
+        (() => {
+          const panel = (
+            <>
+              <div
+                className={
+                  isMobile
+                    ? 'fixed inset-0 z-[99990] bg-black/60 backdrop-blur-[2px]'
+                    : 'fixed inset-0 z-40'
+                }
                 onClick={() => setShowDropdown(false)}
-                style={{ color: 'var(--color-text-muted)' }}
-                className="p-1 rounded hover:bg-[var(--color-bg-hover)] transition-colors cursor-pointer"
+              />
+
+              <div
+                style={{
+                  background: 'var(--color-bg-secondary)',
+                }}
+                className={
+                  isMobile
+                    ? 'fixed bottom-0 left-0 right-0 w-full z-[99999] overflow-hidden border-t border-[var(--color-border)] rounded-t-3xl shadow-2xl pb-[env(safe-area-inset-bottom)]'
+                    : 'absolute top-full right-0 mt-2 w-80 z-50 overflow-hidden border border-[var(--color-border)] rounded-xl shadow-premium'
+                }
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+                <div className="lg:hidden flex justify-center pt-4 pb-1">
+                  <div className="w-12 h-1.5 rounded-full bg-divider/20" />
+                </div>
 
-            <div className="overflow-y-auto max-h-72 scrollbar-thin">
-              {validConnectedWallets.map(([type, conn]) => {
-                const icon = getWalletIcon(conn.walletId, type, conn.peerIcon);
-                const typeLabel = type === 'evm' ? 'EVM' : 'Stellar';
-
-                return (
-                  <div
-                    key={type}
-                    style={{ borderBottom: '1px solid var(--color-border)' }}
-                    className="flex items-center gap-4 px-6 py-4 last:border-b-0 hover:bg-[var(--color-bg-hover)] transition-colors"
+                <div
+                  style={{ borderBottom: '1px solid var(--color-border)' }}
+                  className="flex items-center justify-between px-6 py-4"
+                >
+                  <span
+                    style={{ color: 'var(--color-text-primary)' }}
+                    className="text-sm font-semibold"
                   >
-                    <div
-                      style={{ background: 'var(--color-bg-tertiary)', flexShrink: 0 }}
-                      className="w-9 h-9 rounded-full flex items-center justify-center overflow-hidden"
-                    >
-                      <img
-                        src={icon}
-                        alt={conn.peerName || conn.walletId}
-                        className="w-7 h-7 object-contain rounded-full"
-                        onError={e => {
-                          e.currentTarget.style.display = 'none';
-                          const p = e.currentTarget.parentElement;
-                          if (p) {
-                            p.textContent = type[0].toUpperCase();
-                            p.style.color = 'var(--color-text-muted)';
-                            p.style.fontWeight = '700';
-                          }
-                        }}
-                      />
-                    </div>
+                    Connected Wallets
+                  </span>
+                  <button
+                    onClick={() => setShowDropdown(false)}
+                    style={{ color: 'var(--color-text-muted)' }}
+                    className="p-1 rounded hover:bg-[var(--color-bg-hover)] transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
 
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5 mb-0.5">
+                <div className="overflow-y-auto max-h-72 scrollbar-thin">
+                  {validConnectedWallets.map(([type, conn]) => {
+                    const icon = getWalletIcon(conn.walletId, type, conn.peerIcon);
+                    const typeLabel = type === 'evm' ? 'EVM' : 'Stellar';
+
+                    return (
+                      <div
+                        key={type}
+                        style={{ borderBottom: '1px solid var(--color-border)' }}
+                        className="flex items-center gap-4 px-6 py-4 last:border-b-0 hover:bg-[var(--color-bg-hover)] transition-colors"
+                      >
                         <div
-                          style={{ background: 'var(--color-success)' }}
-                          className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-                        />
+                          style={{ background: 'var(--color-bg-tertiary)', flexShrink: 0 }}
+                          className="w-9 h-9 rounded-full flex items-center justify-center overflow-hidden"
+                        >
+                          <img
+                            src={icon}
+                            alt={conn.peerName || conn.walletId}
+                            className="w-7 h-7 object-contain rounded-full"
+                            onError={e => {
+                              e.currentTarget.style.display = 'none';
+                              const p = e.currentTarget.parentElement;
+                              if (p) {
+                                p.textContent = type[0].toUpperCase();
+                                p.style.color = 'var(--color-text-muted)';
+                                p.style.fontWeight = '700';
+                              }
+                            }}
+                          />
+                        </div>
+
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-1.5 mb-0.5">
+                            <div
+                              style={{ background: 'var(--color-success)' }}
+                              className="w-1.5 h-1.5 rounded-full flex-shrink-0"
+                            />
+                            <span
+                              style={{ color: 'var(--color-text-primary)' }}
+                              className="text-xs font-semibold"
+                            >
+                              {typeLabel}
+                            </span>
+                            <span style={{ color: 'var(--color-text-muted)' }} className="text-xs">
+                              · {conn.peerName || conn.walletId}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <span
+                              style={{ color: 'var(--color-text-secondary)' }}
+                              className="text-xs font-mono truncate"
+                            >
+                              {formatAddress(conn.address)}
+                            </span>
+                            <button
+                              onClick={() => copyToClipboard(conn.address)}
+                              style={{ color: 'var(--color-text-muted)' }}
+                              className="p-0.5 rounded hover:bg-[var(--color-bg-hover)] transition-colors flex-shrink-0 cursor-pointer"
+                              title="Copy"
+                            >
+                              {copiedAddress === conn.address ? (
+                                <Check
+                                  className="w-3 h-3"
+                                  style={{ color: 'var(--color-success)' }}
+                                />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => handleDisconnect(type)}
+                          style={{
+                            background: 'var(--color-danger-bg)',
+                            color: 'var(--color-danger)',
+                            borderRadius: '0.5rem',
+                            flexShrink: 0,
+                          }}
+                          className="p-1.5 hover:opacity-80 transition-opacity cursor-pointer"
+                          title="Disconnect"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {validConnectedWallets.some(([type]) => type === 'evm') && (
+                  <div
+                    style={{
+                      background: 'color-mix(in srgb, var(--color-bg-tertiary) 90%, #3b82f6 10%)',
+                      borderTop: '1px solid var(--color-border)',
+                    }}
+                    className="px-5 py-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <KeyRound className="w-3.5 h-3.5 text-blue-400" />
                         <span
                           style={{ color: 'var(--color-text-primary)' }}
                           className="text-xs font-semibold"
                         >
-                          {typeLabel}
-                        </span>
-                        <span style={{ color: 'var(--color-text-muted)' }} className="text-xs">
-                          · {conn.peerName || conn.walletId}
+                          1-Click Trading (
+                          {currentExchange === 'hyperliquid' ? 'Hyperliquid' : 'Aster'})
                         </span>
                       </div>
-                      <div className="flex items-center gap-1">
-                        <span
-                          style={{ color: 'var(--color-text-secondary)' }}
-                          className="text-xs font-mono truncate"
-                        >
-                          {formatAddress(conn.address)}
+                      {activeAgent.isReady ? (
+                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                          {currentExchange === 'hyperliquid' ? 'Active' : 'Active (30d)'}
                         </span>
-                        <button
-                          onClick={() => copyToClipboard(conn.address)}
-                          style={{ color: 'var(--color-text-muted)' }}
-                          className="p-0.5 rounded hover:bg-[var(--color-bg-hover)] transition-colors flex-shrink-0 cursor-pointer"
-                          title="Copy"
-                        >
-                          {copiedAddress === conn.address ? (
-                            <Check className="w-3 h-3" style={{ color: 'var(--color-success)' }} />
+                      ) : (
+                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-zinc-500/10 text-zinc-400 border border-zinc-500/20">
+                          Inactive
+                        </span>
+                      )}
+                    </div>
+
+                    {activeAgent.isReady ? (
+                      <div className="flex items-center justify-between pt-0.5">
+                        <div className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                          {currentExchange === 'aster' && asterAgent.timeRemaining ? (
+                            <span>Expires in {asterAgent.timeRemaining}</span>
+                          ) : currentExchange === 'hyperliquid' ? (
+                            <span>Agent Key Active</span>
                           ) : (
-                            <Copy className="w-3 h-3" />
+                            <span>30-day validity</span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={activeAgent.isRevoking}
+                          onClick={async () => {
+                            setRevokeError(null);
+                            try {
+                              await activeAgent.revokeSession();
+                            } catch (err: any) {
+                              setRevokeError(
+                                err?.message ||
+                                  `Failed to revoke session on ${currentExchange === 'hyperliquid' ? 'Hyperliquid' : 'Aster'}`
+                              );
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 transition-all cursor-pointer disabled:opacity-50"
+                        >
+                          {activeAgent.isRevoking ? (
+                            <>
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              <span>Revoking...</span>
+                            </>
+                          ) : (
+                            <>
+                              <ShieldOff className="w-3 h-3" />
+                              <span>Revoke Session</span>
+                            </>
                           )}
                         </button>
                       </div>
-                    </div>
+                    ) : (
+                      <div className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                        Orders will require wallet confirmation.
+                      </div>
+                    )}
 
-                    <button
-                      onClick={() => handleDisconnect(type)}
-                      style={{
-                        background: 'var(--color-danger-bg)',
-                        color: 'var(--color-danger)',
-                        borderRadius: '0.5rem',
-                        flexShrink: 0,
-                      }}
-                      className="p-1.5 hover:opacity-80 transition-opacity cursor-pointer"
-                      title="Disconnect"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-
-            {validConnectedWallets.some(([type]) => type === 'evm') && (
-              <div
-                style={{
-                  background: 'color-mix(in srgb, var(--color-bg-tertiary) 90%, #3b82f6 10%)',
-                  borderTop: '1px solid var(--color-border)',
-                }}
-                className="px-5 py-3 space-y-2"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <KeyRound className="w-3.5 h-3.5 text-blue-400" />
-                    <span
-                      style={{ color: 'var(--color-text-primary)' }}
-                      className="text-xs font-semibold"
-                    >
-                      1-Click Trading ({currentExchange === 'hyperliquid' ? 'Hyperliquid' : 'Aster'}
-                      )
-                    </span>
-                  </div>
-                  {activeAgent.isReady ? (
-                    <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                      {currentExchange === 'hyperliquid' ? 'Active' : 'Active (30d)'}
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-zinc-500/10 text-zinc-400 border border-zinc-500/20">
-                      Inactive
-                    </span>
-                  )}
-                </div>
-
-                {activeAgent.isReady ? (
-                  <div className="flex items-center justify-between pt-0.5">
-                    <div className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
-                      {currentExchange === 'aster' && asterAgent.timeRemaining ? (
-                        <span>Expires in {asterAgent.timeRemaining}</span>
-                      ) : currentExchange === 'hyperliquid' ? (
-                        <span>Agent Key Active</span>
-                      ) : (
-                        <span>30-day validity</span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={activeAgent.isRevoking}
-                      onClick={async () => {
-                        setRevokeError(null);
-                        try {
-                          await activeAgent.revokeSession();
-                        } catch (err: any) {
-                          setRevokeError(
-                            err?.message ||
-                              `Failed to revoke session on ${currentExchange === 'hyperliquid' ? 'Hyperliquid' : 'Aster'}`
-                          );
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 transition-all cursor-pointer disabled:opacity-50"
-                    >
-                      {activeAgent.isRevoking ? (
-                        <>
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>Revoking...</span>
-                        </>
-                      ) : (
-                        <>
-                          <ShieldOff className="w-3 h-3" />
-                          <span>Revoke Session</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
-                    Orders will require wallet confirmation.
+                    {revokeError && (
+                      <div className="text-[10px] text-rose-400 flex items-center justify-between gap-1 pt-1">
+                        <span className="truncate">{revokeError}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            activeAgent.emergencyPurgeSession();
+                            setRevokeError(null);
+                          }}
+                          className="underline flex-shrink-0 cursor-pointer hover:text-rose-300"
+                        >
+                          Purge Local
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {revokeError && (
-                  <div className="text-[10px] text-rose-400 flex items-center justify-between gap-1 pt-1">
-                    <span className="truncate">{revokeError}</span>
+                {disconnectHint && (
+                  <div
+                    style={{
+                      background: 'var(--color-bg-tertiary)',
+                      borderTop: '1px solid var(--color-border)',
+                    }}
+                    className="px-4 py-2.5 text-[11px] text-[var(--color-text-muted)] flex items-start justify-between gap-2"
+                  >
+                    <span>💡 {disconnectHint}</span>
                     <button
                       type="button"
-                      onClick={() => {
-                        activeAgent.emergencyPurgeSession();
-                        setRevokeError(null);
-                      }}
-                      className="underline flex-shrink-0 cursor-pointer hover:text-rose-300"
+                      onClick={() => setDisconnectHint(null)}
+                      className="p-0.5 hover:text-white"
                     >
-                      Purge Local
+                      <X className="w-3 h-3" />
                     </button>
                   </div>
                 )}
-              </div>
-            )}
 
-            {disconnectHint && (
-              <div
-                style={{
-                  background: 'var(--color-bg-tertiary)',
-                  borderTop: '1px solid var(--color-border)',
-                }}
-                className="px-4 py-2.5 text-[11px] text-[var(--color-text-muted)] flex items-start justify-between gap-2"
-              >
-                <span>💡 {disconnectHint}</span>
-                <button
-                  type="button"
-                  onClick={() => setDisconnectHint(null)}
-                  className="p-0.5 hover:text-white"
+                <div
+                  style={{ borderTop: '1px solid var(--color-border)' }}
+                  className="flex gap-2 p-3"
                 >
-                  <X className="w-3 h-3" />
-                </button>
+                  <button
+                    onClick={handleAddWallet}
+                    style={{
+                      background: 'var(--color-brand-primary)',
+                      color: '#fff',
+                      borderRadius: '0.5rem',
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Wallet
+                  </button>
+                  <button
+                    onClick={handleDisconnectAll}
+                    style={{
+                      background: 'var(--color-danger-bg)',
+                      color: 'var(--color-danger)',
+                      borderRadius: '0.5rem',
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold hover:opacity-80 transition-opacity cursor-pointer"
+                  >
+                    Disconnect All
+                  </button>
+                </div>
               </div>
-            )}
-
-            <div style={{ borderTop: '1px solid var(--color-border)' }} className="flex gap-2 p-3">
-              <button
-                onClick={handleAddWallet}
-                style={{
-                  background: 'var(--color-brand-primary)',
-                  color: '#fff',
-                  borderRadius: '0.5rem',
-                }}
-                className="flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Wallet
-              </button>
-              <button
-                onClick={handleDisconnectAll}
-                style={{
-                  background: 'var(--color-danger-bg)',
-                  color: 'var(--color-danger)',
-                  borderRadius: '0.5rem',
-                }}
-                className="flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold hover:opacity-80 transition-opacity cursor-pointer"
-              >
-                Disconnect All
-              </button>
-            </div>
-          </div>
-        </>
-      )}
+            </>
+          );
+          return isMobile && typeof document !== 'undefined'
+            ? createPortal(panel, document.body)
+            : panel;
+        })()}
     </div>
   );
 };

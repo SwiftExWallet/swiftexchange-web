@@ -74,15 +74,53 @@ export async function detectWalletCapabilities(
 
   const hexChainId = toHexChainId(chainId);
 
+  // Log connected wallet session & approved methods (WalletConnect or Injected)
+  const wcSession = (
+    provider as unknown as {
+      session?: {
+        peer?: { metadata?: { name?: string; url?: string } };
+        namespaces?: {
+          eip155?: {
+            methods?: string[];
+            chains?: string[];
+            accounts?: string[];
+            events?: string[];
+          };
+        };
+      };
+    }
+  )?.session;
+
+  if (wcSession?.namespaces?.eip155) {
+    console.info('[Gasless][Wallet] Connected WalletConnect session:', {
+      peerName: wcSession.peer?.metadata?.name || 'Unknown',
+      peerUrl: wcSession.peer?.metadata?.url || '',
+      approvedMethods: wcSession.namespaces.eip155.methods || [],
+      approvedChains: wcSession.namespaces.eip155.chains || [],
+      accounts: wcSession.namespaces.eip155.accounts || [],
+    });
+  } else {
+    console.info('[Gasless][Wallet] Connected Injected/Extension provider for:', {
+      address,
+      chainId,
+      hexChainId,
+    });
+  }
+
+  const capReq = {
+    method: 'wallet_getCapabilities',
+    params: [address],
+  };
+  console.info('[Gasless][RPC -> Wallet] Request:', capReq);
+
   try {
     const caps = (await withTimeout(
-      provider.request({
-        method: 'wallet_getCapabilities',
-        params: [address],
-      }),
+      provider.request(capReq),
       6000,
       'wallet_getCapabilities timed out'
     )) as Record<string, Record<string, unknown>> | null;
+
+    console.info('[Gasless][RPC <- Wallet] wallet_getCapabilities response:', caps);
 
     if (!caps || typeof caps !== 'object') {
       return {
@@ -106,7 +144,7 @@ export async function detectWalletCapabilities(
         ? eip7702Cap.method
         : 'wallet_signAuthorization';
 
-    return {
+    const result: WalletCapabilities = {
       supportsGetCapabilities: true,
       supportsPaymasterService,
       supportsEip7702,
@@ -117,7 +155,23 @@ export async function detectWalletCapabilities(
           ? 'Connected wallet does not support ERC-7677 paymasterService or EIP-7702 authorization on this chain.'
           : undefined,
     };
-  } catch {
+    console.info('[Gasless][Wallet] Parsed capabilities:', {
+      chainId,
+      hexChainId,
+      supportsGetCapabilities: result.supportsGetCapabilities,
+      supportsPaymasterService: result.supportsPaymasterService,
+      supportsEip7702: result.supportsEip7702,
+      eip7702SignMethod: result.eip7702SignMethod,
+      reason: result.reason,
+    });
+    return result;
+  } catch (err: unknown) {
+    const e = err as { code?: number; message?: string; data?: unknown };
+    console.warn('[Gasless][RPC <- Wallet] wallet_getCapabilities rejected/failed:', {
+      code: e?.code,
+      message: e?.message || String(err),
+      data: e?.data,
+    });
     // Most standard EOAs (e.g. MetaMask without 5792/7702) reject wallet_getCapabilities with -32601 / 4200
     return {
       supportsGetCapabilities: false,
@@ -136,8 +190,14 @@ export async function ensureWalletChain(
   provider: Eip1193Provider,
   targetChainId: number
 ): Promise<void> {
+  console.info('[Gasless][RPC -> Wallet] Request:', { method: 'eth_chainId' });
   const rawChain = await provider.request({ method: 'eth_chainId' });
   const currentChain = parseChainId(rawChain);
+  console.info('[Gasless][RPC <- Wallet] eth_chainId response:', {
+    rawChain,
+    currentChain,
+    targetChainId,
+  });
 
   const wcProvider = provider as unknown as {
     setDefaultChain?: (chain: string) => void;
@@ -156,11 +216,15 @@ export async function ensureWalletChain(
   }
 
   try {
-    await provider.request({
+    const switchReq = {
       method: 'wallet_switchEthereumChain',
       params: [{ chainId: toHexChainId(targetChainId) }],
-    });
+    };
+    console.info('[Gasless][RPC -> Wallet] Request:', switchReq);
+    const switchRes = await provider.request(switchReq);
+    console.info('[Gasless][RPC <- Wallet] wallet_switchEthereumChain response:', switchRes);
   } catch (err: unknown) {
+    console.warn('[Gasless][RPC <- Wallet] wallet_switchEthereumChain error:', err);
     const code = (err as { code?: number })?.code;
     if (code === 4001) {
       throw new Error('User rejected network switch');

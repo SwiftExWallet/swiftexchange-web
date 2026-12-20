@@ -265,6 +265,13 @@ export function useGaslessSwap() {
         await ensureWalletChain(walletProvider, request.fromChainId);
 
         const { provider, capabilities } = await selectGaslessProvider(request, walletProvider);
+        console.info('[Gasless] Selected provider:', {
+          providerId: provider.id,
+          fromChainId: request.fromChainId,
+          toChainId: request.toChainId,
+          preferPimlicoUniswap: Boolean(request.preferPimlicoUniswap),
+          capabilities,
+        });
         setState(prev => ({
           ...prev,
           phase: 'quoting',
@@ -378,11 +385,19 @@ export function useGaslessSwap() {
           (capabilities.supportsPaymasterService || capabilities.supportsEip7702)
         ) {
           const pimlico = new Pimlico7702Provider();
-          const approveCall = buildErc20ApproveCall(
-            quote.sellToken.address as `0x${string}`,
-            ONEINCH_LIMIT_ORDER_PROTOCOL,
-            BigInt(quote.sellAmountRaw)
-          );
+          const backendApproveTx = signingRequest.metadata.approveTx as
+            { to: `0x${string}`; data: `0x${string}`; value?: string } | undefined;
+          const approveCall = backendApproveTx
+            ? {
+                to: backendApproveTx.to,
+                data: backendApproveTx.data,
+                value: BigInt(backendApproveTx.value || '0'),
+              }
+            : buildErc20ApproveCall(
+                quote.sellToken.address as `0x${string}`,
+                ONEINCH_LIMIT_ORDER_PROTOCOL,
+                BigInt(quote.sellAmountRaw)
+              );
           const approveQuote = await pimlico.quote({
             fromChainId: quote.fromChainId,
             toChainId: quote.fromChainId,
@@ -440,10 +455,35 @@ export function useGaslessSwap() {
           }
         }
 
+        // If Fusion returned an EIP-2612 or Permit2 off-chain permit step, sign permit first,
+        // build the real Fusion order with the permit attached, then sign the order (0 gas total!).
+        let finalSigningRequest = signingRequest;
+        let permitSignature: string | undefined;
+        if (signingRequest.metadata.permitStep && activeProvider.id === 'oneinch_fusion') {
+          const permitSignResult = await executeWalletSign(
+            walletProvider,
+            senderAddress,
+            signingRequest,
+            capabilities,
+            activeProvider
+          );
+          permitSignature = permitSignResult.signature;
+          finalSigningRequest = await (
+            activeProvider as OneInchFusionProvider
+          ).buildOrderAfterPermit(signingRequest, permitSignature, senderAddress);
+
+          if (!mountedRef.current) return;
+          setState(prev => ({
+            ...prev,
+            signingRequest: finalSigningRequest,
+            phase: 'waiting_for_signature',
+          }));
+        }
+
         const signResult = await executeWalletSign(
           walletProvider,
           senderAddress,
-          signingRequest,
+          finalSigningRequest,
           capabilities,
           activeProvider
         );
@@ -460,9 +500,10 @@ export function useGaslessSwap() {
         const submitted = await activeProvider.submit(
           {
             providerId: activeProvider.id,
-            signingRequest,
+            signingRequest: finalSigningRequest,
             signature,
             bundleId,
+            permitSignature,
           },
           walletProvider,
           capabilities
@@ -681,10 +722,30 @@ export function useGaslessSwap() {
             signingReq
           );
         } else {
+          let finalSigningReq = signingReq;
+          let permitSignature: string | undefined;
+          if (signingReq.metadata.permitStep && provider.id === 'oneinch_fusion') {
+            const permitSignResult = await executeWalletSign(
+              localProvider,
+              account.address,
+              signingReq,
+              capabilities,
+              provider
+            );
+            permitSignature = permitSignResult.signature;
+            finalSigningReq = await (provider as OneInchFusionProvider).buildOrderAfterPermit(
+              signingReq,
+              permitSignature,
+              account.address
+            );
+            if (!mountedRef.current) return;
+            setState(prev => ({ ...prev, signingRequest: finalSigningReq }));
+          }
+
           const signResult = await executeWalletSign(
             localProvider,
             account.address,
-            signingReq,
+            finalSigningReq,
             capabilities,
             provider
           );
@@ -693,9 +754,10 @@ export function useGaslessSwap() {
           submitted = await provider.submit(
             {
               providerId: provider.id,
-              signingRequest: signingReq,
+              signingRequest: finalSigningReq,
               signature: signResult.signature,
               bundleId: signResult.bundleId,
+              permitSignature,
             },
             localProvider,
             capabilities
@@ -766,29 +828,47 @@ async function executeWalletSign(
   // Path A: EIP-712 typed data (1inch Fusion / Fusion+ / Permit)
   if (signingRequest.typedData) {
     const payloadJson = JSON.stringify(signingRequest.typedData);
-    console.info(`[Gasless] Requesting eth_signTypedData_v4 on chain ${signingRequest.chainId}`);
+    const typedDataReq = {
+      method: 'eth_signTypedData_v4',
+      params: [senderAddress, payloadJson],
+    };
+    console.info('[Gasless][RPC -> Wallet] Request:', {
+      method: typedDataReq.method,
+      chainId: signingRequest.chainId,
+      senderAddress,
+      typedData: signingRequest.typedData,
+    });
     try {
       const signature = (await withTimeout(
-        walletProvider.request({
-          method: 'eth_signTypedData_v4',
-          params: [senderAddress, payloadJson],
-        }),
+        walletProvider.request(typedDataReq),
         SIGN_TIMEOUT_MS,
         'Timed out waiting for wallet signature. Please check your wallet app.'
       )) as string;
-      console.info('[Gasless] Received eth_signTypedData_v4 signature');
+      console.info('[Gasless][RPC <- Wallet] eth_signTypedData_v4 response:', signature);
       return { signature };
     } catch (err: unknown) {
-      const code = (err as { code?: number })?.code;
+      const e = err as { code?: number; message?: string; data?: unknown };
+      console.warn('[Gasless][RPC <- Wallet] eth_signTypedData_v4 error:', {
+        code: e?.code,
+        message: e?.message,
+        data: e?.data,
+      });
+      const code = e?.code;
       if (code === -32601 || code === 4200) {
+        const fallbackReq = {
+          method: 'eth_signTypedData',
+          params: [senderAddress, payloadJson],
+        };
+        console.info('[Gasless][RPC -> Wallet] Fallback request:', {
+          method: fallbackReq.method,
+          senderAddress,
+        });
         const fallbackSig = (await withTimeout(
-          walletProvider.request({
-            method: 'eth_signTypedData',
-            params: [senderAddress, payloadJson],
-          }),
+          walletProvider.request(fallbackReq),
           SIGN_TIMEOUT_MS,
           'Timed out waiting for wallet signature. Please check your wallet app.'
         )) as string;
+        console.info('[Gasless][RPC <- Wallet] eth_signTypedData response:', fallbackSig);
         return { signature: fallbackSig };
       }
       throw err;
@@ -797,51 +877,78 @@ async function executeWalletSign(
 
   // Path B1: EIP-5792 wallet_sendCalls with ERC-7677 paymasterService
   if (signingRequest.calls && capabilities.supportsPaymasterService) {
-    const res = (await withTimeout(
-      walletProvider.request({
-        method: 'wallet_sendCalls',
-        params: [
-          {
-            version: '1.0',
-            chainId: toHexChainId(signingRequest.chainId),
-            from: senderAddress,
-            calls: signingRequest.calls.map(c => ({
-              to: c.to,
-              data: c.data,
-              value: `0x${BigInt(c.value ?? 0n).toString(16)}`,
-            })),
-            capabilities: {
-              paymasterService: {
-                url: getPimlicoProxyUrl(signingRequest.chainId),
-              },
+    const sendCallsReq = {
+      method: 'wallet_sendCalls',
+      params: [
+        {
+          version: '1.0',
+          chainId: toHexChainId(signingRequest.chainId),
+          from: senderAddress,
+          calls: signingRequest.calls.map(c => ({
+            to: c.to,
+            data: c.data,
+            value: `0x${BigInt(c.value ?? 0n).toString(16)}`,
+          })),
+          capabilities: {
+            paymasterService: {
+              url: getPimlicoProxyUrl(signingRequest.chainId),
             },
           },
-        ],
-      }),
-      SIGN_TIMEOUT_MS,
-      'Timed out waiting for wallet_sendCalls confirmation.'
-    )) as string | { id: string };
+        },
+      ],
+    };
+    console.info('[Gasless][RPC -> Wallet] Request (wallet_sendCalls):', sendCallsReq);
 
-    const bundleId = typeof res === 'string' ? res : res?.id;
-    return { signature: '0x', bundleId };
+    try {
+      const res = (await withTimeout(
+        walletProvider.request(sendCallsReq),
+        SIGN_TIMEOUT_MS,
+        'Timed out waiting for wallet_sendCalls confirmation.'
+      )) as string | { id: string };
+      console.info('[Gasless][RPC <- Wallet] wallet_sendCalls response:', res);
+
+      const bundleId = typeof res === 'string' ? res : res?.id;
+      return { signature: '0x', bundleId };
+    } catch (err: unknown) {
+      const e = err as { code?: number; message?: string; data?: unknown };
+      console.error('[Gasless][RPC <- Wallet] wallet_sendCalls error:', {
+        code: e?.code,
+        message: e?.message,
+        data: e?.data,
+      });
+      throw err;
+    }
   }
 
   // Path B2: EIP-7702 authorization signing (extension/mobile custom or standard method)
   const signMethod = capabilities.eip7702SignMethod || 'wallet_signAuthorization';
-  const authSig = (await withTimeout(
-    walletProvider.request({
-      method: signMethod,
-      params: [
-        {
-          chainId: toHexChainId(signingRequest.chainId),
-          contractAddress: signingRequest.delegationAddress,
-          from: senderAddress,
-        },
-      ],
-    }),
-    SIGN_TIMEOUT_MS,
-    'Timed out waiting for EIP-7702 authorization signature.'
-  )) as string;
+  const authReq = {
+    method: signMethod,
+    params: [
+      {
+        chainId: toHexChainId(signingRequest.chainId),
+        contractAddress: signingRequest.delegationAddress,
+        from: senderAddress,
+      },
+    ],
+  };
+  console.info('[Gasless][RPC -> Wallet] Request (EIP-7702 Auth):', authReq);
 
-  return { signature: authSig };
+  try {
+    const authSig = (await withTimeout(
+      walletProvider.request(authReq),
+      SIGN_TIMEOUT_MS,
+      'Timed out waiting for EIP-7702 authorization signature.'
+    )) as string;
+    console.info(`[Gasless][RPC <- Wallet] ${signMethod} response:`, authSig);
+    return { signature: authSig };
+  } catch (err: unknown) {
+    const e = err as { code?: number; message?: string; data?: unknown };
+    console.error(`[Gasless][RPC <- Wallet] ${signMethod} error:`, {
+      code: e?.code,
+      message: e?.message,
+      data: e?.data,
+    });
+    throw err;
+  }
 }

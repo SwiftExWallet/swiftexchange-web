@@ -33,9 +33,151 @@ function normalizeAddress(token: GaslessTokenInfo): string {
   return token.isNative ? AGGREGATOR_NATIVE : token.address;
 }
 
+export type FusionPermitMode = 'native' | 'router' | 'eip2612' | 'permit2' | 'approve';
+
+export interface FusionPermit2PrepareResponse {
+  mode: FusionPermitMode;
+  signatureRequired?: boolean;
+  typedData?: GaslessSigningRequest['typedData'];
+  approveTx?: {
+    to: `0x${string}`;
+    data: `0x${string}`;
+    value?: string;
+  };
+}
+
 export class OneInchFusionProvider implements GaslessProvider {
   readonly id = 'oneinch_fusion' as const;
   readonly label = '1inch Fusion (Gasless)';
+
+  /**
+   * Calls `POST /swap/1inch/fusion/permit2` to determine the optimal approval mode:
+   * `router`, `eip2612`, `permit2`, `approve`, or `native`.
+   * Returns `null` if unavailable so callers can fall back to the direct allowance check.
+   */
+  async preparePermit2(params: {
+    chain: string;
+    tokenIn: string;
+    amount: string;
+    walletAddress: string;
+  }): Promise<FusionPermit2PrepareResponse | null> {
+    try {
+      const res = await fetchApiResponseFromProxy<FusionPermit2PrepareResponse>(
+        '/swap/1inch/fusion/permit2',
+        'POST',
+        params
+      );
+      const data = ((res.data as unknown as Record<string, unknown>)?.data || res.data) as
+        FusionPermit2PrepareResponse | undefined;
+      if (data && typeof data.mode === 'string') {
+        console.info('[Gasless][Fusion] /fusion/permit2 result:', {
+          mode: data.mode,
+          signatureRequired: data.signatureRequired,
+          hasTypedData: Boolean(data.typedData),
+          hasApproveTx: Boolean(data.approveTx),
+        });
+        return data;
+      }
+      return null;
+    } catch (err) {
+      console.warn('[Gasless][Fusion] /fusion/permit2 unavailable, using fallback check:', err);
+      return null;
+    }
+  }
+
+  /**
+   * Builds the actual 1inch Fusion EIP-712 order after the user signs an EIP-2612 or Permit2 permit.
+   */
+  async buildOrderAfterPermit(
+    permitSigningRequest: GaslessSigningRequest,
+    permitSignature: string,
+    walletAddress: `0x${string}`
+  ): Promise<GaslessSigningRequest> {
+    const meta = permitSigningRequest.metadata;
+    const permitMode = meta.permitMode as 'eip2612' | 'permit2';
+    const permitTypedData = permitSigningRequest.typedData;
+    const msg = (permitTypedData?.message || {}) as Record<string, unknown>;
+
+    const body: Record<string, unknown> = {
+      quote: meta.quoteRaw,
+      tokenIn: meta.tokenIn,
+      tokenOut: meta.tokenOut,
+      amount: meta.amount,
+      walletAddress,
+      chain: meta.chain,
+    };
+
+    if (permitMode === 'eip2612') {
+      body.eip2612 = {
+        signature: permitSignature,
+        value: String(msg.value ?? meta.amount),
+        nonce: String(msg.nonce ?? '0'),
+        deadline: String(msg.deadline ?? '0'),
+      };
+    } else if (permitMode === 'permit2') {
+      const details = (msg.details || {}) as Record<string, unknown>;
+      body.usePermit2 = true;
+      body.permit2 = {
+        signature: permitSignature,
+        amount: String(details.amount ?? meta.amount),
+        expiration: String(details.expiration ?? '0'),
+        nonce: String(details.nonce ?? '0'),
+        sigDeadline: String(msg.sigDeadline ?? '0'),
+      };
+    }
+
+    const res = await fetchApiResponseFromProxy<Record<string, unknown>>(
+      '/swap/1inch/buildFusionOrder',
+      'POST',
+      body
+    );
+
+    const data = ((res.data as Record<string, unknown>)?.data || res.data) as Record<
+      string,
+      unknown
+    >;
+    const typedData = data?.typedData as GaslessSigningRequest['typedData'] | undefined;
+    const orderHash = String(data?.orderHash || '');
+
+    if (!typedData || !orderHash) {
+      throw new Error('Failed to build 1inch Fusion typed data order after permit.');
+    }
+
+    if (
+      typedData.domain?.chainId !== undefined &&
+      Number(typedData.domain.chainId) !== permitSigningRequest.chainId
+    ) {
+      throw new Error(
+        `Order domain chainId (${String(typedData.domain.chainId)}) does not match selected chain (${permitSigningRequest.chainId}).`
+      );
+    }
+
+    return {
+      providerId: this.id,
+      chainId: permitSigningRequest.chainId,
+      noticeTitle: 'Step 2 of 2: Sign gasless swap order',
+      noticeDescription:
+        'Permit signed! Now sign the swap order. A 1inch resolver will execute it and pay the gas fee.',
+      noticeType: 'order',
+      readablePreview: permitSigningRequest.readablePreview.map(item =>
+        item.label === 'Approval'
+          ? { label: 'Approval', value: `${permitMode.toUpperCase()} Signed (0 gas)` }
+          : item
+      ),
+      typedData,
+      metadata: {
+        orderHash,
+        quoteId: data.quoteId || (meta.quoteRaw as Record<string, unknown> | undefined)?.quoteId,
+        extension: data.extension || '0x',
+        order: typedData.message,
+        chain: meta.chain,
+        needsOnChainApproval: false,
+        canPermit: true,
+        permitMode,
+        permitStep: false,
+      },
+    };
+  }
 
   async isSupported(
     chainId: number,
@@ -137,28 +279,101 @@ export class OneInchFusionProvider implements GaslessProvider {
       throw new Error('Quote expired. Please refresh and try again.');
     }
 
-    // Check current allowance & EIP-2612 permit support
+    // 1. Check backend /swap/1inch/fusion/permit2 (supports EIP-2612 & Permit2 off-chain 0-gas permits)
     let needsOnChainApproval = false;
     let canPermit = false;
-    if (!quote.sellToken.isNative) {
-      try {
-        const ethersProvider = new ethers.BrowserProvider(provider as ethers.Eip1193Provider);
-        const erc20 = new ethers.Contract(
-          quote.sellToken.address,
-          ERC20_ALLOWANCE_ABI,
-          ethersProvider
-        );
-        const allowance: bigint = await erc20.allowance(
-          walletAddress,
-          ONEINCH_LIMIT_ORDER_PROTOCOL
-        );
-        needsOnChainApproval = allowance < BigInt(quote.sellAmountRaw);
-      } catch {
-        needsOnChainApproval = true;
-      }
+    let usePermit2 = false;
+    let permit2ApproveTx: { to: `0x${string}`; data: `0x${string}`; value?: string } | undefined;
 
-      if (needsOnChainApproval) {
-        canPermit = await supportsEip2612Permit(quote.sellToken.address, walletAddress, provider);
+    const sellFormatted = ethers.formatUnits(quote.sellAmountRaw, quote.sellToken.decimals);
+    const buyFormatted = ethers.formatUnits(quote.estimatedBuyAmountRaw, quote.buyToken.decimals);
+
+    if (!quote.sellToken.isNative) {
+      const permitPlan = await this.preparePermit2({
+        chain: String(quote.raw.chainSymbol || get1InchChainSymbol(quote.fromChainId)),
+        tokenIn: String(quote.raw.tokenIn || quote.sellToken.address),
+        amount: quote.sellAmountRaw,
+        walletAddress,
+      });
+
+      if (permitPlan) {
+        if (
+          (permitPlan.mode === 'eip2612' ||
+            (permitPlan.mode === 'permit2' && permitPlan.signatureRequired !== false)) &&
+          permitPlan.typedData
+        ) {
+          const isEip2612 = permitPlan.mode === 'eip2612';
+          return {
+            providerId: this.id,
+            chainId: quote.fromChainId,
+            noticeTitle: isEip2612
+              ? 'Step 1 of 2: Sign EIP-2612 Permit (0 gas)'
+              : 'Step 1 of 2: Sign Permit2 Approval (0 gas)',
+            noticeDescription: isEip2612
+              ? 'Your token supports gasless EIP-2612 permit. Sign off-chain to approve without paying gas, then sign the swap order.'
+              : 'Sign a gasless Permit2 approval off-chain, then sign the swap order.',
+            noticeType: 'permit',
+            readablePreview: [
+              { label: 'Sell', value: `${sellFormatted} ${quote.sellToken.symbol}` },
+              { label: 'Est. Receive', value: `${buyFormatted} ${quote.buyToken.symbol}` },
+              {
+                label: 'Approval',
+                value: isEip2612 ? 'EIP-2612 Permit (0 gas)' : 'Permit2 Signature (0 gas)',
+              },
+              { label: 'Network Fee', value: quote.feeDisplay },
+              {
+                label: 'Chain',
+                value: `${get1InchChainSymbol(quote.fromChainId)} (${toHexChainId(quote.fromChainId)})`,
+              },
+            ],
+            typedData: permitPlan.typedData,
+            metadata: {
+              permitStep: true,
+              permitMode: permitPlan.mode,
+              quoteRaw: quote.raw,
+              tokenIn: quote.raw.tokenIn,
+              tokenOut: quote.raw.tokenOut,
+              amount: quote.sellAmountRaw,
+              chain: quote.raw.chainSymbol,
+              needsOnChainApproval: false,
+              canPermit: true,
+            },
+          };
+        }
+
+        if (permitPlan.mode === 'permit2' && permitPlan.signatureRequired === false) {
+          usePermit2 = true;
+          needsOnChainApproval = false;
+          canPermit = true;
+        } else if (permitPlan.mode === 'approve') {
+          needsOnChainApproval = true;
+          canPermit = false;
+          permit2ApproveTx = permitPlan.approveTx;
+        } else if (permitPlan.mode === 'router' || permitPlan.mode === 'native') {
+          needsOnChainApproval = false;
+          canPermit = false;
+        }
+      } else {
+        // Fallback: direct on-chain allowance & EIP-2612 check
+        try {
+          const ethersProvider = new ethers.BrowserProvider(provider as ethers.Eip1193Provider);
+          const erc20 = new ethers.Contract(
+            quote.sellToken.address,
+            ERC20_ALLOWANCE_ABI,
+            ethersProvider
+          );
+          const allowance: bigint = await erc20.allowance(
+            walletAddress,
+            ONEINCH_LIMIT_ORDER_PROTOCOL
+          );
+          needsOnChainApproval = allowance < BigInt(quote.sellAmountRaw);
+        } catch {
+          needsOnChainApproval = true;
+        }
+
+        if (needsOnChainApproval) {
+          canPermit = await supportsEip2612Permit(quote.sellToken.address, walletAddress, provider);
+        }
       }
     }
 
@@ -172,6 +387,7 @@ export class OneInchFusionProvider implements GaslessProvider {
         amount: quote.sellAmountRaw,
         walletAddress,
         chain: quote.raw.chainSymbol,
+        ...(usePermit2 ? { usePermit2: true } : {}),
       }
     );
 
@@ -195,9 +411,6 @@ export class OneInchFusionProvider implements GaslessProvider {
         `Order domain chainId (${String(typedData.domain.chainId)}) does not match selected chain (${quote.fromChainId}).`
       );
     }
-
-    const sellFormatted = ethers.formatUnits(quote.sellAmountRaw, quote.sellToken.decimals);
-    const buyFormatted = ethers.formatUnits(quote.estimatedBuyAmountRaw, quote.buyToken.decimals);
 
     return {
       providerId: this.id,
@@ -225,6 +438,8 @@ export class OneInchFusionProvider implements GaslessProvider {
         chain: quote.raw.chainSymbol,
         needsOnChainApproval,
         canPermit,
+        ...(usePermit2 ? { usePermit2: true, permitMode: 'permit2' } : {}),
+        ...(permit2ApproveTx ? { approveTx: permit2ApproveTx } : {}),
       },
     };
   }
