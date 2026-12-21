@@ -1,4 +1,13 @@
-import { ArrowLeft, Check, ExternalLink, ShieldCheck, Sparkles, Wallet, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  ExternalLink,
+  ShieldCheck,
+  Sparkles,
+  Wallet,
+  X,
+} from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ROUTES } from '../../../constants/routes';
@@ -256,13 +265,19 @@ export const WalletListModal: React.FC = () => {
       setConnectingWallet(null);
 
       const currentWallets = useWalletStore.getState().connectedWallets;
-      if (useWalletStore.getState().isModalOpen && currentWallets.evm?.address) {
-        setViewMode('onboarding');
-      } else if (currentWallets.stellar?.address) {
-        if (!useWalletStore.getState().isAuthenticated) {
+      const hasEvm = Boolean(currentWallets.evm?.address);
+      const hasStellar = Boolean(currentWallets.stellar?.address);
+      const authed = useWalletStore.getState().isAuthenticated;
+
+      if (!useWalletStore.getState().isModalOpen) return;
+
+      if (hasEvm || hasStellar) {
+        if (!authed) {
           setViewMode('onboarding');
-        } else {
+        } else if (hasEvm && hasStellar) {
           handleComplete();
+        } else {
+          setViewMode('wallets');
         }
       } else {
         setViewMode('wallets');
@@ -290,13 +305,19 @@ export const WalletListModal: React.FC = () => {
       setConnectingWallet(null);
 
       const currentWallets = useWalletStore.getState().connectedWallets;
-      if (useWalletStore.getState().isModalOpen && currentWallets.evm?.address) {
-        setViewMode('onboarding');
-      } else if (currentWallets.stellar?.address) {
-        if (!useWalletStore.getState().isAuthenticated) {
+      const hasEvm = Boolean(currentWallets.evm?.address);
+      const hasStellar = Boolean(currentWallets.stellar?.address);
+      const authed = useWalletStore.getState().isAuthenticated;
+
+      if (!useWalletStore.getState().isModalOpen) return;
+
+      if (hasEvm || hasStellar) {
+        if (!authed) {
           setViewMode('onboarding');
-        } else {
+        } else if (hasEvm && hasStellar) {
           handleComplete();
+        } else {
+          setViewMode('wallets');
         }
       } else {
         setViewMode('wallets');
@@ -328,18 +349,17 @@ export const WalletListModal: React.FC = () => {
         const currentWallets = useWalletStore.getState().connectedWallets;
         const isEvmReady = Boolean(currentWallets.evm?.address);
         const isStellarReady = Boolean(currentWallets.stellar?.address);
+        const authed = useWalletStore.getState().isAuthenticated;
 
         if (!useWalletStore.getState().isModalOpen) {
           return;
         }
 
-        if (wallet.type === 'evm' && isEvmReady) {
-          setViewMode('onboarding');
-        } else if (wallet.type === 'stellar' && isStellarReady) {
-          if (!useWalletStore.getState().isAuthenticated) {
+        if ((wallet.type === 'evm' && isEvmReady) || (wallet.type === 'stellar' && isStellarReady)) {
+          if (!authed) {
             setViewMode('onboarding');
           } else {
-            handleComplete();
+            setViewMode('wallets');
           }
         } else {
           setViewMode('wallets');
@@ -521,141 +541,113 @@ export const WalletListModal: React.FC = () => {
             key={id}
             onClick={onClick}
             disabled={disabled}
-            style={{
-              borderColor: 'color-mix(in srgb, #3b82f6 35%, var(--color-border))',
-              background: 'color-mix(in srgb, var(--color-bg-secondary) 88%, #3b82f6 6%)',
-            }}
-            className="flex items-center gap-3 p-3 rounded-2xl border hover:border-blue-400 hover:shadow-[0_0_18px_rgba(59,130,246,0.3)] hover:bg-[color-mix(in_srgb,var(--color-bg-secondary)_75%,#3b82f6_12%)] transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed group relative w-full text-left"
+            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl bg-[var(--color-bg-tertiary)]/80 hover:bg-[var(--color-bg-hover)] border border-[var(--color-border)]/70 hover:border-[var(--color-border-dark)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed group relative text-left cursor-pointer"
           >
             {isConnecting && (
               <div
                 style={{
                   background: 'color-mix(in srgb, var(--color-bg-secondary) 85%, transparent)',
                 }}
-                className="absolute inset-0 flex items-center justify-center rounded-2xl backdrop-blur-sm z-10"
+                className="absolute inset-0 flex items-center justify-center rounded-xl backdrop-blur-sm z-10"
               >
-                <div
-                  style={{
-                    borderColor: '#3b82f6',
-                    borderTopColor: 'transparent',
-                  }}
-                  className="w-5 h-5 border-2 rounded-full animate-spin"
-                />
+                <div className="w-4 h-4 border-2 border-[var(--color-brand-primary)] border-t-transparent rounded-full animate-spin" />
               </div>
             )}
 
-            <div
-              style={{ background: 'var(--color-bg-tertiary)' }}
-              className="w-12 h-12 rounded-xl flex items-center justify-center p-1 border border-blue-500/30 shadow-sm group-hover:scale-105 group-hover:border-blue-400 transition-all flex-shrink-0"
-            >
+            <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-[var(--color-bg-secondary)] border border-[var(--color-border)]/60 overflow-hidden flex-shrink-0">
               <img
                 src={icon}
                 alt={name}
-                className="w-10 h-10 object-contain rounded-lg"
+                className="w-6 h-6 object-contain rounded"
                 onError={e => {
                   e.currentTarget.style.display = 'none';
                   const p = e.currentTarget.parentElement;
                   if (p) {
                     p.textContent = name[0];
                     p.style.color = 'var(--color-text-muted)';
-                    p.style.fontWeight = '700';
-                    p.style.fontSize = '1.1rem';
+                    p.style.fontWeight = '600';
+                    p.style.fontSize = '0.9rem';
                   }
                 }}
               />
             </div>
 
             <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-1.5">
-                <span
-                  style={{ color: 'var(--color-text-primary)' }}
-                  className="text-xs font-bold truncate group-hover:text-blue-300 transition-colors"
-                >
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-medium text-[var(--color-text-primary)]">
                   {name}
                 </span>
                 {badge && (
-                  <span className="text-[8px] font-bold px-1.5 py-0.5 rounded-md bg-blue-500/20 text-blue-300 border border-blue-500/40 uppercase tracking-wider leading-none shadow-[0_0_8px_rgba(59,130,246,0.35)] flex-shrink-0">
+                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 leading-none">
                     {badge}
                   </span>
                 )}
               </div>
-              <p className="text-[10px] text-blue-300/80 font-medium truncate mt-0.5">
-                EVM + Stellar Dual
+              <p className="text-xs text-[var(--color-text-muted)] leading-snug">
+                {id === 'unified-swiftex' ? 'EVM & Stellar' : 'EVM & Stellar · QR code'}
               </p>
             </div>
+
+            <ChevronRight className="w-4 h-4 text-[var(--color-text-muted)] group-hover:text-[var(--color-text-primary)] transition-colors flex-shrink-0" />
           </button>
         );
       }
 
-      // Icon-first grid card with big icon and reduced padding
       return (
         <button
           key={id}
           onClick={onClick}
           disabled={disabled}
-          style={{
-            borderColor: 'var(--color-border)',
-            background: 'var(--color-bg-tertiary)',
-          }}
-          className="flex flex-col items-center justify-center gap-2 p-2.5 rounded-2xl border hover:border-[var(--color-brand-primary)] hover:bg-[color-mix(in_srgb,var(--color-brand-primary)_8%,transparent)] hover:shadow-lg transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed group relative aspect-square"
+          className="flex items-center gap-3 w-full px-3 py-2 rounded-xl hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed group relative text-left cursor-pointer"
         >
           {isConnecting && (
             <div
               style={{
                 background: 'color-mix(in srgb, var(--color-bg-secondary) 85%, transparent)',
               }}
-              className="absolute inset-0 flex items-center justify-center rounded-2xl backdrop-blur-sm z-10"
+              className="absolute inset-0 flex items-center justify-center rounded-xl backdrop-blur-sm z-10"
             >
-              <div
-                style={{
-                  borderColor: 'var(--color-brand-primary)',
-                  borderTopColor: 'transparent',
-                }}
-                className="w-5 h-5 border-2 rounded-full animate-spin"
-              />
+              <div className="w-4 h-4 border-2 border-[var(--color-brand-primary)] border-t-transparent rounded-full animate-spin" />
             </div>
           )}
 
-          <div className="relative flex items-center justify-center">
-            <div
-              style={{ background: 'var(--color-bg-secondary)' }}
-              className="w-14 h-14 rounded-2xl flex items-center justify-center p-1 border border-[var(--color-border)] shadow-sm group-hover:scale-105 group-hover:border-[var(--color-brand-primary)]/50 transition-all flex-shrink-0"
-            >
+          <div className="relative flex-shrink-0">
+            <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-[var(--color-bg-tertiary)] border border-[var(--color-border)]/50 overflow-hidden">
               <img
                 src={icon}
                 alt={name}
-                className="w-11 h-11 object-contain rounded-xl"
+                className="w-5 h-5 object-contain rounded"
                 onError={e => {
                   e.currentTarget.style.display = 'none';
                   const p = e.currentTarget.parentElement;
                   if (p) {
                     p.textContent = name[0];
                     p.style.color = 'var(--color-text-muted)';
-                    p.style.fontWeight = '700';
-                    p.style.fontSize = '1.2rem';
+                    p.style.fontWeight = '600';
+                    p.style.fontSize = '0.85rem';
                   }
                 }}
               />
             </div>
+          </div>
+
+          <span className="text-sm font-medium text-[var(--color-text-primary)] flex-1 truncate">
+            {name}
+          </span>
+
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {badge && (
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
+                {badge}
+              </span>
+            )}
             {isInstalled && (
               <span
-                className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[var(--color-bg-secondary)] shadow-sm"
+                className="w-1.5 h-1.5 rounded-full bg-emerald-400"
                 title="Installed"
               />
             )}
           </div>
-
-          <span
-            style={{ color: 'var(--color-text-primary)' }}
-            className="text-[11px] font-semibold text-center leading-tight line-clamp-1 group-hover:text-[var(--color-brand-primary)] transition-colors px-1 w-full"
-          >
-            {name}
-          </span>
-          {badge && (
-            <span className="text-[8px] font-bold px-1.5 py-0.5 rounded bg-[var(--color-brand-primary)]/15 text-[var(--color-brand-primary)] uppercase tracking-wider leading-none">
-              {badge}
-            </span>
-          )}
         </button>
       );
     },
@@ -669,7 +661,7 @@ export const WalletListModal: React.FC = () => {
         ? [...wallets].sort((a, b) => (a.id === lastId ? -1 : b.id === lastId ? 1 : 0))
         : wallets;
       return (
-        <div className="grid grid-cols-4 gap-2.5">
+        <div className="space-y-0.5">
           {sorted.map(wallet => {
             const key = `${wallet.type}-${wallet.id}`;
             const isWalletInstalled = isInstalled(wallet.id);
@@ -754,13 +746,21 @@ export const WalletListModal: React.FC = () => {
                   Connected
                 </span>
               </div>
-              <p
+              <div
                 style={{ color: 'var(--color-text-muted)' }}
-                className="text-xs font-mono mt-0.5 truncate"
+                className="text-xs font-mono mt-0.5 space-y-0.5"
               >
-                {config?.name ?? 'Wallet'} •{' '}
-                {activeWallet ? formatAddress(activeWallet.address) : ''}
-              </p>
+                {connectedWallets.evm?.address && (
+                  <p className="truncate">
+                    EVM • {formatAddress(connectedWallets.evm.address)}
+                  </p>
+                )}
+                {connectedWallets.stellar?.address && (
+                  <p className="truncate">
+                    Stellar • {formatAddress(connectedWallets.stellar.address)}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
 
@@ -883,12 +883,28 @@ export const WalletListModal: React.FC = () => {
 
   if (!isModalOpen) return null;
 
-  const isUnifiedConnecting = connectingWallet === 'unified-wc';
+  const isUnifiedConnecting =
+    connectingWallet === 'unified-wc' || connectingWallet === 'unified-swiftex';
+  const isReownOverlayActive =
+    isUnifiedConnecting ||
+    connectingWallet === 'evm-walletconnect' ||
+    connectingWallet === 'stellar-walletconnect';
+
+  const filteredEvmWallets =
+    !evmConnected && !stellarConnected
+      ? dynamicEvmWallets.filter(w => w.id !== 'swiftex')
+      : dynamicEvmWallets;
+  const filteredStellarWallets =
+    !evmConnected && !stellarConnected
+      ? dynamicStellarWallets.filter(w => w.id !== 'swiftex')
+      : dynamicStellarWallets;
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-end md:items-center justify-center animate-fade-in"
-      style={{ background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(8px)' }}
+      className={`fixed inset-0 z-[60] flex items-end md:items-center justify-center transition-opacity duration-150 ${
+        isReownOverlayActive ? 'opacity-0 pointer-events-none' : 'opacity-100 animate-fade-in'
+      }`}
+      style={{ background: 'rgba(0,0,0,0.68)', backdropFilter: 'blur(6px)' }}
       onClick={handleModalClose}
     >
       <div
@@ -896,7 +912,7 @@ export const WalletListModal: React.FC = () => {
           background: 'var(--color-bg-secondary)',
           borderColor: 'var(--color-border)',
         }}
-        className={`w-full md:w-[480px] rounded-t-3xl md:rounded-3xl shadow-2xl max-h-[92vh] flex flex-col border ${
+        className={`w-full md:w-[390px] rounded-t-3xl md:rounded-2xl shadow-2xl max-h-[86vh] flex flex-col border ${
           isMobile ? 'animate-slide-up' : 'animate-fade-in'
         }`}
         onClick={e => e.stopPropagation()}
@@ -966,7 +982,7 @@ export const WalletListModal: React.FC = () => {
           </div>
         )}
 
-        <div className="p-6 overflow-y-auto scrollbar-thin space-y-5 flex-1">
+        <div className="px-4 py-4 overflow-y-auto scrollbar-none space-y-4 flex-1">
           {viewMode === 'onboarding' ? (
             renderOnboardingView()
           ) : (
@@ -1004,96 +1020,50 @@ export const WalletListModal: React.FC = () => {
               )}
 
               {(!evmConnected || !stellarConnected) && (
-                <div className="space-y-5">
+                <div className="space-y-4">
                   {!evmConnected && !stellarConnected && (
-                    <div className="relative p-[1.5px] rounded-2xl overflow-hidden shadow-[0_0_28px_-4px_rgba(59,130,246,0.28)]">
-                      <div className="absolute -inset-[150%] animate-[spin_7s_linear_infinite] bg-[conic-gradient(from_0deg_at_50%_50%,transparent_0%,rgba(59,130,246,0.05)_15%,rgba(96,165,250,0.85)_35%,rgba(147,197,253,1)_45%,rgba(99,102,241,0.7)_55%,rgba(59,130,246,0.05)_75%,transparent_100%)] opacity-95 will-change-transform" />
-                      <div
-                        style={{
-                          background:
-                            'color-mix(in srgb, var(--color-bg-secondary) 95%, #1e3a8a 5%)',
-                        }}
-                        className="relative rounded-2xl p-3.5 space-y-3"
-                      >
-                        <div className="flex items-center justify-between">
-                          <h3 className="text-xs font-bold uppercase tracking-wider text-blue-300">
-                            Unified Multi-Chain
-                          </h3>
-                          <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/40 uppercase tracking-wider shadow-[0_0_10px_rgba(59,130,246,0.3)]">
-                            Recommended
-                          </span>
-                        </div>
-                        <p style={{ color: 'var(--color-text-muted)' }} className="text-xs">
-                          Connect EVM & Stellar simultaneously in a single session
-                        </p>
-
-                        <div className="grid grid-cols-2 gap-2.5 pt-0.5">
-                          {renderWalletCard({
-                            id: 'unified-swiftex',
-                            name: 'SwiftEx Wallet',
-                            icon: '/logo.png',
-                            badge: 'REC',
-                            isConnecting: connectingWallet === 'unified-swiftex',
-                            onClick: handleSwiftExUnifiedConnect,
-                            disabled: isAnyActionInProgress,
-                            variant: 'unified',
-                          })}
-
-                          {renderWalletCard({
-                            id: 'unified-wc',
-                            name: 'WalletConnect',
-                            icon: WALLETCONNECT_ICON,
-                            isConnecting: isUnifiedConnecting,
-                            onClick: handleUnifiedConnect,
-                            disabled: isAnyActionInProgress,
-                            variant: 'unified',
-                          })}
-                        </div>
-                      </div>
+                    <div className="space-y-2">
+                      {renderWalletCard({
+                        id: 'unified-swiftex',
+                        name: 'SwiftEx Wallet',
+                        icon: '/logo.png',
+                        badge: 'Recommended',
+                        isConnecting: connectingWallet === 'unified-swiftex',
+                        onClick: handleSwiftExUnifiedConnect,
+                        disabled: isAnyActionInProgress,
+                        variant: 'unified',
+                      })}
+                      {renderWalletCard({
+                        id: 'unified-wc',
+                        name: 'WalletConnect',
+                        icon: WALLETCONNECT_ICON,
+                        isConnecting: connectingWallet === 'unified-wc',
+                        onClick: handleUnifiedConnect,
+                        disabled: isAnyActionInProgress,
+                        variant: 'unified',
+                      })}
                     </div>
                   )}
 
                   {!evmConnected && (
-                    <div className="space-y-2.5">
-                      <div>
-                        <h3
-                          style={{ color: 'var(--color-text-primary)' }}
-                          className="text-xs font-bold uppercase tracking-wider"
-                        >
-                          EVM Wallets
-                        </h3>
-                        <p style={{ color: 'var(--color-text-muted)' }} className="text-xs mt-0.5">
-                          MetaMask, Trust, Rainbow, or browser extension
-                        </p>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between px-3 pb-1">
+                        <span className="text-[11px] font-medium text-[var(--color-text-muted)] uppercase tracking-wider">
+                          {stellarConnected ? 'Add EVM Wallet' : 'EVM'}
+                        </span>
                       </div>
-                      {renderWalletGrid(dynamicEvmWallets, isAnyActionInProgress)}
+                      {renderWalletGrid(filteredEvmWallets, isAnyActionInProgress)}
                     </div>
                   )}
 
                   {!stellarConnected && (
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <h3
-                            style={{ color: 'var(--color-text-primary)' }}
-                            className="text-xs font-bold uppercase tracking-wider"
-                          >
-                            {evmConnected ? 'Add Stellar Wallet' : 'Stellar Wallets'}
-                          </h3>
-                          <p
-                            style={{ color: 'var(--color-text-muted)' }}
-                            className="text-xs mt-0.5"
-                          >
-                            Freighter, LOBSTR, SwiftEx for Stellar network
-                          </p>
-                        </div>
-                        {evmConnected && (
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                            Multi-Chain
-                          </span>
-                        )}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between px-3 pb-1">
+                        <span className="text-[11px] font-medium text-[var(--color-text-muted)] uppercase tracking-wider">
+                          {evmConnected ? 'Add Stellar Wallet' : 'Stellar'}
+                        </span>
                       </div>
-                      {renderWalletGrid(dynamicStellarWallets, isAnyActionInProgress)}
+                      {renderWalletGrid(filteredStellarWallets, isAnyActionInProgress)}
                     </div>
                   )}
                 </div>

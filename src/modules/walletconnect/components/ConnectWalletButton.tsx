@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Copy, KeyRound, Loader2, Plus, ShieldOff, X } from 'lucide-react';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { useAsterAgent } from '../../perps/adapters/aster/hooks/useAsterAgent';
 import { useHyperliquidAgent } from '../../perps/adapters/hyperliquid/hooks/useHyperliquidAgent';
@@ -27,10 +28,21 @@ export const ConnectWalletButton: React.FC = () => {
   const hyperliquidAgent = useHyperliquidAgent();
   const activeAgent = currentExchange === 'hyperliquid' ? hyperliquidAgent : asterAgent;
   const [showDropdown, setShowDropdown] = useState(false);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+  );
   const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
   const [disconnectHint, setDisconnectHint] = useState<string | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
 
   const formatAddress = (addr: string) => `${addr.slice(0, 6)}...${addr.slice(-4)}`;
 
@@ -139,27 +151,37 @@ export const ConnectWalletButton: React.FC = () => {
         />
       </button>
 
-      {showDropdown && (
-        <>
-          <div
-            className="fixed inset-0 z-40 bg-black/40 lg:bg-black/5 backdrop-blur-[2px] lg:backdrop-blur-none transition-all duration-300"
-            onClick={() => setShowDropdown(false)}
-          />
+      {showDropdown &&
+        (() => {
+          const panel = (
+            <>
+              <div
+                className={
+                  isMobile
+                    ? 'fixed inset-0 z-[99990] bg-black/60 backdrop-blur-[2px]'
+                    : 'fixed inset-0 z-40'
+                }
+                onClick={() => setShowDropdown(false)}
+              />
 
-          <div
-            style={{
-              background: 'var(--color-bg-secondary)',
-            }}
-            className="fixed lg:absolute bottom-0 lg:bottom-auto lg:top-full left-0 lg:left-auto lg:right-0 w-full lg:w-80 z-50 overflow-hidden border-t lg:border border-color rounded-t-[2.5rem] lg:rounded-xl shadow-premium animate-slide-up lg:animate-fade-in pb-[env(safe-area-inset-bottom)] lg:pb-0"
-          >
-            <div className="lg:hidden flex justify-center pt-4 pb-1">
-              <div className="w-12 h-1.5 rounded-full bg-divider/20" />
-            </div>
+              <div
+                style={{
+                  background: 'var(--color-bg-secondary)',
+                }}
+                className={
+                  isMobile
+                    ? 'fixed bottom-0 left-0 right-0 w-full max-h-[85dvh] flex flex-col z-[99991] overflow-hidden border-t border-color rounded-t-[2rem] shadow-premium animate-slide-up pb-[env(safe-area-inset-bottom)]'
+                    : 'absolute top-full right-0 mt-2 w-80 z-50 overflow-hidden border border-color rounded-xl shadow-premium animate-fade-in'
+                }
+              >
+                <div className="lg:hidden flex justify-center pt-4 pb-1 shrink-0">
+                  <div className="w-12 h-1.5 rounded-full bg-divider/20" />
+                </div>
 
-            <div
-              style={{ borderBottom: '1px solid var(--color-border)' }}
-              className="flex items-center justify-between px-6 py-4"
-            >
+                <div
+                  style={{ borderBottom: '1px solid var(--color-border)' }}
+                  className="flex items-center justify-between px-6 py-4 shrink-0"
+                >
               <span
                 style={{ color: 'var(--color-text-primary)' }}
                 className="text-sm font-semibold"
@@ -401,8 +423,12 @@ export const ConnectWalletButton: React.FC = () => {
               </button>
             </div>
           </div>
-        </>
-      )}
+            </>
+          );
+          return isMobile && typeof document !== 'undefined'
+            ? createPortal(panel, document.body)
+            : panel;
+        })()}
     </div>
   );
 };

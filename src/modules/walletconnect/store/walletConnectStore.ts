@@ -340,10 +340,21 @@ export const useWalletStore = create<WalletState & WalletActions>()(
           connectingWalletId: null,
         }));
 
-        if (result.evm) {
-          get().authenticateEvm();
-        } else if (result.stellar && !result.evm) {
-          get().authenticateStellar();
+        const newLinkedChains: ('evm' | 'stellar')[] = [];
+        if (result.evm) newLinkedChains.push('evm');
+        if (result.stellar) newLinkedChains.push('stellar');
+
+        if (!get().isAuthenticated || !getCurrentTokenInfo()) {
+          // Always trigger at most ONE auth signature even when both EVM + Stellar connect
+          if (result.evm) {
+            get().authenticateEvm();
+          } else if (result.stellar) {
+            get().authenticateStellar();
+          }
+        } else if (newLinkedChains.length > 0) {
+          set(state => ({
+            linkedChains: Array.from(new Set([...state.linkedChains, ...newLinkedChains])),
+          }));
         }
 
         const nextWallets = { ...get().connectedWallets, ...walletUpdates };
@@ -368,6 +379,7 @@ export const useWalletStore = create<WalletState & WalletActions>()(
       const evm = get().connectedWallets.evm;
       if (!evm) return;
       if (get().isAuthenticating) return;
+      if (get().isAuthenticated && getCurrentTokenInfo()) return;
 
       const controller = new AbortController();
       set({ isAuthenticating: true, authError: null, authAbortController: controller });
@@ -447,6 +459,7 @@ export const useWalletStore = create<WalletState & WalletActions>()(
     authenticateStellar: async () => {
       const state = get();
       if (state.isAuthenticating) return;
+      if (state.isAuthenticated && getCurrentTokenInfo()) return;
 
       const stellar = state.connectedWallets.stellar;
       if (!stellar) return;

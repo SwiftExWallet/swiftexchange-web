@@ -21,7 +21,7 @@
       "destination": "https://api.stellar.expert/:path*"
     },
     {
-      "source": "/((?!pnl|api-stellar-expert).*)",
+      "source": "/((?!pnl|api-stellar-expert|api/).*)",
       "destination": "/"
     }
   ],
