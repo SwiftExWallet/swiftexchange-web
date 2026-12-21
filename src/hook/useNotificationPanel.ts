@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { type NotificationType, useNotificationStore } from '@/store/notificationStore';
 import { playNotificationSound } from '@/utils/notificationSound';
@@ -45,7 +46,16 @@ export function useNotificationPanel(filterType?: NotificationType) {
   const [search, setSearch] = useState('');
 
   const { notifications, clearAll, markAsRead, removeNotification, soundEnabled, setSoundEnabled } =
-    useNotificationStore();
+    useNotificationStore(
+      useShallow(s => ({
+        notifications: s.notifications,
+        clearAll: s.clearAll,
+        markAsRead: s.markAsRead,
+        removeNotification: s.removeNotification,
+        soundEnabled: s.soundEnabled,
+        setSoundEnabled: s.setSoundEnabled,
+      }))
+    );
 
   const toggleSound = useCallback(() => {
     const nextState = !soundEnabled;

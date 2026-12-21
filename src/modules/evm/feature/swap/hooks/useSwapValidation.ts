@@ -95,7 +95,7 @@ export function useSwapValidation(params: UseSwapValidationParams) {
   const isSameAssetSelected = useMemo(() => {
     return (
       actionType === 'SWAP' &&
-      fromChainId === toChainId &&
+      String(fromChainId) === String(toChainId) &&
       checkSameAsset(selectedSellAsset, selectedBuyAsset) &&
       !!selectedSellAsset
     );

@@ -1,6 +1,7 @@
 import { AlertTriangle, CheckCircle2, Clock, ExternalLink, Loader2 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
+import { useShallow } from 'zustand/react/shallow';
 
 import {
   PENDING_REQUEST_TTL_MS,
@@ -8,7 +9,14 @@ import {
 } from '@/modules/walletconnect/store/globalTxStore';
 
 export const PendingTransactionBanner: React.FC = () => {
-  const { status, pendingRequest, clearPending, isLocked } = useGlobalTxStore();
+  const { status, pendingRequest, clearPending, isLocked } = useGlobalTxStore(
+    useShallow(s => ({
+      status: s.status,
+      pendingRequest: s.pendingRequest,
+      clearPending: s.clearPending,
+      isLocked: s.isLocked,
+    }))
+  );
   const [secondsLeft, setSecondsLeft] = useState<number>(0);
   const [isDismissing, setIsDismissing] = useState(false);
 

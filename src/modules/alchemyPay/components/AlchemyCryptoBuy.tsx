@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle, Loader2, RefreshCw, X } from 'lucide-react';
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import Select from 'react-select';
 
 import { ActionGuard } from '../../commonfeature/components/ActionGuard';
@@ -8,9 +9,12 @@ import { useAlchemyBuy } from '../hook/useAlchemyBuy';
 
 const AlchemyCryptoBuy = ({
   onOrderStateChange,
+  hideProviderCard = false,
 }: {
   onOrderStateChange: (active: boolean) => void;
+  hideProviderCard?: boolean;
 }) => {
+  const { t } = useTranslation('trading');
   const {
     setOrderError,
     paymentTab,
@@ -121,17 +125,21 @@ const AlchemyCryptoBuy = ({
   return (
     <div className="space-y-4">
       {/* Payment Provider */}
-      <div className="card">
-        <label className="block text-sm font-semibold text-primary mb-3">Payment Provider</label>
-        <div className="bg-tertiary border border-color rounded-lg px-4 py-3">
-          <span className="text-primary font-medium">Alchemy Pay</span>
-          <span className="ml-2 text-xs text-muted">(Secure & Regulated)</span>
+      {!hideProviderCard && (
+        <div className="card">
+          <label className="block text-sm font-semibold text-primary mb-3">
+            {t('fiat.paymentProvider')}
+          </label>
+          <div className="bg-tertiary border border-color rounded-lg px-4 py-3">
+            <span className="text-primary font-medium">Alchemy Pay</span>
+            <span className="ml-2 text-xs text-muted">{t('fiat.secureAndRegulated')}</span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* You Pay */}
       <div className="card">
-        <label className="block text-sm font-semibold text-primary mb-3">You Pay</label>
+        <label className="block text-sm font-semibold text-primary mb-3">{t('fiat.youPay')}</label>
         <div className="flex flex-col sm:flex-row gap-3">
           <input
             type="text"
@@ -153,9 +161,10 @@ const AlchemyCryptoBuy = ({
               }
             }}
             className={`input flex-1 ${quoteError ? 'input-danger' : ''}`}
-            placeholder={`Enter amount (Min: ${
-              selectedPaymentOption?.payMin || MIN_AMOUNT
-            } ${selectedPaymentOption?.currency || ''})`}
+            placeholder={t('fiat.enterAmountMin', {
+              min: selectedPaymentOption?.payMin || MIN_AMOUNT,
+              currency: selectedPaymentOption?.currency || '',
+            })}
           />
           <div className="w-full sm:w-1/3">
             <Select
@@ -206,11 +215,11 @@ const AlchemyCryptoBuy = ({
 
       {/* You Get */}
       <div className="card">
-        <label className="block text-sm font-semibold text-primary mb-3">You Get</label>
+        <label className="block text-sm font-semibold text-primary mb-3">{t('fiat.youGet')}</label>
         <div className="flex flex-col sm:flex-row gap-3">
           <input
             type="text"
-            value={isLoadingQuote ? 'Loading...' : cryptoAmount}
+            value={isLoadingQuote ? t('fiat.loading') : cryptoAmount}
             readOnly
             className="input flex-1 bg-tertiary font-mono"
           />
@@ -223,7 +232,7 @@ const AlchemyCryptoBuy = ({
               styles={getSelectStyles()}
               menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
               classNamePrefix="select"
-              placeholder="Select Asset"
+              placeholder={t('fiat.selectAsset')}
               formatOptionLabel={(option: any) => (
                 <div className="flex items-center gap-2">
                   {option.icon && (
@@ -355,7 +364,7 @@ const AlchemyCryptoBuy = ({
             </div>
           </div>
           <button onClick={handleCloseTab} className="btn-danger btn  w-full">
-            Close Existing Tab
+            {t('fiat.closeExistingTab')}
           </button>
         </div>
       )}
@@ -378,10 +387,10 @@ const AlchemyCryptoBuy = ({
             {isCreatingOrder ? (
               <div className="flex items-center justify-center gap-2">
                 <Loader2 className="w-5 h-5 animate-spin" />
-                Creating Order...
+                {t('fiat.creatingOrder')}
               </div>
             ) : (
-              'Continue to Payment'
+              t('fiat.continueToPayment')
             )}
           </button>
         </ActionGuard>

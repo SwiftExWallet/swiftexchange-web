@@ -8,7 +8,11 @@ import {
   Settings,
 } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
+
+import { ErrorBoundary } from '@/components/core/ErrorBoundary';
 
 // import InfoBanner from '../../../../components/common/InfoBanner';
 import { useTransactionModalStore } from '../../../../store/transactionModalStore';
@@ -35,6 +39,7 @@ const StellarTradingChart = lazy(() => import('../chart/StellarTradingChart'));
 const TradeTransactionUI = lazy(() => import('../TradeTransactionUI'));
 
 const AmmSwapUI = () => {
+  const { t } = useTranslation('trading');
   const isMobile = useIsMobile();
   const { sidebarRef, stickyStyle } = useStickySidebar();
   const [mobileTab, setMobileTab] = useState<'swap' | 'chart'>('swap');
@@ -66,6 +71,7 @@ const AmmSwapUI = () => {
     setSlippageTolerance,
     swapTokens,
     refreshQuote,
+    ensureToTokenTrustline,
     buildTransaction,
     executeSwapWithWalletConnect,
     reset,
@@ -84,7 +90,16 @@ const AmmSwapUI = () => {
     setSelectedChartPair,
     preSelectedToken,
     setPreSelectedToken,
-  } = useAmmSwapStore();
+  } = useAmmSwapStore(
+    useShallow(s => ({
+      setDefaultSlippage: s.setDefaultSlippage,
+      isDynamicSlippage: s.isDynamicSlippage,
+      setIsDynamicSlippage: s.setIsDynamicSlippage,
+      setSelectedChartPair: s.setSelectedChartPair,
+      preSelectedToken: s.preSelectedToken,
+      setPreSelectedToken: s.setPreSelectedToken,
+    }))
+  );
 
   const isMainnet = currentNetwork === 'mainnet';
   const stellarChainId = isMainnet ? 'pubnet' : 'testnet';
@@ -188,13 +203,15 @@ const AmmSwapUI = () => {
 
     setSwapStatus('pending');
     try {
-      const tx = await buildTransaction();
       const provider = getProvider(WalletType.STELLAR);
 
       if (!provider) {
         throw new Error('Stellar wallet provider not available');
       }
 
+      await ensureToTokenTrustline(provider);
+
+      const tx = await buildTransaction();
       const txHash = await executeSwapWithWalletConnect(tx, provider);
 
       try {
@@ -276,7 +293,7 @@ const AmmSwapUI = () => {
       <div className="bg-tertiary rounded-2xl p-4 lg:p-6 relative overflow-hidden flex flex-col border border-color">
         <div className="flex justify-between items-center mb-4">
           <label className="text-xs font-black uppercase tracking-[0.15em] text-muted opacity-90">
-            You Pay
+            {t('swap.youPay')}
           </label>
           <button
             onClick={() => {
@@ -368,7 +385,7 @@ const AmmSwapUI = () => {
 
         <div className="mt-4 flex justify-between items-center text-[10px] font-bold">
           <div className="flex items-center gap-2 text-muted">
-            <span>Spendable Balance:</span>
+            <span>{t('spot.spendableBalance')}</span>
             <span className="text-primary font-black">
               {fromToken ? portfolioUtils.formatBalance(spendableBalance) : '0.0000'}{' '}
               {fromToken?.code}
@@ -398,7 +415,7 @@ const AmmSwapUI = () => {
       <div className="bg-tertiary rounded-2xl -mt-10 p-4 lg:p-6 relative overflow-hidden flex flex-col border border-color">
         <div className="flex justify-between items-center mb-4">
           <label className="text-xs font-black uppercase tracking-[0.15em] text-muted opacity-90">
-            You Receive
+            {t('swap.youReceive')}
           </label>
         </div>
 
@@ -475,7 +492,7 @@ const AmmSwapUI = () => {
 
         <div className="mt-4 flex justify-between items-center text-[10px] font-bold">
           <div className="flex items-center gap-2 text-muted">
-            <span>Spendable Balance:</span>
+            <span>{t('spot.spendableBalance')}</span>
             <span className="text-primary font-black">
               {toToken ? portfolioUtils.formatBalance(toTokenSpendable) : '0.0000'} {toToken?.code}
             </span>
@@ -519,7 +536,7 @@ const AmmSwapUI = () => {
         }`}
       >
         {!stellarWallet ? (
-          'Connect Wallet'
+          t('wallet.connectWallet')
         ) : swapStatus === 'pending' ? (
           <span className="flex items-center justify-center gap-2">
             <RefreshCw className="w-5 h-5 animate-spin" />
@@ -613,15 +630,17 @@ const AmmSwapUI = () => {
           ) : (
             /* Chart View on Mobile */
             <div className="w-full h-[400px] sm:h-[460px] bg-[var(--color-bg-secondary)] rounded-2xl overflow-hidden shrink-0 border border-[var(--color-border)]/60 shadow-sm">
-              <Suspense
-                fallback={
-                  <div className="w-full h-full flex items-center justify-center bg-secondary">
-                    <div className="w-8 h-8 border-4 border-brand border-t-transparent rounded-full animate-spin"></div>
-                  </div>
-                }
-              >
-                <StellarTradingChart />
-              </Suspense>
+              <ErrorBoundary widgetName="Trading Chart">
+                <Suspense
+                  fallback={
+                    <div className="w-full h-full flex items-center justify-center bg-secondary">
+                      <div className="w-8 h-8 border-4 border-brand border-t-transparent rounded-full animate-spin"></div>
+                    </div>
+                  }
+                >
+                  <StellarTradingChart />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           )}
         </div>
@@ -631,15 +650,17 @@ const AmmSwapUI = () => {
           {/* Left Column: Chart (Top) + Trade Transactions (Bottom) */}
           <div className="flex-1 min-w-0 flex flex-col gap-2 w-full">
             <div className="w-full h-[400px] sm:h-[460px] lg:h-[520px] bg-[var(--color-bg-secondary)] rounded-2xl overflow-hidden shrink-0 border border-[var(--color-border)]/60 shadow-sm">
-              <Suspense
-                fallback={
-                  <div className="w-full h-full flex items-center justify-center bg-secondary">
-                    <div className="w-8 h-8 border-4 border-brand border-t-transparent rounded-full animate-spin"></div>
-                  </div>
-                }
-              >
-                <StellarTradingChart />
-              </Suspense>
+              <ErrorBoundary widgetName="Trading Chart">
+                <Suspense
+                  fallback={
+                    <div className="w-full h-full flex items-center justify-center bg-secondary">
+                      <div className="w-8 h-8 border-4 border-brand border-t-transparent rounded-full animate-spin"></div>
+                    </div>
+                  }
+                >
+                  <StellarTradingChart />
+                </Suspense>
+              </ErrorBoundary>
             </div>
 
             <div className="w-full bg-[var(--color-bg-secondary)] rounded-2xl border border-[var(--color-border)]/60 overflow-hidden shadow-sm min-h-[300px]">

@@ -83,9 +83,6 @@ export class RecentTradesService extends StellarBaseService {
 
               if (retryCount < 3) {
                 retryCount++;
-                console.log(
-                  `[RecentTradesService] Retrying stream connection (${retryCount}/3) in 5000ms...`
-                );
                 reconnectTimeoutRef.current = setTimeout(() => {
                   startStream();
                 }, 5000);

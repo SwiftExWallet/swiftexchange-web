@@ -10,6 +10,7 @@ import type { SwapQuote } from '../types/ammSwap.types';
 import {
   extractHashFromResult,
   extractSignedXdrFromResult,
+  normalizeStellarHash,
   pollHorizonForConfirmation,
 } from '../utils/transactionService';
 import { StellarBaseService } from './StellarBaseService';
@@ -160,7 +161,18 @@ export class SoroswapService {
   ): string {
     const isTestnet = this.isNetworkTestnet();
 
-    if (asset && typeof asset === 'object' && !(asset instanceof StellarSDK.Asset)) {
+    if (asset && (asset instanceof StellarSDK.Asset || typeof asset?.contractId === 'function')) {
+      if (typeof asset.isNative === 'function' && asset.isNative()) {
+        return isTestnet ? STELLAR_TESTNET_CONTRACT_MAP.XLM : asset.contractId(passphrase);
+      }
+      const code = typeof asset.getCode === 'function' ? asset.getCode().toUpperCase() : '';
+      if (isTestnet && code && STELLAR_TESTNET_CONTRACT_MAP[code]) {
+        return STELLAR_TESTNET_CONTRACT_MAP[code];
+      }
+      return asset.contractId(passphrase);
+    }
+
+    if (asset && typeof asset === 'object') {
       const contractCandidate = asset.contract || asset.contractAddress || asset.address;
       if (
         typeof contractCandidate === 'string' &&
@@ -574,9 +586,10 @@ export class SoroswapService {
 
       await notifySign();
 
-      const computedHash = new StellarSDK.Transaction(preparedXdr, this.networkPassphrase)
-        .hash()
-        .toString('hex');
+      const computedHash =
+        normalizeStellarHash(
+          new StellarSDK.Transaction(preparedXdr, this.networkPassphrase).hash()
+        ) || '';
 
       const reqPromise = (async () => {
         try {
@@ -630,9 +643,10 @@ export class SoroswapService {
     } else if (typeof walletProvider?.request === 'function') {
       await notifySign();
 
-      const computedHash = new StellarSDK.Transaction(preparedXdr, this.networkPassphrase)
-        .hash()
-        .toString('hex');
+      const computedHash =
+        normalizeStellarHash(
+          new StellarSDK.Transaction(preparedXdr, this.networkPassphrase).hash()
+        ) || '';
 
       const reqPromise = (async () => {
         try {
@@ -705,10 +719,15 @@ export class SoroswapService {
     try {
       const broadcastRes = await this.broadcastSwap(signedXdr, userAddress);
       const txHash =
-        broadcastRes.hash ||
-        broadcastRes.txHash ||
-        (broadcastRes.result && (broadcastRes.result.hash || broadcastRes.result.id)) ||
-        new StellarSDK.Transaction(signedXdr, this.networkPassphrase).hash().toString('hex');
+        normalizeStellarHash(
+          broadcastRes.hash ||
+            broadcastRes.txHash ||
+            (broadcastRes.result && (broadcastRes.result.hash || broadcastRes.result.id))
+        ) ||
+        normalizeStellarHash(
+          new StellarSDK.Transaction(signedXdr, this.networkPassphrase).hash()
+        ) ||
+        '';
 
       if (userAddress) {
         StellarBaseService.invalidateAccountCache(userAddress, this.networkPassphrase);

@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+
 import { useMarketStore } from '../core/stores/marketStore';
 import { useOrderbookStore } from '../core/stores/orderbookStore';
 
@@ -31,12 +33,16 @@ export const useOrderbook = (): OrderbookSnapshot => {
     return undefined;
   });
 
-  return book
-    ? {
-        bids: book.bids,
-        asks: book.asks,
-        isReady: book.isReady,
-        isSyncing: book.isSyncing ?? false,
-      }
-    : EMPTY;
+  return useMemo(
+    () =>
+      book
+        ? {
+            bids: book.bids,
+            asks: book.asks,
+            isReady: book.isReady,
+            isSyncing: book.isSyncing ?? false,
+          }
+        : EMPTY,
+    [book]
+  );
 };

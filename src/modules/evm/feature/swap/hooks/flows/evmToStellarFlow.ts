@@ -2,15 +2,14 @@ import {
   type CctpBridgeTransfer,
   type CctpCreateBridgeRequest,
   createCctpBridge,
-  submitCctpDestinationTx,
   submitCctpSourceTx,
+  submitCctpStellarSignature,
 } from '../../../../../../service/evmToStellarCctpService';
 import { sendEVMTransaction } from '../../../../../../utils/walletConnectUtils';
 import {
   refreshStellarPreconditions,
-  signAndSubmitTransaction,
+  signStellarTransactionOnly,
 } from '../../../../../stellar/utils/transactionService';
-import { getStellarConfig } from '../../../../../walletconnect/config/chains';
 import { parseRawChainId, switchOrAddChain } from '../../../../utils/evmChainUtils';
 
 export interface ExecuteEvmToStellarParams {
@@ -238,7 +237,9 @@ export async function executeEvmSigning(
     return finalTransfer;
   }
 
-  onMessage?.('Deposit broadcasted! Notifying bridge relayer...');
+  onMessage?.('Deposit broadcasted! Waiting for confirmation...');
+  await waitForEvmReceipt(evmProvider, normalizedTxHash, 120_000, chainConfig.rpcUrl);
+  onMessage?.('Deposit confirmed! Notifying bridge relayer...');
 
   let updatedTransfer: CctpBridgeTransfer;
   try {
@@ -254,8 +255,8 @@ export async function executeEvmSigning(
 
   return {
     ...updatedTransfer,
-    status: 'SOURCE_PENDING',
-    sourceTxHash: normalizedTxHash,
+    status: updatedTransfer.status || 'SOURCE_PENDING',
+    sourceTxHash: updatedTransfer.sourceTxHash || normalizedTxHash,
     signingRequest: null,
   };
 }
@@ -265,13 +266,11 @@ export async function executeStellarMint(
 ): Promise<CctpBridgeTransfer> {
   const {
     currentTransfer,
-    stellarAddress,
     currentNetwork,
     networkPassphrase,
     stellarProvider,
     signStellarTx,
     onMessage,
-    onSuccess,
   } = params;
 
   const signingRequest = currentTransfer?.signingRequest;
@@ -281,53 +280,34 @@ export async function executeStellarMint(
   }
 
   const xdr = refreshStellarPreconditions(rawXdr, networkPassphrase);
-  onMessage?.('Confirm & broadcast USDC mint in Stellar wallet...');
+  onMessage?.('Confirm & sign USDC mint in Stellar wallet...');
 
-  let stellarTxHash = '';
+  let signedXdr = '';
 
   if (signStellarTx) {
     const signedRes = await signStellarTx(xdr);
     if (signedRes.length === 64 && /^[0-9a-fA-F]+$/.test(signedRes)) {
-      stellarTxHash = signedRes;
-    } else {
-      const { submitToHorizon } = await import('../../../../../stellar/utils/transactionService');
-      const config = getStellarConfig(currentNetwork);
-      stellarTxHash = await submitToHorizon(signedRes, config.horizonUrl);
+      return {
+        ...currentTransfer,
+        status: 'DESTINATION_PENDING',
+        destinationTxHash: signedRes,
+        signingRequest: null,
+      };
     }
+    signedXdr = signedRes;
   } else {
-    const submitRes = await signAndSubmitTransaction({
+    signedXdr = await signStellarTransactionOnly(
       xdr,
-      network: currentNetwork,
       networkPassphrase,
-      provider: stellarProvider,
-      stellarAddress,
-    });
-
-    if (!submitRes || !submitRes.success || !submitRes.hash) {
-      throw new Error(submitRes?.error || 'Stellar mint failed or was cancelled');
-    }
-    stellarTxHash = submitRes.hash;
+      stellarProvider,
+      currentNetwork
+    );
   }
 
-  if (!stellarTxHash) {
-    throw new Error('Stellar network did not return transaction hash.');
-  }
-
-  onMessage?.('USDC minted on Stellar! Finalizing transfer...');
-
-  try {
-    await submitCctpDestinationTx(currentTransfer.id, stellarTxHash);
-  } catch {
-    void 0;
-  }
-
-  const completedTransfer: CctpBridgeTransfer = {
-    ...currentTransfer,
-    status: 'COMPLETED',
-    destinationTxHash: stellarTxHash,
+  onMessage?.('Submitting signed mint transaction to relayer...');
+  const updated = await submitCctpStellarSignature(currentTransfer.id, signedXdr);
+  return {
+    ...updated,
     signingRequest: null,
   };
-
-  onSuccess?.(completedTransfer);
-  return completedTransfer;
 }

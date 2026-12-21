@@ -1,5 +1,6 @@
 import { ChevronDown, RefreshCw, TrendingUp, Wallet, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import PageLayout from '../../components/layout/PageLayout';
 import { fetchApiResponseFromServer } from '../../service/apiService';
@@ -43,6 +44,7 @@ const CACHE_KEY = 'crypto_market_data';
 const CACHE_DURATION = 5 * 60 * 1000;
 
 const CryptoMarket = () => {
+  const { t } = useTranslation('trading');
   const [data, setData] = useState<Crypto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -74,10 +76,19 @@ const CryptoMarket = () => {
     };
   }, [selectedCrypto]);
 
+  const closeSheetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeSheetTimerRef.current) clearTimeout(closeSheetTimerRef.current);
+    };
+  }, []);
+
   const closeSheet = () => {
     setIsSheetOpen(false);
     document.body.style.overflow = '';
-    setTimeout(() => setSelectedCrypto(null), 300);
+    if (closeSheetTimerRef.current) clearTimeout(closeSheetTimerRef.current);
+    closeSheetTimerRef.current = setTimeout(() => setSelectedCrypto(null), 300);
   };
 
   useEffect(() => {
@@ -181,16 +192,14 @@ const CryptoMarket = () => {
             <div className="w-16 h-16 rounded-full bg-tertiary flex items-center justify-center mx-auto mb-4">
               <Wallet size={28} className="text-muted opacity-40" />
             </div>
-            <p className="font-medium text-primary mb-1">Connect Wallet to View Market</p>
-            <p className="text-sm text-muted mb-6">
-              Connect your EVM wallet to view live market data.
-            </p>
+            <p className="font-medium text-primary mb-1">{t('market.connectTitle')}</p>
+            <p className="text-sm text-muted mb-6">{t('market.connectDesc')}</p>
             <button
               onClick={openModal}
               className="btn btn-primary px-6 py-2.5 rounded-xl font-bold text-sm inline-flex items-center gap-2 mx-auto"
             >
               <Wallet size={16} />
-              Connect Wallet
+              {t('wallet.connectWallet')}
             </button>
           </div>
         </div>
@@ -202,7 +211,7 @@ const CryptoMarket = () => {
         <div className="flex items-center justify-center h-64 text-primary">
           <div className="text-center">
             <div className="animate-spin rounded-full h-10 w-10 border-2 border-[var(--color-border)] border-t-[var(--color-brand-accent)] mx-auto mb-3" />
-            <p className="text-sm text-muted">Loading market data...</p>
+            <p className="text-sm text-muted">{t('market.loadingData')}</p>
           </div>
         </div>
       );
@@ -356,8 +365,8 @@ const CryptoMarket = () => {
   return (
     <>
       <PageLayout
-        title="Market"
-        subtitle="Global crypto prices"
+        title={t('market.title')}
+        subtitle={t('market.subtitle')}
         maxWidth="7xl"
         showBackButton={false}
         headerActions={

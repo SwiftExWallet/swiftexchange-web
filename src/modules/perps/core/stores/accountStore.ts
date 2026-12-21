@@ -109,6 +109,8 @@ export const useAccountStore = create<AccountStoreState>()(
     }),
     {
       name: 'swiftex_perps_account_settings',
+      version: 1,
+      migrate: persisted => (persisted && typeof persisted === 'object' ? persisted : {}),
       partialize: state => ({
         multiAssetsMargin: state.multiAssetsMargin,
       }),

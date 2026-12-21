@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { indicatorRegistry } from 'lightweight-charts-indicators';
 
@@ -531,6 +532,7 @@ export interface ChartHeaderProps {
 }
 
 export const ChartHeader = memo(function ChartHeader(props: ChartHeaderProps) {
+  const { t } = useTranslation('trading');
   const {
     timeframe,
     onTimeframeChange,
@@ -620,7 +622,7 @@ export const ChartHeader = memo(function ChartHeader(props: ChartHeaderProps) {
                   : 'text-secondary hover:text-primary'
               }`}
             >
-              Chart
+              {t('perps.chart')}
             </button>
             <button
               onClick={() => onChartTabChange('depth')}
@@ -630,7 +632,7 @@ export const ChartHeader = memo(function ChartHeader(props: ChartHeaderProps) {
                   : 'text-secondary hover:text-primary'
               }`}
             >
-              Depth
+              {t('perps.depth')}
             </button>
             <button
               onClick={() => onChartTabChange('details')}
@@ -640,7 +642,7 @@ export const ChartHeader = memo(function ChartHeader(props: ChartHeaderProps) {
                   : 'text-secondary hover:text-primary'
               }`}
             >
-              Details
+              {t('perps.details')}
             </button>
           </div>
         )}

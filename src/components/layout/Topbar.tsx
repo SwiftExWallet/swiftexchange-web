@@ -1,6 +1,8 @@
 import { Bell, Droplets, Flame, Menu } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 
 import { ROUTES } from '../../constants/routes';
 import { FundWalletModal } from '../../modules/commonfeature/components/FundWalletModal';
@@ -11,16 +13,23 @@ import { hasStoredAgentKey } from '../../modules/walletconnect/services/asterAge
 import { useWalletStore } from '../../modules/walletconnect/store/walletConnectStore';
 import { useNotificationStore } from '../../store/notificationStore';
 import ThemeToggle from '../../utils/ThemeToggle';
+import { LanguageSwitcher } from '../common/LanguageSwitcher';
 
 const Topbar: React.FC = () => {
+  const { t } = useTranslation('common');
   const { connectedWallets, isRestoringSession } = useWalletConnect();
   const currentNetwork = useWalletStore(state => state.network);
   const navigate = useNavigate();
   const loc = useLocation();
   const hasRedirected = useRef(false);
 
-  const { notifications, setGlobalPanelOpen } = useNotificationStore();
-  const unreadCount = notifications.filter(n => !n.read).length;
+  const { notifications, setGlobalPanelOpen } = useNotificationStore(
+    useShallow(s => ({
+      notifications: s.notifications,
+      setGlobalPanelOpen: s.setGlobalPanelOpen,
+    }))
+  );
+  const unreadCount = useMemo(() => notifications.filter(n => !n.read).length, [notifications]);
 
   const isAnyWalletConnected = Object.keys(connectedWallets).length > 0;
 
@@ -61,7 +70,7 @@ const Topbar: React.FC = () => {
             id="hamburger-btn"
             onClick={() => window.dispatchEvent(new CustomEvent('sidebar:toggle'))}
             className="lg:hidden flex items-center justify-center w-9 h-9 rounded-lg text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)] transition-colors shrink-0 cursor-pointer"
-            aria-label="Toggle Navigation"
+            aria-label={t('nav.toggleNavigation')}
           >
             <Menu size={18} />
           </button>
@@ -69,11 +78,11 @@ const Topbar: React.FC = () => {
           {/* Quick Exchange Nav Pills (Desktop) */}
           <div className="hidden md:flex items-center gap-1 bg-[var(--color-bg-tertiary)]/50 p-0.5 rounded-lg border border-[var(--color-border)]/30 text-xs font-medium">
             {[
-              { label: 'Spot', href: ROUTES.TRADING_STELLAR },
-              { label: 'Perps', href: ROUTES.TRADING_PERPS, isHot: true },
-              { label: 'Swap', href: ROUTES.TRADING_EVM_SWAP },
-              { label: 'Markets', href: ROUTES.MARKETS },
-              { label: 'Earn', href: ROUTES.EARN, emoji: '💵' },
+              { label: t('nav.spot'), href: ROUTES.TRADING_STELLAR },
+              { label: t('nav.perps'), href: ROUTES.TRADING_PERPS, isHot: true },
+              { label: t('nav.swap'), href: ROUTES.TRADING_EVM_SWAP },
+              { label: t('nav.markets'), href: ROUTES.MARKETS },
+              { label: t('nav.earn'), href: ROUTES.EARN, emoji: '💵' },
             ].map(tab => {
               const isActive = loc.pathname === tab.href;
               return (
@@ -103,7 +112,7 @@ const Topbar: React.FC = () => {
           </div>
         </div>
 
-        {/* Right side: Network Switch, Faucet (Testnet), Connect Wallet, Theme, Notifications */}
+        {/* Right side: Network Switch, Faucet (Testnet), Connect Wallet, Language, Theme, Notifications */}
         <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0 relative z-10">
           <NetworkSwitch />
 
@@ -111,15 +120,20 @@ const Topbar: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsFundModalOpen(true)}
-              className="flex items-center justify-center gap-1.5 h-8 px-2 sm:px-3 rounded-lg bg-[var(--color-bg-tertiary)]/70 hover:bg-[var(--color-bg-tertiary)] border border-[var(--color-border)]/70 text-[var(--color-text-primary)] text-xs font-medium transition-colors cursor-pointer select-none shrink-0"
+              className="flex items-center justify-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-lg bg-[var(--color-bg-tertiary)]/70 hover:bg-[var(--color-bg-tertiary)] border border-[var(--color-border)]/70 text-[var(--color-text-primary)] text-xs font-medium transition-colors cursor-pointer select-none shrink-0"
               title="Testnet Faucet & Liquidity"
+              aria-label={t('nav.fundWallet')}
             >
               <Droplets size={13} className="text-[var(--color-text-secondary)] shrink-0" />
-              <span className="hidden sm:inline">Fund Wallet</span>
+              <span className="hidden sm:inline font-medium tracking-wide">
+                {t('nav.fundWallet')}
+              </span>
             </button>
           )}
 
           <ConnectWalletButton />
+
+          <LanguageSwitcher />
 
           <ThemeToggle />
 
@@ -127,14 +141,13 @@ const Topbar: React.FC = () => {
             <button
               type="button"
               onClick={() => setGlobalPanelOpen(true)}
-              className="relative flex items-center justify-center w-8 h-8 rounded-lg bg-[var(--color-bg-tertiary)]/70 hover:bg-[var(--color-bg-tertiary)] border border-[var(--color-border)]/70 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer shrink-0"
-              title="Notifications"
+              className="relative flex items-center justify-center w-8 h-8 rounded-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer shrink-0"
+              title={t('nav.notifications')}
+              aria-label={t('nav.notifications')}
             >
-              <Bell size={17} />
+              <Bell size={16} />
               {unreadCount > 0 && (
-                <span className="absolute right-1 top-1 flex h-2 w-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.7)]">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75"></span>
-                </span>
+                <span className="absolute right-1.5 top-1.5 flex h-1.5 w-1.5 rounded-full bg-rose-500" />
               )}
             </button>
           )}

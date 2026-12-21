@@ -1,5 +1,6 @@
 import { AlertCircle, BarChart2, Check, Download, Loader2, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 interface ExportStep {
   label: string;
@@ -78,6 +79,7 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
   error,
   onRetry,
 }) => {
+  const { t } = useTranslation('portfolio');
   const [selectedMode, setSelectedMode] = useState<'quick' | 'custom'>('quick');
   const [timeframe, setTimeframe] = useState<string>('');
   const [fromDate, setFromDate] = useState<string>('');
@@ -127,7 +129,7 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-color">
           <h3 className="text-base font-bold text-primary">
-            Export {isDydx ? 'dYdX' : 'Stellar'} Statement
+            {isDydx ? t('exportModal.titleDydx') : t('exportModal.titleStellar')}
           </h3>
           <button
             onClick={onClose}
@@ -145,7 +147,7 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
             <div className="space-y-5">
               <div className="space-y-2">
                 <span className="text-[10px] uppercase font-bold text-muted tracking-wider">
-                  Choose Period Scope
+                  {t('exportModal.choosePeriodScope')}
                 </span>
                 <div className="flex p-1 bg-primary border border-color rounded-xl">
                   <button
@@ -156,7 +158,7 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
                         : 'text-muted hover:text-primary'
                     }`}
                   >
-                    Quick Selector
+                    {t('exportModal.quickSelector')}
                   </button>
                   <button
                     onClick={() => setSelectedMode('custom')}
@@ -166,7 +168,7 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
                         : 'text-muted hover:text-primary'
                     }`}
                   >
-                    Custom Dates
+                    {t('exportModal.customDates')}
                   </button>
                 </div>
               </div>
@@ -174,7 +176,7 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
               {selectedMode === 'quick' ? (
                 <div className="space-y-2">
                   <span className="text-[10px] uppercase font-bold text-muted tracking-wider">
-                    Select Timeframe
+                    {t('exportModal.selectTimeframe')}
                   </span>
                   <div className="grid grid-cols-4 gap-2">
                     {quickOptions.map(opt => (
@@ -195,11 +197,13 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
               ) : (
                 <div className="space-y-2">
                   <span className="text-[10px] uppercase font-bold text-muted tracking-wider">
-                    Select Date Range
+                    {t('exportModal.selectDateRange')}
                   </span>
                   <div className="grid grid-cols-2 gap-3 p-3 bg-primary border border-color rounded-xl">
                     <div className="space-y-1">
-                      <label className="text-[9.5px] font-bold text-muted uppercase">From</label>
+                      <label className="text-[9.5px] font-bold text-muted uppercase">
+                        {t('exportModal.from')}
+                      </label>
                       <input
                         type="date"
                         value={fromDate}
@@ -209,7 +213,9 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[9.5px] font-bold text-muted uppercase">To</label>
+                      <label className="text-[9.5px] font-bold text-muted uppercase">
+                        {t('exportModal.to')}
+                      </label>
                       <input
                         type="date"
                         value={toDate}
@@ -226,12 +232,10 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
               <div className="p-3.5 bg-brand/5 border border-brand/10 rounded-xl space-y-1.5">
                 <div className="flex items-center gap-2 text-brand font-bold text-xs">
                   <BarChart2 size={14} />
-                  Included Sheet Sections
+                  {t('exportModal.includedSheetSections')}
                 </div>
                 <p className="text-[10.5px] text-muted leading-relaxed">
-                  {isDydx
-                    ? 'Export packages Unified Balance Sheet, detailed Trade Logs, deposit & withdrawal histories, and hourly Funding Payments details.'
-                    : 'Export packages Stellar ledger valuation summary, USDC inflows & outflows overview, trade logs history, and opening cost basis adjustments.'}
+                  {isDydx ? t('exportModal.descDydx') : t('exportModal.descStellar')}
                 </p>
               </div>
 
@@ -241,7 +245,7 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
                 className="w-full flex items-center justify-center gap-2 py-2.5 bg-brand text-white font-bold text-xs rounded-xl shadow-md transition hover:brightness-110 active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 <Download size={14} />
-                Generate Excel Report
+                {t('exportModal.generateExcelReport')}
               </button>
             </div>
           ) : (
@@ -253,7 +257,9 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
                     <AlertCircle size={26} />
                   </div>
                   <div className="space-y-1">
-                    <h4 className="font-bold text-sm text-primary">Export Failed</h4>
+                    <h4 className="font-bold text-sm text-primary">
+                      {t('exportModal.exportFailed')}
+                    </h4>
                     <p className="text-xs text-muted max-w-xs">{error}</p>
                   </div>
                   {onRetry && (
@@ -261,7 +267,7 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
                       onClick={onRetry}
                       className="mt-2 px-4 py-2 bg-brand text-white font-bold text-xs rounded-xl shadow transition hover:brightness-110 active:scale-95 cursor-pointer"
                     >
-                      Retry Statement Export
+                      {t('exportModal.retryExport')}
                     </button>
                   )}
                 </div>
@@ -338,7 +344,7 @@ export const ExportProgressModal: React.FC<ExportProgressModalProps> = ({
                 : 'bg-primary border border-color text-muted hover:text-primary hover:bg-hover'
             }`}
           >
-            {currentStep === maxSteps ? 'Done' : 'Cancel'}
+            {currentStep === maxSteps ? t('exportModal.done') : t('exportModal.cancel')}
           </button>
         </div>
       </div>

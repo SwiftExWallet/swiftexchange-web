@@ -1,10 +1,13 @@
 import { ChevronDown, Monitor, Moon, Sun } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { type ThemeType, useThemeStore } from '../store/themeStore';
 
 const ThemeToggle = () => {
-  const { theme, setTheme } = useThemeStore();
+  const { theme, setTheme } = useThemeStore(
+    useShallow(s => ({ theme: s.theme, setTheme: s.setTheme }))
+  );
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 

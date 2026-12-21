@@ -1,6 +1,7 @@
 import { RefreshCw } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 
 import { ROUTES } from '@/constants/routes';
 import { SWIFTEX_SOCIAL_LINKS } from '@/constants/socials';
@@ -97,9 +98,23 @@ const formatTimeAgo = (timestamp?: string | number | null) => {
 const TOTAL_UPTIME_BARS = 30;
 
 const StatusPage: React.FC = () => {
-  const { availability, isLoading, lastChecked, fetchAvailability } = useAppAvailabilityStore();
-  const { location } = useGeolocationStore();
+  const { availability, isLoading, lastChecked, fetchAvailability } = useAppAvailabilityStore(
+    useShallow(s => ({
+      availability: s.availability,
+      isLoading: s.isLoading,
+      lastChecked: s.lastChecked,
+      fetchAvailability: s.fetchAvailability,
+    }))
+  );
+  const location = useGeolocationStore(s => s.location);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     fetchAvailability().catch(() => {});
@@ -112,22 +127,35 @@ const StatusPage: React.FC = () => {
     } catch {
       /* handled in store */
     } finally {
-      setTimeout(() => setIsRefreshing(false), 300);
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = setTimeout(() => setIsRefreshing(false), 300);
     }
   };
 
-  const services: ServiceStatusItem[] = Array.isArray(availability?.services)
-    ? availability.services
-    : [];
+  const services: ServiceStatusItem[] = useMemo(
+    () => (Array.isArray(availability?.services) ? availability.services : []),
+    [availability?.services]
+  );
 
-  const operationalCount = services.filter(
-    s => (s?.status || '').toLowerCase() === 'operational'
-  ).length;
-  const maintenanceCount = services.filter(
-    s => (s?.status || '').toLowerCase() === 'maintenance'
-  ).length;
-  const downCount = services.filter(s => (s?.status || '').toLowerCase() === 'down').length;
-  const degradedCount = services.filter(s => (s?.status || '').toLowerCase() === 'degraded').length;
+  const { operationalCount, maintenanceCount, downCount, degradedCount } = useMemo(() => {
+    let operational = 0;
+    let maintenance = 0;
+    let down = 0;
+    let degraded = 0;
+    for (const s of services) {
+      const st = (s?.status || '').toLowerCase();
+      if (st === 'operational') operational++;
+      else if (st === 'maintenance') maintenance++;
+      else if (st === 'down') down++;
+      else if (st === 'degraded') degraded++;
+    }
+    return {
+      operationalCount: operational,
+      maintenanceCount: maintenance,
+      downCount: down,
+      degradedCount: degraded,
+    };
+  }, [services]);
 
   const isRestricted = Boolean(availability?.isRestricted);
   const allServicesDown = services.length > 0 && downCount === services.length;

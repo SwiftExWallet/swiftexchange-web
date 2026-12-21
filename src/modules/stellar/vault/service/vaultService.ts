@@ -14,12 +14,16 @@ import { convertToAssets, formatPreciseUnits, formatTokenUnits } from '../utils/
 const rpcServers = new Map<string, StellarSDK.rpc.Server>();
 const horizonServers = new Map<string, StellarSDK.Horizon.Server>();
 
-export const getRpcServer = (network: NetworkType = 'testnet'): StellarSDK.rpc.Server => {
+export const getRpcServer = (
+  network: NetworkType = 'testnet',
+  urlOverride?: string
+): StellarSDK.rpc.Server => {
   const env = getVaultEnvironment(network);
-  let server = rpcServers.get(env.rpcUrl);
+  const url = urlOverride || env.rpcUrl;
+  let server = rpcServers.get(url);
   if (!server) {
-    server = new StellarSDK.rpc.Server(env.rpcUrl);
-    rpcServers.set(env.rpcUrl, server);
+    server = new StellarSDK.rpc.Server(url);
+    rpcServers.set(url, server);
   }
   return server;
 };
@@ -34,109 +38,214 @@ export const getHorizonServer = (network: NetworkType = 'testnet'): StellarSDK.H
   return server;
 };
 
+const FALLBACK_SIMULATION_ACCOUNT = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const RPC_SIMULATION_TIMEOUT_MS = 15_000;
+const STATIC_META_TTL_MS = 5 * 60_000;
+const METRICS_CACHE_TTL_MS = 10_000;
+
+const strategyPoolCache = new Map<string, string>();
+const feeBpsCache = new Map<string, { value: number; expiresAt: number }>();
+const bstopRateCache = new Map<string, { value: number; expiresAt: number }>();
+const metricsCache = new Map<string, { value: VaultMetrics; expiresAt: number }>();
+const inFlightMetrics = new Map<string, Promise<VaultMetrics>>();
+
+const withTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+  Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+    ),
+  ]);
+
 export class VaultService {
+  /**
+   * Simulates a read-only Soroban contract operation and returns the decoded native value.
+   */
+  private static async simulateReadOnly<T = unknown>(
+    network: NetworkType,
+    sourceAddress: string,
+    operation: StellarSDK.xdr.Operation
+  ): Promise<T | null> {
+    const rpc = getRpcServer(network);
+    const env = getVaultEnvironment(network);
+    const dummyAccount = new StellarSDK.Account(
+      sourceAddress || FALLBACK_SIMULATION_ACCOUNT,
+      '100'
+    );
+    const tx = new StellarSDK.TransactionBuilder(dummyAccount, {
+      fee: '100',
+      networkPassphrase: env.networkPassphrase,
+    })
+      .addOperation(operation)
+      .setTimeout(30)
+      .build();
+
+    const sim = await withTimeout(
+      rpc.simulateTransaction(tx),
+      RPC_SIMULATION_TIMEOUT_MS,
+      'Soroban RPC simulation'
+    );
+    if (StellarSDK.rpc.Api.isSimulationSuccess(sim) && sim.result) {
+      return StellarSDK.scValToNative(sim.result.retval) as T;
+    }
+    return null;
+  }
+
+  /**
+   * Builds and simulates/prepares a write Soroban vault transaction.
+   */
+  private static async buildPreparedVaultTx(
+    userAddress: string,
+    operation: StellarSDK.xdr.Operation,
+    network: NetworkType
+  ): Promise<string> {
+    const rpc = getRpcServer(network);
+    const env = getVaultEnvironment(network);
+    const account = await rpc.getAccount(userAddress);
+
+    const rawTx = new StellarSDK.TransactionBuilder(account, {
+      fee: '100000',
+      networkPassphrase: env.networkPassphrase,
+    })
+      .addOperation(operation)
+      .setTimeout(300)
+      .build();
+
+    const prepared = await rpc.prepareTransaction(rawTx);
+    return prepared.toXDR();
+  }
+
+  private static decodeScValParam(param: any): unknown {
+    const raw = param?.value ?? param;
+    if (!raw || typeof raw !== 'string') return undefined;
+    const scVal = StellarSDK.xdr.ScVal.fromXDR(raw, 'base64');
+    return StellarSDK.scValToNative(scVal);
+  }
+
+  private static decodeScValString(param: any): string {
+    const val = this.decodeScValParam(param);
+    return typeof val === 'string' ? val : (val as any)?.toString?.() || '';
+  }
+
   /**
    * Fetches live on-chain metrics for a vault
    */
+  static clearMetricsCache(): void {
+    metricsCache.clear();
+  }
+
   static async fetchVaultMetrics(
     vault: SingleVaultConfig,
     network: NetworkType = 'testnet'
   ): Promise<VaultMetrics> {
-    const rpc = getRpcServer(network);
-    const env = getVaultEnvironment(network);
+    const cacheKey = `${network}:${vault.id}`;
+    const now = Date.now();
+    const cached = metricsCache.get(cacheKey);
+    if (cached && now < cached.expiresAt) {
+      return cached.value;
+    }
+
+    const existing = inFlightMetrics.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
+
+    const promise = this._fetchVaultMetricsInternal(vault, network)
+      .then(result => {
+        metricsCache.set(cacheKey, { value: result, expiresAt: Date.now() + METRICS_CACHE_TTL_MS });
+        return result;
+      })
+      .finally(() => {
+        inFlightMetrics.delete(cacheKey);
+      });
+
+    inFlightMetrics.set(cacheKey, promise);
+    return promise;
+  }
+
+  private static async _fetchVaultMetricsInternal(
+    vault: SingleVaultConfig,
+    network: NetworkType = 'testnet'
+  ): Promise<VaultMetrics> {
     const contract = new StellarSDK.Contract(vault.vaultAddress);
-    const dummyAccount = new StellarSDK.Account(
-      vault.roles.vaultManager || 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
-      '100'
-    );
+    const simAccount = vault.roles.vaultManager || FALLBACK_SIMULATION_ACCOUNT;
 
     let totalAssets = 0n;
     let totalShares = 0n;
     let idleAmount = 0n;
     let investedAmount = 0n;
-    let feeBps = 0;
 
-    // 1. Fetch total managed funds
-    try {
-      const simFunds = await rpc.simulateTransaction(
-        new StellarSDK.TransactionBuilder(dummyAccount, {
-          fee: '100',
-          networkPassphrase: env.networkPassphrase,
-        })
-          .addOperation(contract.call('fetch_total_managed_funds'))
-          .setTimeout(30)
-          .build()
-      );
+    const feeKey = `${network}:${vault.vaultAddress}`;
+    const cachedFee = feeBpsCache.get(feeKey);
+    const hasValidFee = cachedFee && Date.now() < cachedFee.expiresAt;
+    let feeBps = hasValidFee ? cachedFee.value : 0;
 
-      if (StellarSDK.rpc.Api.isSimulationSuccess(simFunds) && simFunds.result) {
-        const rawFunds = StellarSDK.scValToNative(simFunds.result.retval);
-        if (Array.isArray(rawFunds) && rawFunds.length > 0) {
-          const item = rawFunds[0];
-          totalAssets = BigInt(item.total_amount?.toString() || '0');
-          idleAmount = BigInt(item.idle_amount?.toString() || '0');
-          investedAmount = BigInt(item.invested_amount?.toString() || '0');
+    let fundsFailed = false;
+    let supplyFailed = false;
+
+    const [rawFunds, rawSupply, rawFees, rawIrm] = await Promise.all([
+      this.simulateReadOnly<any[]>(
+        network,
+        simAccount,
+        contract.call('fetch_total_managed_funds')
+      ).catch(e => {
+        fundsFailed = true;
+        console.warn(`[VaultService] Failed to fetch total managed funds for ${vault.id}:`, e);
+        return null;
+      }),
+      this.simulateReadOnly<unknown>(network, simAccount, contract.call('total_supply')).catch(
+        e => {
+          supplyFailed = true;
+          console.warn(`[VaultService] Failed to fetch total supply for ${vault.id}:`, e);
+          return null;
         }
-      }
-    } catch (e) {
-      console.warn(`[VaultService] Failed to fetch total managed funds for ${vault.id}:`, e);
+      ),
+      hasValidFee
+        ? Promise.resolve(null)
+        : this.simulateReadOnly<unknown>(network, simAccount, contract.call('get_fees')).catch(
+            () => null
+          ),
+      VaultService.fetchInterestRateModel(vault, network, 0).catch(() => null),
+    ]);
+
+    if (fundsFailed && supplyFailed) {
+      throw new Error('Soroban RPC request failed or timed out');
     }
 
-    // 2. Fetch total shares (total_supply)
-    try {
-      const simSupply = await rpc.simulateTransaction(
-        new StellarSDK.TransactionBuilder(dummyAccount, {
-          fee: '100',
-          networkPassphrase: env.networkPassphrase,
-        })
-          .addOperation(contract.call('total_supply'))
-          .setTimeout(30)
-          .build()
-      );
-
-      if (StellarSDK.rpc.Api.isSimulationSuccess(simSupply) && simSupply.result) {
-        totalShares = BigInt(StellarSDK.scValToNative(simSupply.result.retval)?.toString() || '0');
-      }
-    } catch (e) {
-      console.warn(`[VaultService] Failed to fetch total supply for ${vault.id}:`, e);
+    if (Array.isArray(rawFunds) && rawFunds.length > 0) {
+      const item = rawFunds[0];
+      totalAssets = BigInt(item.total_amount?.toString() || '0');
+      idleAmount = BigInt(item.idle_amount?.toString() || '0');
+      investedAmount = BigInt(item.invested_amount?.toString() || '0');
     }
 
-    // 3. Fetch fees
-    try {
-      const simFees = await rpc.simulateTransaction(
-        new StellarSDK.TransactionBuilder(dummyAccount, {
-          fee: '100',
-          networkPassphrase: env.networkPassphrase,
-        })
-          .addOperation(contract.call('get_fees'))
-          .setTimeout(30)
-          .build()
-      );
-      if (StellarSDK.rpc.Api.isSimulationSuccess(simFees) && simFees.result) {
-        feeBps = Number(StellarSDK.scValToNative(simFees.result.retval) || 0);
-      }
-    } catch {
-      feeBps = 0;
+    if (rawSupply !== null && rawSupply !== undefined) {
+      totalShares = BigInt(rawSupply.toString() || '0');
     }
 
-    // 4. Calculate share price
+    if (!hasValidFee && rawFees !== null && rawFees !== undefined) {
+      feeBps = Array.isArray(rawFees) ? Number(rawFees[0] || 0) : Number(rawFees || 0);
+      feeBpsCache.set(feeKey, { value: feeBps, expiresAt: Date.now() + STATIC_META_TTL_MS });
+    }
+
     let sharePrice = 1.0;
     if (totalShares > 0n && totalAssets > 0n) {
       sharePrice = Number(totalAssets) / Number(totalShares);
     }
 
-    // 5. Calculate Realized APY vs Target APY
-    const realizedApyPercent =
-      sharePrice > 1.0 && sharePrice <= 2.0 ? (sharePrice - 1.0) * 100 : vault.targetApyPercent;
+    let interestRateModel: InterestRateModelData | undefined;
+    if (rawIrm) {
+      const vaultNetFactor = Math.max(0, 1 - feeBps / 10000);
+      interestRateModel = {
+        ...rawIrm,
+        supplyAprPercent: rawIrm.supplyAprPercent * vaultNetFactor,
+      };
+    }
+
+    const dynamicSupplyApy = interestRateModel?.supplyAprPercent ?? 0;
+    const realizedApyPercent = dynamicSupplyApy;
     const utilizationPercent =
       totalAssets > 0n ? (Number(investedAmount) / Number(totalAssets)) * 100 : 0;
-
-    let interestRateModel: InterestRateModelData | undefined;
-    try {
-      const irm = await VaultService.fetchInterestRateModel(vault, network);
-      if (irm) interestRateModel = irm;
-    } catch {
-      interestRateModel = undefined;
-    }
 
     return {
       vaultId: vault.id,
@@ -146,7 +255,7 @@ export class VaultService {
       investedAmount,
       sharePrice,
       realizedApyPercent,
-      targetApyPercent: vault.targetApyPercent,
+      targetApyPercent: dynamicSupplyApy,
       utilizationPercent,
       oraclePriceUsd: vault.underlyingAsset.oraclePriceUsd,
       feeBps,
@@ -161,7 +270,8 @@ export class VaultService {
   static async fetchUserPosition(
     vault: SingleVaultConfig,
     userAddress: string,
-    network: NetworkType = 'testnet'
+    network: NetworkType = 'testnet',
+    prefetchedMetrics?: VaultMetrics
   ): Promise<UserVaultPosition> {
     if (!userAddress) {
       return {
@@ -176,31 +286,23 @@ export class VaultService {
       };
     }
 
-    const rpc = getRpcServer(network);
-    const env = getVaultEnvironment(network);
     const contract = new StellarSDK.Contract(vault.vaultAddress);
-    const dummyAccount = new StellarSDK.Account(userAddress, '100');
 
     let userShares = 0n;
     try {
-      const simBal = await rpc.simulateTransaction(
-        new StellarSDK.TransactionBuilder(dummyAccount, {
-          fee: '100',
-          networkPassphrase: env.networkPassphrase,
-        })
-          .addOperation(contract.call('balance', new StellarSDK.Address(userAddress).toScVal()))
-          .setTimeout(30)
-          .build()
+      const rawBal = await this.simulateReadOnly<unknown>(
+        network,
+        userAddress,
+        contract.call('balance', new StellarSDK.Address(userAddress).toScVal())
       );
-
-      if (StellarSDK.rpc.Api.isSimulationSuccess(simBal) && simBal.result) {
-        userShares = BigInt(StellarSDK.scValToNative(simBal.result.retval)?.toString() || '0');
+      if (rawBal !== null && rawBal !== undefined) {
+        userShares = BigInt(rawBal.toString() || '0');
       }
     } catch (e) {
       console.warn(`[VaultService] Failed to query user share balance for ${userAddress}:`, e);
     }
 
-    const metrics = await this.fetchVaultMetrics(vault, network);
+    const metrics = prefetchedMetrics ?? (await this.fetchVaultMetrics(vault, network));
     const underlyingAssets = convertToAssets(userShares, metrics.totalAssets, metrics.totalShares);
 
     // Track user principal from localStorage or baseline 1:1
@@ -227,6 +329,7 @@ export class VaultService {
 
     const poolSharePercentage =
       metrics.totalShares > 0n ? (Number(userShares) / Number(metrics.totalShares)) * 100 : 0;
+    const decimals = vault.underlyingAsset.decimals;
 
     return {
       vaultId: vault.id,
@@ -237,10 +340,10 @@ export class VaultService {
       accruedYield,
       poolSharePercentage,
       formatted: {
-        shares: formatPreciseUnits(userShares),
-        underlying: formatTokenUnits(underlyingAssets),
-        deposited: formatTokenUnits(depositedPrincipal),
-        yield: `+${formatTokenUnits(accruedYield)}`,
+        shares: formatPreciseUnits(userShares, decimals),
+        underlying: formatTokenUnits(underlyingAssets, decimals),
+        deposited: formatTokenUnits(depositedPrincipal, decimals),
+        yield: `+${formatPreciseUnits(accruedYield, decimals, 6)}`,
       },
     };
   }
@@ -251,32 +354,24 @@ export class VaultService {
   static async fetchUserWalletBalance(
     assetContractId: string,
     userAddress: string,
-    network: NetworkType = 'testnet'
+    network: NetworkType = 'testnet',
+    decimals: number = 7
   ): Promise<{ balanceFormatted: string; stroops: bigint }> {
     if (!userAddress) return { balanceFormatted: '0.00', stroops: 0n };
 
-    const rpc = getRpcServer(network);
-    const env = getVaultEnvironment(network);
     const tokenContract = new StellarSDK.Contract(assetContractId);
-    const dummyAccount = new StellarSDK.Account(userAddress, '100');
 
     try {
-      const sim = await rpc.simulateTransaction(
-        new StellarSDK.TransactionBuilder(dummyAccount, {
-          fee: '100',
-          networkPassphrase: env.networkPassphrase,
-        })
-          .addOperation(
-            tokenContract.call('balance', new StellarSDK.Address(userAddress).toScVal())
-          )
-          .setTimeout(30)
-          .build()
+      const rawBal = await this.simulateReadOnly<unknown>(
+        network,
+        userAddress,
+        tokenContract.call('balance', new StellarSDK.Address(userAddress).toScVal())
       );
 
-      if (StellarSDK.rpc.Api.isSimulationSuccess(sim) && sim.result) {
-        const val = BigInt(StellarSDK.scValToNative(sim.result.retval)?.toString() || '0');
+      if (rawBal !== null && rawBal !== undefined) {
+        const val = BigInt(rawBal.toString() || '0');
         return {
-          balanceFormatted: formatTokenUnits(val),
+          balanceFormatted: formatTokenUnits(val, decimals),
           stroops: val,
         };
       }
@@ -296,10 +391,6 @@ export class VaultService {
     amountStroops: bigint,
     network: NetworkType = 'testnet'
   ): Promise<{ xdr: string; minShares: bigint }> {
-    const rpc = getRpcServer(network);
-    const env = getVaultEnvironment(network);
-    const account = await rpc.getAccount(userAddress);
-
     const metrics = await this.fetchVaultMetrics(vault, network);
     const expectedShares =
       metrics.totalShares > 0n && metrics.totalAssets > 0n
@@ -317,27 +408,19 @@ export class VaultService {
     ]);
 
     const contract = new StellarSDK.Contract(vault.vaultAddress);
-    const rawTx = new StellarSDK.TransactionBuilder(account, {
-      fee: '100000',
-      networkPassphrase: env.networkPassphrase,
-    })
-      .addOperation(
-        contract.call(
-          'deposit',
-          amountsDesiredVec,
-          amountsMinVec,
-          new StellarSDK.Address(userAddress).toScVal(),
-          StellarSDK.xdr.ScVal.scvBool(false)
-        )
-      )
-      .setTimeout(300)
-      .build();
+    const xdr = await this.buildPreparedVaultTx(
+      userAddress,
+      contract.call(
+        'deposit',
+        amountsDesiredVec,
+        amountsMinVec,
+        new StellarSDK.Address(userAddress).toScVal(),
+        StellarSDK.xdr.ScVal.scvBool(true)
+      ),
+      network
+    );
 
-    const prepared = await rpc.prepareTransaction(rawTx);
-    return {
-      xdr: prepared.toXDR(),
-      minShares,
-    };
+    return { xdr, minShares };
   }
 
   /**
@@ -349,10 +432,6 @@ export class VaultService {
     sharesToBurn: bigint,
     network: NetworkType = 'testnet'
   ): Promise<{ xdr: string; expectedAssets: bigint }> {
-    const rpc = getRpcServer(network);
-    const env = getVaultEnvironment(network);
-    const account = await rpc.getAccount(userAddress);
-
     const metrics = await this.fetchVaultMetrics(vault, network);
     const expectedAssets = convertToAssets(sharesToBurn, metrics.totalAssets, metrics.totalShares);
 
@@ -364,26 +443,18 @@ export class VaultService {
     ]);
 
     const contract = new StellarSDK.Contract(vault.vaultAddress);
-    const rawTx = new StellarSDK.TransactionBuilder(account, {
-      fee: '100000',
-      networkPassphrase: env.networkPassphrase,
-    })
-      .addOperation(
-        contract.call(
-          'withdraw',
-          StellarSDK.nativeToScVal(sharesToBurn, { type: 'i128' }),
-          amountsMinVec,
-          new StellarSDK.Address(userAddress).toScVal()
-        )
-      )
-      .setTimeout(300)
-      .build();
+    const xdr = await this.buildPreparedVaultTx(
+      userAddress,
+      contract.call(
+        'withdraw',
+        StellarSDK.nativeToScVal(sharesToBurn, { type: 'i128' }),
+        amountsMinVec,
+        new StellarSDK.Address(userAddress).toScVal()
+      ),
+      network
+    );
 
-    const prepared = await rpc.prepareTransaction(rawTx);
-    return {
-      xdr: prepared.toXDR(),
-      expectedAssets,
-    };
+    return { xdr, expectedAssets };
   }
 
   /**
@@ -484,41 +555,19 @@ export class VaultService {
           if (!Array.isArray(anyOp.parameters) || anyOp.parameters.length < 2) continue;
 
           try {
-            const raw0 = anyOp.parameters[0]?.value || anyOp.parameters[0];
-            let contractAddress = '';
-            if (raw0 && typeof raw0 === 'string') {
-              const sc0 = StellarSDK.xdr.ScVal.fromXDR(raw0, 'base64');
-              const v0 = StellarSDK.scValToNative(sc0);
-              contractAddress = typeof v0 === 'string' ? v0 : (v0 as any)?.toString?.() || '';
-            }
-
+            const contractAddress = this.decodeScValString(anyOp.parameters[0]);
             if (contractAddress !== vault.vaultAddress) continue;
 
-            const raw1 = anyOp.parameters[1]?.value || anyOp.parameters[1];
-            let fnName = '';
-            if (raw1 && typeof raw1 === 'string') {
-              const sc1 = StellarSDK.xdr.ScVal.fromXDR(raw1, 'base64');
-              const v1 = StellarSDK.scValToNative(sc1);
-              fnName = typeof v1 === 'string' ? v1 : (v1 as any)?.toString?.() || '';
-            }
-
+            const fnName = this.decodeScValString(anyOp.parameters[1]);
             if (fnName !== 'deposit' && fnName !== 'withdraw') continue;
 
             let parsedAmount = '';
             if (anyOp.parameters.length >= 3) {
               try {
-                const raw2 = anyOp.parameters[2]?.value || anyOp.parameters[2];
-                if (raw2 && typeof raw2 === 'string') {
-                  const sc2 = StellarSDK.xdr.ScVal.fromXDR(raw2, 'base64');
-                  const v2 = StellarSDK.scValToNative(sc2);
-                  if (Array.isArray(v2) && v2.length > 0) {
-                    const valItem = v2[0];
-                    if (typeof valItem === 'bigint' || typeof valItem === 'number') {
-                      parsedAmount = (Number(valItem) / 1e7).toFixed(2);
-                    }
-                  } else if (typeof v2 === 'bigint' || typeof v2 === 'number') {
-                    parsedAmount = (Number(v2) / 1e7).toFixed(2);
-                  }
+                const v2 = this.decodeScValParam(anyOp.parameters[2]);
+                const valItem = Array.isArray(v2) ? v2[0] : v2;
+                if (typeof valItem === 'bigint' || typeof valItem === 'number') {
+                  parsedAmount = formatTokenUnits(valItem, vault.underlyingAsset.decimals);
                 }
               } catch {
                 // fallback
@@ -552,57 +601,153 @@ export class VaultService {
 
   static async fetchInterestRateModel(
     vault: SingleVaultConfig,
-    network: NetworkType = 'testnet'
-  ): Promise<InterestRateModelData | null> {
+    network: NetworkType = 'testnet',
+    feeBps: number = 0
+  ): Promise<(InterestRateModelData & { supplyAprPercent: number }) | null> {
     try {
       const rpc = getRpcServer(network);
-      const env = getVaultEnvironment(network);
-      const strategyContract = new StellarSDK.Contract(vault.strategyAddress);
-      const dummyAccount = new StellarSDK.Account(
-        vault.roles.vaultManager || 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
-        '100'
-      );
+      const simAccount = vault.roles.vaultManager || FALLBACK_SIMULATION_ACCOUNT;
 
-      const sim = await rpc.simulateTransaction(
-        new StellarSDK.TransactionBuilder(dummyAccount, {
-          fee: '100',
-          networkPassphrase: env.networkPassphrase,
-        })
-          .addOperation(strategyContract.call('get_pool'))
-          .setTimeout(30)
-          .build()
-      );
+      const poolCacheKey = `${network}:${vault.strategyAddress}`;
+      let poolAddress = strategyPoolCache.get(poolCacheKey) || '';
 
-      if (StellarSDK.rpc.Api.isSimulationSuccess(sim) && sim.result) {
-        const raw = StellarSDK.scValToNative(sim.result.retval);
-        if (raw && typeof raw === 'object') {
-          const ir = raw.config?.ir_params || raw.ir_params || raw.interest_rate || null;
-          if (ir) {
-            const targetUtil =
-              ir.target_util !== undefined ? (Number(ir.target_util) / 1e7) * 100 : 80.0;
-            const maxUtil = ir.max_util !== undefined ? (Number(ir.max_util) / 1e7) * 100 : 90.0;
-            const baseApr = ir.r_base !== undefined ? (Number(ir.r_base) / 1e7) * 100 : 2.5;
-            const rOne = ir.r_one !== undefined ? (Number(ir.r_one) / 1e7) * 100 : 0;
-            const rTwo = ir.r_two !== undefined ? (Number(ir.r_two) / 1e7) * 100 : 0;
-            const currentUtil =
-              raw.utilization !== undefined ? (Number(raw.utilization) / 1e7) * 100 : 0;
-            const currentApr =
-              currentUtil <= targetUtil
-                ? baseApr + (rOne * currentUtil) / targetUtil
-                : baseApr + rOne + (rTwo * (currentUtil - targetUtil)) / (maxUtil - targetUtil);
+      if (!poolAddress) {
+        try {
+          const entry: any = await rpc.getContractData(
+            vault.strategyAddress,
+            StellarSDK.xdr.ScVal.scvLedgerKeyContractInstance()
+          );
+          const storage =
+            entry?.val?.value?.val?.instance?.storage ||
+            (typeof entry?.val?.contractData === 'function'
+              ? entry.val.contractData().val().instance().storage()
+              : []) ||
+            [];
 
-            return {
-              currentApr,
-              baseApr,
-              currentUtilization: currentUtil,
-              targetUtilization: targetUtil,
-              maxUtilization: maxUtil,
-              collateralFactor:
-                ir.collateral_factor !== undefined ? Number(ir.collateral_factor) / 1e7 : 0,
-              liabilityFactor:
-                ir.liability_factor !== undefined ? Number(ir.liability_factor) / 1e7 : 0,
-            };
+          for (const item of storage) {
+            if (typeof item?.key === 'function') {
+              const k = StellarSDK.scValToNative(item.key());
+              if (k === 'Config' || (Array.isArray(k) && k[0] === 'Config')) {
+                const cfg = StellarSDK.scValToNative(item.val());
+                if (cfg?.pool) {
+                  poolAddress = String(cfg.pool);
+                  break;
+                }
+              }
+            } else {
+              const plain = JSON.parse(JSON.stringify(item));
+              if (plain?.key?.vec?.[0]?.symbol === 'Config' && Array.isArray(plain?.val?.map)) {
+                const poolEntry = plain.val.map.find((m: any) => m?.key?.symbol === 'pool');
+                if (poolEntry?.val?.address) {
+                  poolAddress = String(poolEntry.val.address);
+                  break;
+                }
+              }
+            }
           }
+        } catch {
+          // Fallback to get_pool()
+        }
+
+        if (!poolAddress) {
+          const strategyContract = new StellarSDK.Contract(vault.strategyAddress);
+          const rawPool = await this.simulateReadOnly<unknown>(
+            network,
+            simAccount,
+            strategyContract.call('get_pool')
+          );
+          if (typeof rawPool === 'string') poolAddress = rawPool;
+        }
+
+        if (poolAddress) {
+          strategyPoolCache.set(poolCacheKey, poolAddress);
+        }
+      }
+
+      if (!poolAddress) return null;
+
+      // 2. Query Blend Pool `get_reserve(asset)` (rate curve & utilization) and `get_config()`
+      //    (pool-level `bstop_rate`, i.e., Backstop Take Rate) in parallel on-chain.
+      const poolContract = new StellarSDK.Contract(poolAddress);
+      const bstopKey = `${network}:${poolAddress}`;
+      const cachedBstop = bstopRateCache.get(bstopKey);
+      const hasValidBstop = cachedBstop && Date.now() < cachedBstop.expiresAt;
+
+      const [reserve, poolCfg] = await Promise.all([
+        this.simulateReadOnly<any>(
+          network,
+          simAccount,
+          poolContract.call(
+            'get_reserve',
+            new StellarSDK.Address(vault.underlyingAsset.contractId).toScVal()
+          )
+        ),
+        hasValidBstop
+          ? Promise.resolve(null)
+          : this.simulateReadOnly<any>(network, simAccount, poolContract.call('get_config')).catch(
+              () => null
+            ),
+      ]);
+
+      if (reserve) {
+        const cfg = reserve?.config;
+        const data = reserve?.data;
+        if (cfg && data) {
+          const scalar = Number(reserve.scalar || 1e7);
+          const targetUtil = Number(cfg.util || 0) / scalar;
+          const maxUtil = Number(cfg.max_util || 0) / scalar;
+          const rBase = (Number(cfg.r_base || 0) / scalar) * 100;
+          const rOne = (Number(cfg.r_one || 0) / scalar) * 100;
+          const rTwo = (Number(cfg.r_two || 0) / scalar) * 100;
+          const rThree = (Number(cfg.r_three || 0) / scalar) * 100;
+          const irMod = Number(data.ir_mod || scalar) / scalar;
+
+          let backstopTakeRatio = hasValidBstop ? cachedBstop.value : 0;
+          if (!hasValidBstop && poolCfg) {
+            const rawBstopRate = Number(poolCfg?.bstop_rate || 0);
+            if (Number.isFinite(rawBstopRate) && rawBstopRate > 0) {
+              backstopTakeRatio = Math.min(Math.max(rawBstopRate / scalar, 0), 1);
+              bstopRateCache.set(bstopKey, {
+                value: backstopTakeRatio,
+                expiresAt: Date.now() + STATIC_META_TTL_MS,
+              });
+            }
+          }
+
+          // Actual supplied & borrowed amounts = b_supply * b_rate and d_supply * d_rate
+          const totalSupplied = Number(data.b_supply || 0) * Number(data.b_rate || 0);
+          const totalBorrowed = Number(data.d_supply || 0) * Number(data.d_rate || 0);
+          const utilRatio = totalSupplied > 0 ? Math.min(totalBorrowed / totalSupplied, 1) : 0;
+
+          // Blend 3-slope piecewise linear borrow APR, scaled by reactive `ir_mod`
+          let borrowApr = rBase;
+          if (utilRatio <= targetUtil && targetUtil > 0) {
+            borrowApr = rBase + (rOne * utilRatio) / targetUtil;
+          } else if (utilRatio <= maxUtil && maxUtil > targetUtil) {
+            borrowApr = rBase + rOne + (rTwo * (utilRatio - targetUtil)) / (maxUtil - targetUtil);
+          } else if (utilRatio > maxUtil && 1 > maxUtil) {
+            borrowApr = rBase + rOne + rTwo + (rThree * (utilRatio - maxUtil)) / (1 - maxUtil);
+          }
+          borrowApr = borrowApr * irMod;
+
+          // Net Lender Supply APR:
+          // 1. Gross supply rate = borrowApr * utilization
+          // 2. Blend Backstop takes `backstopTakeRatio` (e.g. 20%), leaving `1 - backstopTakeRatio` (80%) for lenders
+          // 3. DeFindex Vault takes `feeBps` (e.g. 500 bps = 5%) on earned yield, leaving `1 - feeBps / 10000` (95%)
+          const lenderShare = Math.max(0, 1 - backstopTakeRatio);
+          const vaultNetFactor = Math.max(0, 1 - feeBps / 10000);
+          const supplyAprPercent = borrowApr * utilRatio * lenderShare * vaultNetFactor;
+
+          return {
+            currentApr: borrowApr,
+            baseApr: rBase,
+            currentUtilization: utilRatio * 100,
+            targetUtilization: targetUtil * 100,
+            maxUtilization: maxUtil * 100,
+            collateralFactor: Number(cfg.c_factor || 0) / scalar,
+            liabilityFactor: Number(cfg.l_factor || 0) / scalar,
+            supplyAprPercent,
+          };
         }
       }
     } catch {

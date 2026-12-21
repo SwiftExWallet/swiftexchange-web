@@ -1,4 +1,5 @@
 import { AlertCircle } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import PageLayout from '../../../../components/layout/PageLayout';
@@ -8,6 +9,7 @@ import { useWalletConnect } from '../../../walletconnect/hooks/useWalletConnect'
 import UnifiedAssets from './UnifiedAssets';
 
 const AssetManager: React.FC = () => {
+  const { t } = useTranslation('trading');
   const navigate = useNavigate();
   const { connectedWallets } = useWalletConnect();
   const stellarWallet = connectedWallets[WalletType.STELLAR];
@@ -20,17 +22,15 @@ const AssetManager: React.FC = () => {
 
   return (
     <PageLayout
-      title="Assets"
-      subtitle="Manage Your Portfolio"
+      title={t('spot.assets')}
+      subtitle={t('spot.managePortfolio')}
       maxWidth="xl"
       isBeta
       betaMessage="This feature is currently in Beta. We're actively testing and improving it."
     >
       {!stellarAddress ? (
         <div className="flex flex-col items-center justify-center p-8 mt-8 text-center bg-secondary rounded-3xl border border-color">
-          <p className="text-muted text-sm font-medium">
-            Please connect your Stellar wallet to view assets.
-          </p>
+          <p className="text-muted text-sm font-medium">{t('spot.connectWalletAssetsDesc')}</p>
         </div>
       ) : isActive === false ? (
         <div className="flex flex-col flex-1 items-center justify-center p-4 mt-8 sm:mt-12">
@@ -39,11 +39,10 @@ const AssetManager: React.FC = () => {
               <AlertCircle size={32} className="text-warning" />
             </div>
             <h2 className="text-warning font-black mb-3 text-xl sm:text-2xl tracking-tight">
-              Wallet Not Active
+              {t('spot.walletNotActive')}
             </h2>
             <p className="text-warning/80 text-sm sm:text-base font-medium max-w-md leading-relaxed">
-              Your Stellar wallet is not active. Please activate it by depositing at least 1 XLM to
-              manage your assets.
+              {t('spot.walletNotActiveDesc')}
             </p>
           </div>
         </div>

@@ -310,7 +310,10 @@ export function useSwapQuote(params: UseSwapQuoteParams) {
 
       setCurrentQuote({ source: 'NEAR_INTENT', data: null, error: null, loading: true });
       try {
-        const nearTokens = await fetchNearIntentTokens(currentNetwork);
+        const nearTokens = await fetchNearIntentTokens(
+          currentNetwork,
+          abortControllerRef.current.signal
+        );
 
         const resolveMatchingAddress = (asset: any, symbol: string, chainId: any) => {
           if (
@@ -381,7 +384,11 @@ export function useSwapQuote(params: UseSwapQuoteParams) {
           deadline: new Date(Date.now() + 1200000).toISOString(),
         };
 
-        const res = await getNearIntentQuote(quotePayload);
+        const res = await getNearIntentQuote(
+          quotePayload,
+          currentNetwork,
+          abortControllerRef.current.signal
+        );
         if (requestId !== latestRequestId.current) return;
         const inQ = res?.quote;
         if (!inQ || (inQ as any).error) {
@@ -558,6 +565,8 @@ export function useSwapQuote(params: UseSwapQuoteParams) {
   ]);
 
   const isQuoteLoading = !!(currentQuote.loading || swapQuoteLoading || isRefreshing);
+  const isQuoteLoadingRef = useRef(isQuoteLoading);
+  isQuoteLoadingRef.current = isQuoteLoading;
 
   useEffect(() => {
     useQuoteTimerStore.getState().resetTimer(30);
@@ -584,8 +593,10 @@ export function useSwapQuote(params: UseSwapQuoteParams) {
     buyAssetSymbol,
     fromChainId,
     toChainId,
-    selectedSellAsset,
-    selectedBuyAsset,
+    selectedSellAsset?.address,
+    selectedSellAsset?.decimals,
+    selectedBuyAsset?.address,
+    selectedBuyAsset?.decimals,
     actionType,
     userSlippageTolerance,
     isGasless,
@@ -600,7 +611,7 @@ export function useSwapQuote(params: UseSwapQuoteParams) {
         const shouldPause =
           showFusionScreen ||
           isSameAssetSelected ||
-          isQuoteLoading ||
+          isQuoteLoadingRef.current ||
           (bridgeTxStatus && bridgeTxStatus !== 'idle') ||
           isModalOpen;
 

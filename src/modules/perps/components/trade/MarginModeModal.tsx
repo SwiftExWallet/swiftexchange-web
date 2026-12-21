@@ -1,5 +1,6 @@
 import { AlertCircle, Check, Loader2, Wallet, Zap } from 'lucide-react';
 import React, { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useWalletStore } from '../../../walletconnect/store/walletConnectStore';
 import { useAsterAgent } from '../../adapters/aster/hooks/useAsterAgent';
@@ -16,7 +17,13 @@ interface MarginModeModalProps {
 }
 
 export const MarginModeModal: React.FC<MarginModeModalProps> = ({ isOpen, onClose }) => {
-  const store = useOrderEntryStore();
+  const store = useOrderEntryStore(
+    useShallow(s => ({
+      marginType: s.marginType,
+      leverage: s.leverage,
+      setMarginType: s.setMarginType,
+    }))
+  );
   const selectedSymbol = useMarketStore(state => state.selectedSymbol);
   const { isReady, updateMarginModeForSymbol } = useUnifiedExecution();
 

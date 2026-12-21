@@ -1,5 +1,8 @@
 import { ChevronDown } from 'lucide-react';
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { ErrorBoundary } from '@/components/core/ErrorBoundary';
 
 import { useAsterAgent } from '../../adapters/aster/hooks/useAsterAgent';
 import { useHyperliquidAgent } from '../../adapters/hyperliquid/hooks/useHyperliquidAgent';
@@ -33,10 +36,14 @@ export const ExchangeChartPanel: React.FC<ExchangeChartPanelProps> = ({ hideTopB
       <div className="flex-1 w-full h-full bg-primary relative">
         <div className="absolute inset-0">
           {activeTab === 'price' && (
-            <TradingChart activeChartTab={activeTab} onChartTabChange={setActiveTab} />
+            <ErrorBoundary widgetName="Price Chart">
+              <TradingChart activeChartTab={activeTab} onChartTabChange={setActiveTab} />
+            </ErrorBoundary>
           )}
           {activeTab === 'depth' && (
-            <DepthChart activeChartTab={activeTab} onChartTabChange={setActiveTab} />
+            <ErrorBoundary widgetName="Depth Chart">
+              <DepthChart activeChartTab={activeTab} onChartTabChange={setActiveTab} />
+            </ErrorBoundary>
           )}
           {activeTab === 'details' && (
             <DetailsTab activeChartTab={activeTab} onChartTabChange={setActiveTab} />
@@ -48,6 +55,7 @@ export const ExchangeChartPanel: React.FC<ExchangeChartPanelProps> = ({ hideTopB
 };
 
 export const ExchangePositionsPanel: React.FC = () => {
+  const { t } = useTranslation('trading');
   const [activeTab, setActiveTab] = useState('Positions');
   const [historyTimeRange, setHistoryTimeRange] = useState<'1d' | '1w'>('1w');
   const [hideOtherSymbols, setHideOtherSymbols] = useState(false);
@@ -185,7 +193,21 @@ export const ExchangePositionsPanel: React.FC = () => {
                   : 'text-secondary hover:text-primary font-medium'
               }`}
             >
-              <span>{tab}</span>
+              <span>
+                {tab === 'Open Orders'
+                  ? t('perps.openOrders')
+                  : tab === 'Positions'
+                    ? t('perps.positions')
+                    : tab === 'Assets'
+                      ? t('perps.assets')
+                      : tab === 'Order History'
+                        ? t('perps.orderHistory')
+                        : tab === 'Trade History'
+                          ? t('perps.tradeHistory')
+                          : tab === 'Funding History'
+                            ? t('perps.fundingHistory')
+                            : tab}
+              </span>
               {tab === 'Open Orders' && (
                 <span className="bg-tertiary text-secondary font-mono-tabular text-[9.5px] py-0.5 px-1.5 rounded">
                   {

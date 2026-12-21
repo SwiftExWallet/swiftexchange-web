@@ -1,5 +1,6 @@
 import { ExternalLink, HelpCircle, Sparkles } from 'lucide-react';
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import BigNumber from 'bignumber.js';
 
@@ -26,46 +27,48 @@ import { MarginModeModal } from '../trade/MarginModeModal';
 import { OrderForm } from '../trade/OrderForm';
 
 const useLiveTotalPnl = (positions: Record<string, any>) => {
-  const assetCtxByMarket = useTickerStore(state => state.assetCtxByMarket);
-
-  return Object.values(positions).reduce((acc, p) => {
-    const isLong = parseFloat(p.size) > 0;
-    const markPrice =
-      assetCtxByMarket[p.symbol]?.markPx ||
-      assetCtxByMarket[p.symbol.replace('-', '')]?.markPx ||
-      assetCtxByMarket[p.symbol.replace('USDT', '-USDT')]?.markPx ||
-      p.markPrice ||
-      '0';
-    const entryVal = parseFloat(p.entryPrice);
-    const markVal = parseFloat(markPrice);
-    const absSize = Math.abs(parseFloat(p.size));
-    const pnlVal = isLong ? (markVal - entryVal) * absSize : (entryVal - markVal) * absSize;
-    return acc + pnlVal;
-  }, 0);
+  return useTickerStore(state => {
+    const assetCtxByMarket = state.assetCtxByMarket;
+    return Object.values(positions).reduce((acc, p) => {
+      const isLong = parseFloat(p.size) > 0;
+      const markPrice =
+        assetCtxByMarket[p.symbol]?.markPx ||
+        assetCtxByMarket[p.symbol.replace('-', '')]?.markPx ||
+        assetCtxByMarket[p.symbol.replace('USDT', '-USDT')]?.markPx ||
+        p.markPrice ||
+        '0';
+      const entryVal = parseFloat(p.entryPrice);
+      const markVal = parseFloat(markPrice);
+      const absSize = Math.abs(parseFloat(p.size));
+      const pnlVal = isLong ? (markVal - entryVal) * absSize : (entryVal - markVal) * absSize;
+      return acc + pnlVal;
+    }, 0);
+  });
 };
 
 const useTotalWalletBalance = (balances: Record<string, any>) => {
-  const assetCtxByMarket = useTickerStore(state => state.assetCtxByMarket);
-
-  return Object.values(balances).reduce((acc, b) => {
-    if (b.usdValue && !isNaN(parseFloat(b.usdValue))) {
-      return acc + parseFloat(b.usdValue);
-    }
-    let price = 1;
-    if (b.asset !== 'USDT' && b.asset !== 'USDC') {
-      const symbol = `${b.asset}USDT`;
-      const markPrice =
-        assetCtxByMarket[symbol]?.markPx || assetCtxByMarket[`${b.asset}-USDT`]?.markPx;
-      if (markPrice) {
-        price = parseFloat(markPrice);
-      } else if (b.asset === 'ASTER') {
-        price = 0.7483;
-      } else {
-        price = 0;
+  return useTickerStore(state => {
+    const assetCtxByMarket = state.assetCtxByMarket;
+    return Object.values(balances).reduce((acc, b) => {
+      if (b.usdValue && !isNaN(parseFloat(b.usdValue))) {
+        return acc + parseFloat(b.usdValue);
       }
-    }
-    return acc + parseFloat(b.total) * price;
-  }, 0);
+      let price = 1;
+      if (b.asset !== 'USDT' && b.asset !== 'USDC') {
+        const symbol = `${b.asset}USDT`;
+        const markPrice =
+          assetCtxByMarket[symbol]?.markPx || assetCtxByMarket[`${b.asset}-USDT`]?.markPx;
+        if (markPrice) {
+          price = parseFloat(markPrice);
+        } else if (b.asset === 'ASTER') {
+          price = 0.7483;
+        } else {
+          price = 0;
+        }
+      }
+      return acc + parseFloat(b.total) * price;
+    }, 0);
+  });
 };
 
 export const ExchangeOrderFormPanel: React.FC = () => {
@@ -382,6 +385,7 @@ export const ExchangeOrderFormPanel: React.FC = () => {
 };
 
 export const ExchangeAccountPanel: React.FC = () => {
+  const { t } = useTranslation('trading');
   const asterAgent = useAsterAgent();
   const hyperliquidAgent = useHyperliquidAgent();
   const currentExchange = useExchangeManager(s => s.currentExchange);
@@ -452,14 +456,14 @@ export const ExchangeAccountPanel: React.FC = () => {
             onClick={() => handleOpenAccount('deposit')}
             className="flex-1 bg-brand hover:bg-brand-hover text-white py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer text-center shadow-xs"
           >
-            Deposit
+            {t('perps.deposit')}
           </button>
           <button
             type="button"
             onClick={() => handleOpenAccount('withdraw')}
             className="flex-1 bg-tertiary hover:bg-hover border border-color text-secondary hover:text-primary py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer text-center"
           >
-            Withdraw
+            {t('perps.withdraw')}
           </button>
         </div>
 
@@ -492,9 +496,11 @@ export const ExchangeAccountPanel: React.FC = () => {
 
         {/* Account Equity Section */}
         <div className="space-y-1">
-          <h4 className="text-[11px] font-medium text-primary mb-0.5">Account Equity</h4>
+          <h4 className="text-[11px] font-medium text-primary mb-0.5">
+            {t('perps.accountEquity')}
+          </h4>
           <div className="flex justify-between items-center text-[11px] text-secondary">
-            <span>Spot Total Value</span>
+            <span>{t('perps.spotTotalValue')}</span>
             {isLoadingBalance ? (
               <div className="h-3 w-16 bg-gradient-to-r from-tertiary via-hover to-tertiary bg-[length:200%_100%] animate-pulse rounded" />
             ) : (
@@ -504,7 +510,7 @@ export const ExchangeAccountPanel: React.FC = () => {
             )}
           </div>
           <div className="flex justify-between items-center text-[11px] text-secondary">
-            <span>Perp Total Value</span>
+            <span>{t('perps.perpTotalValue')}</span>
             {isLoadingBalance ? (
               <div className="h-3 w-16 bg-gradient-to-r from-tertiary via-hover to-tertiary bg-[length:200%_100%] animate-pulse rounded" />
             ) : (

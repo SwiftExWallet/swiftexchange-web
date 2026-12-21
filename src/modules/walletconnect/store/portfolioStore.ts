@@ -130,6 +130,7 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
           set(state => ({
             assets: state.assets.filter(a => a.chainType !== chainType),
             lastFetched: 0,
+            lastConnectedWalletsStr: '',
             isFetching: false,
             isLoading: false,
             providerStatus: {
@@ -240,7 +241,18 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
           let completedCount = 0;
           const fetchPromises = providersToFetch.map(async p => {
             try {
-              const assets = await p.fetch({ connectedWallets, network });
+              const assets = await p.fetch({
+                connectedWallets,
+                network,
+                onSyncPending: () => {
+                  if (typeof window !== 'undefined') {
+                    setTimeout(() => {
+                      get().fetchAssets(connectedWallets, network, true);
+                    }, 2500);
+                  }
+                },
+              });
+              if (get().lastConnectedWalletsStr !== currentWalletsStr) return;
 
               updateStateWithAssets(assets, p.id);
 
@@ -257,6 +269,7 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
                 },
               }));
             } catch (e) {
+              if (get().lastConnectedWalletsStr !== currentWalletsStr) return;
               console.error(`[PortfolioStore] Provider ${p.id} failed`, e);
               set(s => {
                 // 'stale' when we have old cached data to still show; hard 'error' when there's nothing.
@@ -279,7 +292,10 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
               });
             } finally {
               completedCount++;
-              if (completedCount === providersToFetch.length) {
+              if (
+                completedCount === providersToFetch.length &&
+                get().lastConnectedWalletsStr === currentWalletsStr
+              ) {
                 const finalState = get();
                 const allStatuses = Object.values(finalState.providerStatus);
                 // hasError = true ONLY when every active provider is in hard 'error' (no cache at all).
@@ -372,7 +388,10 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
       }),
       {
         name: 'portfolio-storage',
+        version: 1,
         storage: createJSONStorage(() => localStorage),
+        migrate: persisted =>
+          persisted && typeof persisted === 'object' ? (persisted as Partial<PortfolioState>) : {},
         partialize: state => ({
           assets: state.assets,
           lastFetched: state.lastFetched,

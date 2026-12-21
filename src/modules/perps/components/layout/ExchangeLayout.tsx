@@ -1,6 +1,8 @@
 import React from 'react';
 import type { ReactNode } from 'react';
 
+import { ErrorBoundary } from '@/components/core/ErrorBoundary';
+
 import { useIsMobile } from '../chart/hooks/useIsMobile';
 import { MobilePerpsView } from '../mobile/MobilePerpsView';
 import { ExchangeChartPanel, ExchangePositionsPanel } from './ExchangeLeftPanel';
@@ -30,7 +32,9 @@ export const ExchangeLayout: React.FC<ExchangeLayoutProps> = ({ sidebar }) => {
           </div>
 
           <div className="w-[315px] shrink-0 h-full min-h-0 overflow-hidden">
-            <OrderbookPanel />
+            <ErrorBoundary widgetName="Order Book">
+              <OrderbookPanel />
+            </ErrorBoundary>
           </div>
           <div className="w-[295px] shrink-0 h-full min-h-0 overflow-hidden">
             <ExchangeOrderFormPanel />

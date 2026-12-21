@@ -6,6 +6,9 @@ import { HyperliquidMapper } from './mapper';
 import type { HlMetaResponse } from './mapper';
 
 export class HyperliquidMarkets extends HttpTransport {
+  private inFlightMarkets: Promise<Market[]> | null = null;
+  private lastMarketsAt = 0;
+
   constructor(baseUrl: string = 'https://api.hyperliquid.xyz') {
     super({
       baseUrl,
@@ -18,33 +21,45 @@ export class HyperliquidMarkets extends HttpTransport {
    * Fetches the market metadata, updates the normalized store, and returns the models.
    */
   public async getMarkets(): Promise<Market[]> {
-    // If we already have them, we could return early:
-    // if (marketStore.isHydrated()) return marketStore.getAllMarkets();
-
-    const response = await this.post<any[]>('/info', {
-      type: 'metaAndAssetCtxs',
-    });
-
-    const meta: HlMetaResponse = response[0];
-    const assetCtxs: any[] = response[1];
-
-    const mapped = HyperliquidMapper.mapMarkets(meta);
-    marketStore.setMarkets(mapped);
-
-    if (Array.isArray(assetCtxs) && meta?.universe) {
-      const contexts: Record<string, AssetCtx> = {};
-      assetCtxs.forEach((ctx, index) => {
-        const coin = meta.universe[index]?.name;
-        if (coin) {
-          const uiSymbol = `${coin}-USDC`;
-          ctx.nextFundingTime = HyperliquidMapper.getNextFundingTime();
-          contexts[uiSymbol] = ctx;
-        }
-      });
-      useTickerStore.getState().setMultipleAssetCtxs(contexts);
+    if (marketStore.isHydrated() && Date.now() - this.lastMarketsAt < 15_000) {
+      return marketStore.getAllMarkets();
     }
 
-    return mapped;
+    if (this.inFlightMarkets) {
+      return this.inFlightMarkets;
+    }
+
+    this.inFlightMarkets = (async () => {
+      const response = await this.post<any[]>('/info', {
+        type: 'metaAndAssetCtxs',
+      });
+
+      const meta: HlMetaResponse = response[0];
+      const assetCtxs: any[] = response[1];
+
+      const mapped = HyperliquidMapper.mapMarkets(meta);
+      marketStore.setMarkets(mapped);
+      this.lastMarketsAt = Date.now();
+
+      if (Array.isArray(assetCtxs) && meta?.universe) {
+        const contexts: Record<string, AssetCtx> = {};
+        assetCtxs.forEach((ctx, index) => {
+          const coin = meta.universe[index]?.name;
+          if (coin) {
+            const uiSymbol = `${coin}-USDC`;
+            ctx.nextFundingTime = HyperliquidMapper.getNextFundingTime();
+            contexts[uiSymbol] = ctx;
+          }
+        });
+        useTickerStore.getState().setMultipleAssetCtxs(contexts);
+      }
+
+      return mapped;
+    })().finally(() => {
+      this.inFlightMarkets = null;
+    });
+
+    return this.inFlightMarkets;
   }
 
   /**

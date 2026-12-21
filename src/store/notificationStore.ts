@@ -266,6 +266,11 @@ export const useNotificationStore = create<NotificationState>()(
     }),
     {
       name: 'notification-storage',
+      version: 1,
+      migrate: persisted =>
+        persisted && typeof persisted === 'object'
+          ? (persisted as NotificationState)
+          : ({} as NotificationState),
       partialize: state => ({
         notifications: pruneNotifications(state.notifications).map(n => ({
           ...n,

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { useMarketStore } from '../../core/stores/marketStore';
 import { useOrderbookStore } from '../../core/stores/orderbookStore';
@@ -16,6 +17,7 @@ export interface DepthChartProps {
 }
 
 const DepthChart: React.FC<DepthChartProps> = ({ activeChartTab, onChartTabChange }) => {
+  const { t } = useTranslation('trading');
   const symbol = useMarketStore(state => state.selectedSymbol);
   const orderbook = useOrderbookStore(state => state.books[symbol]);
 
@@ -384,19 +386,19 @@ const DepthChart: React.FC<DepthChartProps> = ({ activeChartTab, onChartTabChang
               onClick={() => onChartTabChange('price')}
               className={`transition-colors hover:text-primary ${activeChartTab === 'price' ? 'text-primary font-medium' : ''}`}
             >
-              Chart
+              {t('perps.chart')}
             </button>
             <button
               onClick={() => onChartTabChange('depth')}
               className={`transition-colors hover:text-primary ${activeChartTab === 'depth' ? 'text-primary font-medium' : ''}`}
             >
-              Depth
+              {t('perps.depth')}
             </button>
             <button
               onClick={() => onChartTabChange('details')}
               className={`transition-colors hover:text-primary ${activeChartTab === 'details' ? 'text-primary font-medium' : ''}`}
             >
-              Details
+              {t('perps.details')}
             </button>
           </div>
         </div>
@@ -404,7 +406,7 @@ const DepthChart: React.FC<DepthChartProps> = ({ activeChartTab, onChartTabChang
       <div ref={containerRef} className="relative flex-1">
         {!depthData ? (
           <div className="flex items-center justify-center h-full">
-            <span className="text-muted text-sm">Loading depth data...</span>
+            <span className="text-muted text-sm">{t('perps.loadingDepthData')}</span>
           </div>
         ) : (
           <>

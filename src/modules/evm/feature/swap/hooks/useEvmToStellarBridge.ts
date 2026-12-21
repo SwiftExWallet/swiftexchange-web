@@ -258,6 +258,7 @@ export function useEvmToStellarBridge({
       onError?.(err instanceof Error ? err : new Error(errMsg));
       return null;
     } finally {
+      processingRef.current = false;
       setLoading(false);
     }
   }, [validateInputs, evmAddress, stellarAddress, amount, sourceChainKey, effectiveFast, onError]);
@@ -455,7 +456,9 @@ export function useEvmToStellarBridge({
       transfer?.attestation ||
       transfer?.status === 'STELLAR_SIGNATURE_REQUIRED' ||
       transfer?.status === 'DESTINATION_PENDING' ||
-      transfer?.status === 'COMPLETED'
+      transfer?.status === 'COMPLETED' ||
+      transfer?.status === 'FAILED' ||
+      transfer?.status === 'CANCELLED'
     ) {
       return;
     }
@@ -465,7 +468,8 @@ export function useEvmToStellarBridge({
       currentNetwork === 'testnet'
         ? 'https://iris-api-sandbox.circle.com'
         : 'https://iris-api.circle.com';
-    const irisUrl = `${irisBase}/v2/messages/0?transactionHash=${txHash}`;
+    const domain = transfer?.sourceDomain ?? chainConfig.circleDomain ?? 0;
+    const irisUrl = `${irisBase}/v2/messages/${domain}?transactionHash=${txHash}`;
 
     const checkIris = async () => {
       try {
@@ -530,6 +534,7 @@ export function useEvmToStellarBridge({
     } catch (err: any) {
       console.error('[CCTP Bridge] Refresh status error:', err);
     } finally {
+      processingRef.current = false;
       setLoading(false);
     }
   }, [transfer?.id]);

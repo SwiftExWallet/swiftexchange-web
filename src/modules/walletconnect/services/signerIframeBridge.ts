@@ -39,6 +39,7 @@ class SignerIframeBridge implements IAsterSigner {
   private messageListener: ((event: MessageEvent) => void) | null = null;
   private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
   private handshakeRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private handshakeTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
   readonly isIsolated = true;
 
   get cachedAgentAddress(): string | null {
@@ -60,6 +61,10 @@ class SignerIframeBridge implements IAsterSigner {
     if (this.handshakeRetryTimer !== null) {
       clearTimeout(this.handshakeRetryTimer);
       this.handshakeRetryTimer = null;
+    }
+    if (this.handshakeTimeoutTimer !== null) {
+      clearTimeout(this.handshakeTimeoutTimer);
+      this.handshakeTimeoutTimer = null;
     }
   }
 
@@ -136,6 +141,8 @@ class SignerIframeBridge implements IAsterSigner {
         this.clearHandshakeTimers();
         this.initResolver = null;
         if (!result) {
+          this.iframe?.remove();
+          this.iframe = null;
           // 15-second cooldown on failed handshake to prevent concurrent caller loops
           setTimeout(() => {
             this.initPromise = null;
@@ -224,7 +231,7 @@ class SignerIframeBridge implements IAsterSigner {
 
         frame.onload = startPings;
         this.handshakeTimer = setTimeout(startPings, 250);
-        setTimeout(() => {
+        this.handshakeTimeoutTimer = setTimeout(() => {
           if (!isSettled && !this.isInitialized) {
             finish(false);
           }
@@ -260,8 +267,7 @@ class SignerIframeBridge implements IAsterSigner {
       }, timeoutMs);
 
       this.pendingRequests.set(requestId, { resolve, reject, timer });
-      const targetOrigin = import.meta.env.DEV ? '*' : getSignerOrigin();
-      this.iframe.contentWindow.postMessage(message, targetOrigin);
+      this.iframe.contentWindow.postMessage(message, getSignerOrigin());
     });
   }
 
@@ -277,7 +283,10 @@ class SignerIframeBridge implements IAsterSigner {
   }
 
   public async getOrCreateAgentKey(userAddress: string): Promise<string> {
-    await this.initialize();
+    const isReady = await this.initialize();
+    if (!isReady) {
+      throw new Error('Signer iframe is not ready');
+    }
     const res = await this.sendRpc({
       type: 'SX_GET_OR_CREATE_KEY',
       userAddress,
@@ -287,7 +296,10 @@ class SignerIframeBridge implements IAsterSigner {
   }
 
   public async importLegacyKey(privKeyHex: string): Promise<string> {
-    await this.initialize();
+    const isReady = await this.initialize();
+    if (!isReady) {
+      throw new Error('Signer iframe is not ready');
+    }
     const res = await this.sendRpc({
       type: 'SX_IMPORT_LEGACY_KEY',
       privKeyHex,
@@ -297,7 +309,10 @@ class SignerIframeBridge implements IAsterSigner {
   }
 
   public async signAsterRequest(params: AsterSignRequestParams): Promise<AsterSignResponse> {
-    await this.initialize();
+    const isReady = await this.initialize();
+    if (!isReady) {
+      throw new Error('Signer iframe is not ready');
+    }
     const res = await this.sendRpc({
       type: 'SX_SIGN_ASTER_REQUEST',
       userAddress: params.userAddress,
@@ -321,7 +336,10 @@ class SignerIframeBridge implements IAsterSigner {
     types: Record<string, Array<{ name: string; type: string }>>,
     value: Record<string, unknown>
   ): Promise<string> {
-    await this.initialize();
+    const isReady = await this.initialize();
+    if (!isReady) {
+      throw new Error('Signer iframe is not ready');
+    }
     const res = await this.sendRpc({
       type: 'SX_SIGN_TYPED_DATA',
       domain,
@@ -334,7 +352,10 @@ class SignerIframeBridge implements IAsterSigner {
   public async revokeKey(): Promise<boolean> {
     this.cachedAddress = null;
     try {
-      await this.initialize();
+      const isReady = await this.initialize();
+      if (!isReady) {
+        return false;
+      }
       const res = await this.sendRpc({ type: 'SX_REVOKE_KEY' });
       return !!res.success;
     } catch (e) {

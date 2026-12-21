@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as cctpService from '../../../../../../service/evmToStellarCctpService';
 import { sendEVMTransaction } from '../../../../../../utils/walletConnectUtils';
-import { signAndSubmitTransaction } from '../../../../../stellar/utils/transactionService';
+import { signStellarTransactionOnly } from '../../../../../stellar/utils/transactionService';
 import { useEvmToStellarCctp } from '../useEvmToStellarCctp';
 
 vi.mock('../../../../../../service/evmToStellarCctpService', async () => {
@@ -16,8 +16,6 @@ vi.mock('../../../../../../service/evmToStellarCctpService', async () => {
     getCctpBridgeQuote: vi.fn(),
     createCctpBridge: vi.fn(),
     submitCctpSourceTx: vi.fn(),
-    submitCctpApprovalTx: vi.fn(),
-    submitCctpDestinationTx: vi.fn(),
     submitCctpEvmSignature: vi.fn(),
     submitCctpStellarSignature: vi.fn(),
     getCctpBridgeTransfer: vi.fn(),
@@ -29,7 +27,7 @@ vi.mock('../../../../../../utils/walletConnectUtils', () => ({
 }));
 
 vi.mock('../../../../../stellar/utils/transactionService', () => ({
-  signAndSubmitTransaction: vi.fn(),
+  signStellarTransactionOnly: vi.fn(),
   refreshStellarPreconditions: vi.fn((xdr: string) => xdr),
 }));
 
@@ -40,13 +38,12 @@ describe('useEvmToStellarCctp', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
-    (signAndSubmitTransaction as any).mockReset();
+    (signStellarTransactionOnly as any).mockReset();
     (sendEVMTransaction as any).mockReset();
     (cctpService.getCctpBridgeQuote as any).mockReset();
     (cctpService.createCctpBridge as any).mockReset();
     (cctpService.submitCctpSourceTx as any).mockReset();
-    (cctpService.submitCctpApprovalTx as any).mockReset();
-    (cctpService.submitCctpDestinationTx as any).mockReset();
+    (cctpService.submitCctpStellarSignature as any).mockReset();
     (cctpService.getCctpBridgeTransfer as any).mockReset();
   });
 
@@ -151,6 +148,7 @@ describe('useEvmToStellarCctp', () => {
     const mockEvmProvider = {
       request: vi.fn().mockImplementation(async ({ method }) => {
         if (method === 'eth_chainId') return '0xaa36a7';
+        if (method === 'eth_getTransactionReceipt') return { status: '0x1', blockNumber: '0x1' };
         return null;
       }),
     };
@@ -215,14 +213,12 @@ describe('useEvmToStellarCctp', () => {
       },
     };
 
+    const mockSignedStellarXdr = 'AAAAAgMockSignedBurnXdr==';
     const mockStellarTxHash = '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef';
 
-    (signAndSubmitTransaction as any).mockResolvedValue({
-      success: true,
-      hash: mockStellarTxHash,
-    });
+    (signStellarTransactionOnly as any).mockResolvedValue(mockSignedStellarXdr);
     (cctpService.createCctpBridge as any).mockResolvedValue(mockTransferResponse);
-    (cctpService.submitCctpSourceTx as any).mockResolvedValue({
+    (cctpService.submitCctpStellarSignature as any).mockResolvedValue({
       ...mockTransferResponse,
       status: 'SOURCE_PENDING',
       sourceTxHash: mockStellarTxHash,
@@ -254,10 +250,13 @@ describe('useEvmToStellarCctp', () => {
     expect(cctpService.getCctpBridgeQuote).toHaveBeenCalledWith(
       expect.objectContaining({
         direction: 'STELLAR_TO_EVM',
-        sourceChain: 'sepolia',
+        destinationChain: 'sepolia',
         fast: false,
       }),
       expect.any(AbortSignal)
+    );
+    expect((cctpService.getCctpBridgeQuote as any).mock.calls[0][0]).not.toHaveProperty(
+      'sourceChain'
     );
 
     await act(async () => {
@@ -267,32 +266,33 @@ describe('useEvmToStellarCctp', () => {
     expect(cctpService.createCctpBridge).toHaveBeenCalledWith(
       expect.objectContaining({
         direction: 'STELLAR_TO_EVM',
-        sourceChain: 'sepolia',
+        destinationChain: 'sepolia',
         fast: false,
         idempotencyKey: expect.any(String),
       })
     );
+    expect((cctpService.createCctpBridge as any).mock.calls[0][0]).not.toHaveProperty(
+      'sourceChain'
+    );
 
     await waitFor(() => {
-      expect(signAndSubmitTransaction).toHaveBeenCalled();
+      expect(signStellarTransactionOnly).toHaveBeenCalled();
     });
 
     await waitFor(() => {
-      expect(cctpService.submitCctpSourceTx).toHaveBeenCalledWith(
+      expect(cctpService.submitCctpStellarSignature).toHaveBeenCalledWith(
         'stellar-transfer-123',
-        mockStellarTxHash
+        mockSignedStellarXdr
       );
     });
   });
 
-  it('handles STELLAR_SIGNATURE_REQUIRED with purpose MINT by signing and broadcasting on Stellar network', async () => {
+  it('handles STELLAR_SIGNATURE_REQUIRED with purpose MINT by signing XDR and submitting stellar-signature', async () => {
     const mockMintXdr = 'AAAAAgMockMintXdrPayload==';
+    const mockSignedMintXdr = 'AAAAAgMockSignedMintXdrPayload==';
     const mockDestTxHash = 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890';
 
-    (signAndSubmitTransaction as any).mockResolvedValue({
-      success: true,
-      hash: mockDestTxHash,
-    });
+    (signStellarTransactionOnly as any).mockResolvedValue(mockSignedMintXdr);
 
     const mockTransferState: cctpService.CctpBridgeTransfer = {
       id: 'bd849580-f108-4ddd-983b-a4e753ffc235',
@@ -308,6 +308,12 @@ describe('useEvmToStellarCctp', () => {
       },
     };
 
+    (cctpService.submitCctpStellarSignature as any).mockResolvedValue({
+      ...mockTransferState,
+      status: 'COMPLETED',
+      destinationTxHash: mockDestTxHash,
+    });
+
     const { result } = renderHook(() =>
       useEvmToStellarCctp({
         evmAddress: mockEvmAddress,
@@ -321,10 +327,15 @@ describe('useEvmToStellarCctp', () => {
     });
 
     await waitFor(() => {
-      expect(signAndSubmitTransaction).toHaveBeenCalledWith(
-        expect.objectContaining({
-          xdr: mockMintXdr,
-        })
+      expect(signStellarTransactionOnly).toHaveBeenCalledWith(
+        mockMintXdr,
+        expect.any(String),
+        undefined,
+        'testnet'
+      );
+      expect(cctpService.submitCctpStellarSignature).toHaveBeenCalledWith(
+        'bd849580-f108-4ddd-983b-a4e753ffc235',
+        mockSignedMintXdr
       );
     });
 
@@ -365,6 +376,7 @@ describe('useEvmToStellarCctp', () => {
     const mockEvmProvider = {
       request: vi.fn().mockImplementation(async ({ method }) => {
         if (method === 'eth_chainId') return '0xaa36a7';
+        if (method === 'eth_getTransactionReceipt') return { status: '0x1', blockNumber: '0x1' };
         return null;
       }),
     };
@@ -383,6 +395,12 @@ describe('useEvmToStellarCctp', () => {
       result.current.setTransfer(mockTransferState);
     });
 
+    (cctpService.getCctpBridgeTransfer as any).mockResolvedValue({
+      ...mockTransferState,
+      status: 'COMPLETED',
+      destinationTxHash: mockDestEvmTxHash,
+    });
+
     await waitFor(() => {
       expect(sendEVMTransaction).toHaveBeenCalledWith(
         mockEvmProvider,
@@ -394,9 +412,8 @@ describe('useEvmToStellarCctp', () => {
     });
 
     await waitFor(() => {
-      expect(cctpService.submitCctpDestinationTx).toHaveBeenCalledWith(
-        '5c55a7cd-2248-4a87-9eac-fdf99fa7c64e',
-        mockDestEvmTxHash
+      expect(cctpService.getCctpBridgeTransfer).toHaveBeenCalledWith(
+        '5c55a7cd-2248-4a87-9eac-fdf99fa7c64e'
       );
     });
 
@@ -406,15 +423,12 @@ describe('useEvmToStellarCctp', () => {
     });
   });
 
-  it('handles STELLAR_TO_EVM APPROVAL_SIGNATURE_REQUIRED by broadcasting approval and setting APPROVAL_PENDING', async () => {
+  it('handles STELLAR_TO_EVM APPROVAL_SIGNATURE_REQUIRED by signing XDR and submitting stellar-signature', async () => {
     const mockXdr = 'AAAAAgMockXdrPayload==';
+    const mockSignedXdr = 'AAAAAgMockSignedXdrPayload==';
     const mockTxHash = '1111111111abcdef1111111111abcdef1111111111abcdef1111111111abcdef';
 
-    (signAndSubmitTransaction as any).mockResolvedValue({
-      success: true,
-      hash: mockTxHash,
-      signedXdr: mockXdr,
-    });
+    (signStellarTransactionOnly as any).mockResolvedValue(mockSignedXdr);
 
     const mockInitialTransfer: cctpService.CctpBridgeTransfer = {
       id: 'stellar-transfer-123',
@@ -425,26 +439,11 @@ describe('useEvmToStellarCctp', () => {
       stellarUnsignedXdr: mockXdr,
     };
 
-    const mockBurnTransfer: cctpService.CctpBridgeTransfer = {
-      id: 'stellar-transfer-123',
-      direction: 'STELLAR_TO_EVM',
-      sourceChain: 'sepolia',
-      status: 'BURN_SIGNATURE_REQUIRED',
-      idempotencyKey: 'idemp-123',
-      stellarUnsignedXdr: mockXdr,
-      signingRequest: {
-        type: 'STELLAR',
-        purpose: 'BURN',
-        xdr: mockXdr,
-      },
-    };
-
-    (cctpService.submitCctpApprovalTx as any).mockResolvedValue({
+    (cctpService.submitCctpStellarSignature as any).mockResolvedValue({
       ...mockInitialTransfer,
       status: 'APPROVAL_PENDING',
       approvalTxHash: mockTxHash,
     });
-    (cctpService.getCctpBridgeTransfer as any).mockResolvedValue(mockBurnTransfer);
 
     const { result } = renderHook(() =>
       useEvmToStellarCctp({
@@ -461,10 +460,10 @@ describe('useEvmToStellarCctp', () => {
 
     await waitFor(
       () => {
-        expect(signAndSubmitTransaction).toHaveBeenCalled();
-        expect(cctpService.submitCctpApprovalTx).toHaveBeenCalledWith(
+        expect(signStellarTransactionOnly).toHaveBeenCalled();
+        expect(cctpService.submitCctpStellarSignature).toHaveBeenCalledWith(
           'stellar-transfer-123',
-          mockTxHash
+          mockSignedXdr
         );
       },
       { timeout: 10000 }
@@ -504,11 +503,10 @@ describe('useEvmToStellarCctp', () => {
   });
 
   it('handles user wallet rejection by marking transfer as CANCELLED', async () => {
-    (signAndSubmitTransaction as any).mockReset();
-    (signAndSubmitTransaction as any).mockResolvedValue({
-      success: false,
-      error: 'User rejected the transaction',
-    });
+    (signStellarTransactionOnly as any).mockReset();
+    (signStellarTransactionOnly as any).mockRejectedValue(
+      new Error('User rejected the transaction')
+    );
 
     const mockTransfer: cctpService.CctpBridgeTransfer = {
       id: 'stellar-reject-123',
@@ -577,7 +575,7 @@ describe('useEvmToStellarCctp', () => {
     expect(result.current.fast).toBe(true);
   });
 
-  it('sends sourceChain when direction is STELLAR_TO_EVM to match backend DTO requirement', async () => {
+  it('omits sourceChain and sends destinationChain as EVM chain when direction is STELLAR_TO_EVM', async () => {
     const mockQuote: cctpService.CctpBridgeQuote = {
       amount: '5',
       protocolFee: '0.02',
@@ -606,10 +604,13 @@ describe('useEvmToStellarCctp', () => {
     expect(cctpService.getCctpBridgeQuote).toHaveBeenCalledWith(
       expect.objectContaining({
         direction: 'STELLAR_TO_EVM',
-        sourceChain: 'sepolia',
+        destinationChain: 'sepolia',
         fast: false,
       }),
       expect.any(AbortSignal)
+    );
+    expect((cctpService.getCctpBridgeQuote as any).mock.calls[0][0]).not.toHaveProperty(
+      'sourceChain'
     );
   }, 15000);
 });

@@ -45,10 +45,10 @@ export class HyperliquidClient implements PerpExchange {
     _callback?: (ob: OrderBook) => void
   ): Promise<void> {
     const coin = this.extractCoinFromSymbol(symbol);
-    // 1. Subscribe to real-time L2 WS stream
+    // 1. Subscribe to real-time L2 + BBO WS streams (no REST polling loop)
     this.wsClient.subscribeL2Book(coin);
 
-    // 2. Concurrently fetch instant REST L2 snapshot to eliminate any render delay
+    // 2. Single initial REST L2 snapshot for instant first paint
     this.orderBookApi.getOrderBook(coin).catch(err => {
       console.warn('[HyperliquidClient] HTTP initial L2 snapshot fallback error:', err);
     });

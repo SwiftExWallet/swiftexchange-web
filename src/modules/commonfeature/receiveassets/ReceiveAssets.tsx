@@ -1,5 +1,6 @@
 import { AlertCircle, ChevronRight, Copy, Loader2, Plus, QrCode, Wallet } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import QRCode from 'qrcode';
 
@@ -33,6 +34,7 @@ const QRCard = ({
   isAddingTrustline,
   onAddTrustlineClick,
 }: QRCardProps) => {
+  const { t } = useTranslation('trading');
   const canInteract = !!walletAddress && isAddressValid;
   const canvasCallbackRef = useCallback(
     (canvas: HTMLCanvasElement | null) => {
@@ -85,7 +87,7 @@ const QRCard = ({
           <div className="w-52 h-52 bg-bg-secondary rounded-xl border-2 border-dashed border-divider flex flex-col items-center justify-center gap-3">
             <QrCode size={40} className="text-text-muted opacity-20" />
             <p className="text-text-muted text-[10px] uppercase font-black tracking-widest px-8 text-center leading-tight">
-              Connect wallet to view QR & address
+              {t('receive.connectQrHint')}
             </p>
           </div>
         )}
@@ -93,11 +95,11 @@ const QRCard = ({
         <div className=" space-y-4 max-w-[88vw] w-full">
           <div className="text-center">
             <p className="text-[10px] font-black text-text-muted uppercase tracking-widest mb-2">
-              Your {currentAsset?.symbol} Address
+              {t('receive.yourAddress', { symbol: currentAsset?.symbol || '' })}
             </p>
             <div className="bg-bg-secondary rounded-xl p-4 relative group">
               <div className="text-xs font-mono text-text-primary whitespace-nowrap overflow-x-auto hide-scrollbar leading-relaxed pr-8 pb-1">
-                {walletAddress || 'No wallet connected'}
+                {walletAddress || t('receive.noWalletConnected')}
               </div>
               <button
                 onClick={handleCopy}
@@ -109,7 +111,7 @@ const QRCard = ({
             </div>
             {!isAddressValid && walletAddress && (
               <p className="text-[10px] text-danger font-bold mt-2">
-                Invalid {currentAsset?.network} Address
+                {t('receive.invalidAddress', { network: currentAsset?.network || '' })}
               </p>
             )}
           </div>
@@ -121,7 +123,7 @@ const QRCard = ({
                 className="w-full btn-primary text-white py-4 rounded-xl text-sm font-black shadow-lg transition-all flex items-center justify-center gap-2"
               >
                 <Wallet size={16} />
-                Connect Wallet
+                {t('wallet.connectWallet')}
               </button>
             ) : hasTrustline === false ? (
               <button
@@ -175,6 +177,7 @@ const QRCard = ({
 };
 
 const ReceiveAssets = ({ onClose }: { onClose?: () => void }) => {
+  const { t } = useTranslation('trading');
   const { openModal } = useWalletConnect();
   const {
     currentAsset,
@@ -219,8 +222,8 @@ const ReceiveAssets = ({ onClose }: { onClose?: () => void }) => {
 
   return (
     <PageLayout
-      title="Receive Crypto"
-      subtitle="Receive assets from any wallet or exchange"
+      title={t('receive.title')}
+      subtitle={t('receive.subtitle')}
       onBack={onClose}
       showBackButton={!!onClose}
       maxWidth="lg"
@@ -238,7 +241,7 @@ const ReceiveAssets = ({ onClose }: { onClose?: () => void }) => {
         <div className="space-y-5">
           <div className="space-y-2">
             <label className="block text-[11px] font-bold text-text-muted uppercase tracking-wider px-1">
-              Receiving Asset
+              {t('receive.receivingAsset')}
             </label>
             <button
               onClick={() => openAssetSelector('RECEIVE')}

@@ -1,13 +1,12 @@
 import {
   type CctpBridgeTransfer,
-  submitCctpApprovalTx,
   submitCctpSourceTx,
+  submitCctpStellarSignature,
 } from '../../../../../../service/evmToStellarCctpService';
 import {
   refreshStellarPreconditions,
-  signAndSubmitTransaction,
+  signStellarTransactionOnly,
 } from '../../../../../stellar/utils/transactionService';
-import { getStellarConfig } from '../../../../../walletconnect/config/chains';
 
 export interface ExecuteStellarToEvmParams {
   currentTransfer: CctpBridgeTransfer;
@@ -22,40 +21,30 @@ export interface ExecuteStellarToEvmParams {
   onSuccess?: (transfer: CctpBridgeTransfer) => void;
 }
 
-async function signAndBroadcast(
+async function signStellarXdr(
   rawXdr: string,
   networkPassphrase: string,
   currentNetwork: 'mainnet' | 'testnet',
-  stellarAddress: string,
   stellarProvider: any,
   signStellarTx?: (xdr: string) => Promise<string>
-): Promise<string> {
+): Promise<{ signedXdr?: string; txHash?: string }> {
   const xdr = refreshStellarPreconditions(rawXdr, networkPassphrase);
 
   if (signStellarTx) {
     const result = await signStellarTx(xdr);
     if (result.length === 64 && /^[0-9a-fA-F]+$/.test(result)) {
-      return result;
+      return { txHash: result };
     }
-    const { submitToHorizon } = await import('../../../../../stellar/utils/transactionService');
-    const config = getStellarConfig(currentNetwork);
-    return submitToHorizon(result, config.horizonUrl);
+    return { signedXdr: result };
   }
 
-  const submitRes = await signAndSubmitTransaction({
+  const signedXdr = await signStellarTransactionOnly(
     xdr,
-    network: currentNetwork,
     networkPassphrase,
-    provider: stellarProvider,
-    stellarAddress,
-  });
-  console.log('[CCTP Bridge] Approval submitRes:', submitRes);
-
-  if (!submitRes || !submitRes.success || !submitRes.hash) {
-    throw new Error(submitRes?.error || 'Stellar transaction failed or was cancelled');
-  }
-
-  return submitRes.hash;
+    stellarProvider,
+    currentNetwork
+  );
+  return { signedXdr };
 }
 
 export async function executeStellarToEvmApproval(
@@ -63,7 +52,6 @@ export async function executeStellarToEvmApproval(
 ): Promise<CctpBridgeTransfer> {
   const {
     currentTransfer,
-    stellarAddress,
     currentNetwork,
     networkPassphrase,
     stellarProvider,
@@ -76,32 +64,27 @@ export async function executeStellarToEvmApproval(
 
   onMessage?.('Confirm USDC allowance approval in Stellar wallet...');
 
-  const approvalTxHash = await signAndBroadcast(
+  const { signedXdr, txHash } = await signStellarXdr(
     rawXdr,
     networkPassphrase,
     currentNetwork,
-    stellarAddress,
     stellarProvider,
     signStellarTx
   );
 
-  onMessage?.('Stellar approval broadcasted. Notifying backend...');
-
-  let updated: CctpBridgeTransfer;
-  try {
-    updated = await submitCctpApprovalTx(currentTransfer.id, approvalTxHash);
-  } catch {
-    updated = {
-      ...currentTransfer,
-      status: 'APPROVAL_PENDING',
-      approvalTxHash,
+  if (signedXdr) {
+    onMessage?.('Submitting Stellar approval to relayer...');
+    const updated = await submitCctpStellarSignature(currentTransfer.id, signedXdr);
+    return {
+      ...updated,
       signingRequest: null,
     };
   }
 
   return {
-    ...updated,
-    approvalTxHash: updated.approvalTxHash || approvalTxHash,
+    ...currentTransfer,
+    status: 'APPROVAL_PENDING',
+    approvalTxHash: txHash,
     signingRequest: null,
   };
 }
@@ -111,7 +94,6 @@ export async function executeStellarToEvmBurn(
 ): Promise<CctpBridgeTransfer> {
   const {
     currentTransfer,
-    stellarAddress,
     currentNetwork,
     networkPassphrase,
     stellarProvider,
@@ -122,36 +104,43 @@ export async function executeStellarToEvmBurn(
   const rawXdr = currentTransfer.signingRequest?.xdr || currentTransfer.stellarUnsignedXdr;
   if (!rawXdr) throw new Error('Backend did not return Stellar burn XDR.');
 
-  onMessage?.('Confirm & broadcast USDC burn in Stellar wallet...');
+  onMessage?.('Confirm & sign USDC burn in Stellar wallet...');
 
-  const stellarTxHash = await signAndBroadcast(
+  const { signedXdr, txHash } = await signStellarXdr(
     rawXdr,
     networkPassphrase,
     currentNetwork,
-    stellarAddress,
     stellarProvider,
     signStellarTx
   );
-  console.log('[CCTP Bridge] Burn submitRes:', { success: true, hash: stellarTxHash });
+
+  if (signedXdr) {
+    onMessage?.('Submitting Stellar burn to relayer...');
+    const updated = await submitCctpStellarSignature(currentTransfer.id, signedXdr);
+    return {
+      ...updated,
+      status: updated.status || 'SOURCE_PENDING',
+      signingRequest: null,
+    };
+  }
 
   onMessage?.('Stellar burn broadcasted! Notifying bridge relayer...');
-
   let updated: CctpBridgeTransfer;
   try {
-    updated = await submitCctpSourceTx(currentTransfer.id, stellarTxHash);
+    updated = await submitCctpSourceTx(currentTransfer.id, txHash!);
   } catch {
     updated = {
       ...currentTransfer,
       status: 'SOURCE_PENDING',
-      sourceTxHash: stellarTxHash,
+      sourceTxHash: txHash,
       signingRequest: null,
     };
   }
 
   return {
     ...updated,
-    status: 'SOURCE_PENDING',
-    sourceTxHash: updated.sourceTxHash || stellarTxHash,
+    status: updated.status || 'SOURCE_PENDING',
+    sourceTxHash: updated.sourceTxHash || txHash,
     signingRequest: null,
   };
 }

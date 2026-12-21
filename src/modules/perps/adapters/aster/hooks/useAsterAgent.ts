@@ -40,7 +40,7 @@ interface AsterAgentStoreState {
   purge: () => void;
 }
 
-let activeRestorePromise: Promise<any> | null = null;
+const activeRestorePromises = new Map<string, Promise<IAsterSigner | null>>();
 let lastFailedRestoreKey = '';
 let lastFailedRestoreTime = 0;
 
@@ -95,14 +95,17 @@ export const useAsterAgentStore = create<AsterAgentStoreState>((set, get) => ({
       return null;
     }
 
-    if (activeRestorePromise) return activeRestorePromise;
+    const existingPromise = activeRestorePromises.get(restoreKeyId);
+    if (existingPromise) return existingPromise;
 
     set({ isRestoring: true });
-    activeRestorePromise = (async () => {
+    const restorePromise = (async () => {
       try {
         const signer = await restoreAgentWallet(network);
+        if (useWalletStore.getState().network !== network) return null;
         if (signer) {
           const addr = await signer.getAddress();
+          if (useWalletStore.getState().network !== network) return null;
           lastFailedRestoreKey = '';
           set({
             asterSigner: signer,
@@ -117,7 +120,12 @@ export const useAsterAgentStore = create<AsterAgentStoreState>((set, get) => ({
       } catch (e) {
         console.error('[AsterAgentStore] Failed to restore agent signer:', e);
       } finally {
-        activeRestorePromise = null;
+        activeRestorePromises.delete(restoreKeyId);
+      }
+
+      if (useWalletStore.getState().network !== network) {
+        set({ isRestoring: false });
+        return null;
       }
 
       lastFailedRestoreKey = restoreKeyId;
@@ -140,7 +148,8 @@ export const useAsterAgentStore = create<AsterAgentStoreState>((set, get) => ({
       return null;
     })();
 
-    return activeRestorePromise;
+    activeRestorePromises.set(restoreKeyId, restorePromise);
+    return restorePromise;
   },
 
   deriveAgentKey: async (userAddr: string) => {

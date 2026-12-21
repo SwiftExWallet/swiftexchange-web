@@ -8,7 +8,10 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
+
+import { ErrorBoundary } from '@/components/core/ErrorBoundary';
 
 import { useTransactionModalStore } from '../../../../store/transactionModalStore';
 import { storeSwapOrder } from '../../../evm/service/evmTransactionStatusService';
@@ -35,6 +38,7 @@ const LastTrades = lazy(() => import('../tradescreen/LastTrades'));
 const TradeTransactionUI = lazy(() => import('../TradeTransactionUI'));
 
 const OrderBookSwapUI = () => {
+  const { t } = useTranslation('trading');
   const isMobile = useIsMobile();
   const { sidebarRef, stickyStyle } = useStickySidebar();
   const [orderStatus, setOrderStatus] = useState<'pending' | 'success' | 'error' | null>(null);
@@ -100,8 +104,8 @@ const OrderBookSwapUI = () => {
     }
   };
 
-  const { addTransaction } = useLargeOrderStore();
-  const { setSelectedChartPair } = useAmmSwapStore();
+  const addTransaction = useLargeOrderStore(s => s.addTransaction);
+  const setSelectedChartPair = useAmmSwapStore(s => s.setSelectedChartPair);
   const isMainnet = currentNetwork === 'mainnet';
   const stellarChainId = isMainnet ? 'pubnet' : 'testnet';
   const chainConfig = getChainById(stellarChainId);
@@ -368,7 +372,7 @@ const OrderBookSwapUI = () => {
         <div className="mb-3 space-y-1.5 select-none">
           <div className="flex items-center justify-between px-2 py-1.5 rounded-xl bg-white/[0.02] border border-white/5 text-[10px]">
             <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-muted">Asset:</span>
+              <span className="text-muted">{t('spot.assetLabel')}</span>
               <span className="font-semibold text-primary truncate max-w-[90px]">{domain}</span>
               {hasIssuer && (
                 <button
@@ -398,10 +402,8 @@ const OrderBookSwapUI = () => {
             <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-2 text-[11px] text-amber-300">
               <AlertCircle size={13} className="shrink-0 mt-0.5 text-amber-400" />
               <div className="leading-tight">
-                <span className="font-semibold">Low Orderbook Depth:</span>
-                <span className="text-amber-300/80 ml-1">
-                  Limited active offers on Stellar DEX for this pair.
-                </span>
+                <span className="font-semibold">{t('spot.lowOrderbookDepth')}</span>
+                <span className="text-amber-300/80 ml-1">{t('spot.lowOrderbookDepthDesc')}</span>
               </div>
             </div>
           )}
@@ -416,7 +418,7 @@ const OrderBookSwapUI = () => {
               isBuy ? 'bg-green-500 text-white shadow-sm' : 'text-muted hover:text-primary'
             }`}
           >
-            Buy {baseCode}
+            {t('spot.buyAsset', { asset: baseCode })}
           </button>
           <button
             onClick={() => setIsBuy(false)}
@@ -425,13 +427,13 @@ const OrderBookSwapUI = () => {
               !isBuy ? 'bg-red-500 text-white shadow-sm' : 'text-muted hover:text-primary'
             }`}
           >
-            Sell {baseCode}
+            {t('spot.sellAsset', { asset: baseCode })}
           </button>
         </div>
 
         {/* Available Balance Header */}
         <div className="flex justify-between items-center px-0.5 mb-2.5 text-[11px] text-muted select-none">
-          <span>Available:</span>
+          <span>{t('spot.available')}</span>
           <div className="flex items-center gap-1.5">
             <span className="text-primary font-bold font-mono tabular-nums">
               {activeBalance} {activeUnit}
@@ -450,11 +452,11 @@ const OrderBookSwapUI = () => {
         <div className="bg-tertiary rounded-xl p-2.5 border border-color mb-2">
           <div className="flex justify-between items-center mb-1">
             <label className="text-[9px] font-bold uppercase tracking-wider text-muted">
-              Price
+              {t('spot.price')}
             </label>
             {orderRateType === 'market' ? (
               <span className="text-[8px] px-1.5 py-0.2 rounded bg-brand/10 text-brand font-bold uppercase tracking-wider">
-                Market
+                {t('spot.market')}
               </span>
             ) : (
               <span className="text-[10px] text-muted font-mono">{quoteCode}</span>
@@ -463,7 +465,7 @@ const OrderBookSwapUI = () => {
           <input
             type="text"
             inputMode="decimal"
-            value={orderRateType === 'market' && !price ? 'Market Price' : price}
+            value={orderRateType === 'market' && !price ? t('spot.marketPrice') : price}
             onChange={e => {
               if (orderRateType === 'market') return;
               const v = e.target.value;
@@ -553,7 +555,7 @@ const OrderBookSwapUI = () => {
         {/* Execution Summary Strip */}
         <div className="p-2.5 rounded-xl bg-white/[0.02] border border-white/5 space-y-1 mb-3 select-none">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-muted">You Pay:</span>
+            <span className="text-muted">{t('spot.youPay')}</span>
             <span className="font-mono font-bold text-red-400 tabular-nums">
               {isBuy
                 ? `${total && parseFloat(total) > 0 ? total : '0.00'} ${quoteCode}`
@@ -561,7 +563,7 @@ const OrderBookSwapUI = () => {
             </span>
           </div>
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-muted">You Receive:</span>
+            <span className="text-muted">{t('spot.youReceive')}</span>
             <span className="font-mono font-bold text-green-400 tabular-nums">
               {isBuy
                 ? `${amount && parseFloat(amount) > 0 ? amount : '0.00'} ${baseCode}`
@@ -605,23 +607,23 @@ const OrderBookSwapUI = () => {
             }`}
           >
             {!stellarWallet ? (
-              'Connect Wallet'
+              t('wallet.connectWallet')
             ) : orderStatus === 'pending' ? (
               <span className="flex items-center justify-center gap-2">
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                Placing Order...
+                {t('spot.placingOrder')}
               </span>
             ) : orderStatus === 'success' ? (
               <span className="flex items-center justify-center gap-2">
                 <CheckCircle className="w-3.5 h-3.5" />
-                {SUCCESS_MESSAGES.ORDER_SUCCESS || 'ORDER PLACED'}
+                {SUCCESS_MESSAGES.ORDER_SUCCESS || t('spot.orderPlaced')}
               </span>
             ) : isInsufficientBalance ? (
               `INSUFFICIENT ${payingToken?.code || ''} BALANCE`
             ) : !toToken?.hasTrustline && !toToken?.asset.isNative() ? (
               `ADD TRUSTLINE & ${isBuy ? 'BUY' : 'SELL'} ${baseCode}`
             ) : (
-              `${isBuy ? 'BUY' : 'SELL'} ${baseCode}`
+              `${isBuy ? t('spot.buyAsset', { asset: baseCode }) : t('spot.sellAsset', { asset: baseCode })}`
             )}
           </button>
         </div>
@@ -658,7 +660,7 @@ const OrderBookSwapUI = () => {
                   : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
               }`}
             >
-              Chart & Depth
+              {t('spot.chartAndDepth')}
             </button>
           </div>
 
@@ -679,7 +681,7 @@ const OrderBookSwapUI = () => {
                           : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
                       }`}
                     >
-                      Order Book
+                      {t('spot.orderBook')}
                     </button>
                     <button
                       onClick={() => setMiddleColumnTab('trades')}
@@ -689,7 +691,7 @@ const OrderBookSwapUI = () => {
                           : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
                       }`}
                     >
-                      <span>Trades</span>
+                      <span>{t('spot.trades')}</span>
                       <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse"></span>
                     </button>
                   </div>
@@ -764,15 +766,17 @@ const OrderBookSwapUI = () => {
             <>
               {/* Chart View on Mobile */}
               <div className="bg-[var(--color-bg-secondary)] rounded-2xl border border-[var(--color-border)]/60 overflow-hidden shadow-sm h-[380px]">
-                <Suspense
-                  fallback={
-                    <div className="w-full h-full flex items-center justify-center bg-secondary">
-                      <div className="w-6 h-6 border-2 border-brand border-t-transparent rounded-full animate-spin" />
-                    </div>
-                  }
-                >
-                  <StellarTradingChart />
-                </Suspense>
+                <ErrorBoundary widgetName="Trading Chart">
+                  <Suspense
+                    fallback={
+                      <div className="w-full h-full flex items-center justify-center bg-secondary">
+                        <div className="w-6 h-6 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+                      </div>
+                    }
+                  >
+                    <StellarTradingChart />
+                  </Suspense>
+                </ErrorBoundary>
               </div>
 
               {/* Recent Market Trades on Mobile */}
@@ -806,15 +810,17 @@ const OrderBookSwapUI = () => {
             <div className="grid grid-cols-1 md:grid-cols-[1fr_290px] xl:grid-cols-[1fr_310px] 2xl:grid-cols-[1fr_330px] gap-2 items-stretch">
               {/* Candlestick Chart */}
               <div className="bg-[var(--color-bg-secondary)] rounded-2xl border border-[var(--color-border)]/60 overflow-hidden shadow-sm h-[460px] lg:h-[520px]">
-                <Suspense
-                  fallback={
-                    <div className="w-full h-full flex items-center justify-center bg-secondary">
-                      <div className="w-6 h-6 border-2 border-brand border-t-transparent rounded-full animate-spin" />
-                    </div>
-                  }
-                >
-                  <StellarTradingChart />
-                </Suspense>
+                <ErrorBoundary widgetName="Trading Chart">
+                  <Suspense
+                    fallback={
+                      <div className="w-full h-full flex items-center justify-center bg-secondary">
+                        <div className="w-6 h-6 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+                      </div>
+                    }
+                  >
+                    <StellarTradingChart />
+                  </Suspense>
+                </ErrorBoundary>
               </div>
 
               {/* Tabbed Order Book & Recent Trades */}
@@ -829,7 +835,7 @@ const OrderBookSwapUI = () => {
                           : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
                       }`}
                     >
-                      Order Book
+                      {t('spot.orderBook')}
                     </button>
                     <button
                       onClick={() => setMiddleColumnTab('trades')}
@@ -839,7 +845,7 @@ const OrderBookSwapUI = () => {
                           : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
                       }`}
                     >
-                      <span>Trades</span>
+                      <span>{t('spot.trades')}</span>
                       <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse"></span>
                     </button>
                   </div>

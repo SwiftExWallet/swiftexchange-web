@@ -171,36 +171,56 @@ const PositionRow = memo(
           ? storedLeverage
           : 20;
 
-    const bnEntry = new BigNumber(entryVal);
-    const bnAbsSize = new BigNumber(absSize);
-    const bnMark = new BigNumber(markVal);
-    const bnNotional = bnAbsSize.times(bnEntry);
+    const { bnNotional, marginCalc, pnlVal, roe, breakEven } = useMemo(() => {
+      const bnEntry = new BigNumber(entryVal);
+      const bnAbsSize = new BigNumber(absSize);
+      const bnMark = new BigNumber(markVal);
+      const bnNotional = bnAbsSize.times(bnEntry);
 
-    const marginCalc =
-      position.marginType === 'isolated' && parseFloat(position.isolatedMargin || '0') > 0
-        ? parseFloat(position.isolatedMargin)
-        : position.initialMargin && parseFloat(position.initialMargin) > 0
-          ? parseFloat(position.initialMargin)
-          : bnNotional.dividedBy(leverage).toNumber();
+      const calcMargin =
+        position.marginType === 'isolated' && parseFloat(position.isolatedMargin || '0') > 0
+          ? parseFloat(position.isolatedMargin)
+          : position.initialMargin && parseFloat(position.initialMargin) > 0
+            ? parseFloat(position.initialMargin)
+            : bnNotional.dividedBy(leverage).toNumber();
 
-    const bnPnl =
-      markVal > 0 && entryVal > 0
-        ? isLong
-          ? bnMark.minus(bnEntry).times(bnAbsSize)
-          : bnEntry.minus(bnMark).times(bnAbsSize)
-        : position.unrealizedPnl != null && position.unrealizedPnl !== ''
-          ? new BigNumber(position.unrealizedPnl)
-          : new BigNumber(0);
+      const bnPnl =
+        markVal > 0 && entryVal > 0
+          ? isLong
+            ? bnMark.minus(bnEntry).times(bnAbsSize)
+            : bnEntry.minus(bnMark).times(bnAbsSize)
+          : position.unrealizedPnl != null && position.unrealizedPnl !== ''
+            ? new BigNumber(position.unrealizedPnl)
+            : new BigNumber(0);
 
-    const pnlVal = bnPnl.toNumber();
-    const marginDenom = marginCalc === 0 ? 1 : marginCalc;
-    const roe = bnPnl.dividedBy(marginDenom).times(100).toNumber();
+      const calcPnl = bnPnl.toNumber();
+      const marginDenom = calcMargin === 0 ? 1 : calcMargin;
+      const calcRoe = bnPnl.dividedBy(marginDenom).times(100).toNumber();
 
-    // Aster Futures standard round-trip taker fee rate is 0.04% (0.0004)
-    const ASTER_TAKER_FEE_RATE = 0.0004;
-    const breakEven = isLong
-      ? bnEntry.times(1 + ASTER_TAKER_FEE_RATE).toNumber()
-      : bnEntry.times(1 - ASTER_TAKER_FEE_RATE).toNumber();
+      // Aster Futures standard round-trip taker fee rate is 0.04% (0.0004)
+      const ASTER_TAKER_FEE_RATE = 0.0004;
+      const calcBreakEven = isLong
+        ? bnEntry.times(1 + ASTER_TAKER_FEE_RATE).toNumber()
+        : bnEntry.times(1 - ASTER_TAKER_FEE_RATE).toNumber();
+
+      return {
+        bnNotional,
+        marginCalc: calcMargin,
+        pnlVal: calcPnl,
+        roe: calcRoe,
+        breakEven: calcBreakEven,
+      };
+    }, [
+      entryVal,
+      absSize,
+      markVal,
+      leverage,
+      isLong,
+      position.marginType,
+      position.isolatedMargin,
+      position.initialMargin,
+      position.unrealizedPnl,
+    ]);
 
     const officialLiq = parseFloat(position.liquidationPrice || '0');
     const liqPrice = useMemo(() => {

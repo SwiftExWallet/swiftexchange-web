@@ -26,7 +26,7 @@ export function getAuthApiBaseUrl(): string {
     if (isTestnet) {
       return (
         (typeof import.meta !== 'undefined' && import.meta.env?.VITE_BASE_SERVER_URL_TEST) ||
-        'https://hackathon.swiftexchange.io/api/v1'
+        'https://dev.swiftexchange.io/api/v1'
       );
     }
     return (
@@ -253,14 +253,12 @@ export async function verifySiwe(
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        console.error('[auth] Backend verify error response:', errData);
         throw new Error(
           errData.message || errData.error || 'Signature verification failed on server'
         );
       }
 
       const data = await res.json();
-      console.log('[auth] Backend verify success response:', data);
 
       if (data.valid === false) {
         throw new Error(
@@ -301,7 +299,7 @@ export async function verifySiwe(
       const refreshToken = data.refreshToken || data.data?.refreshToken;
 
       if (!accessToken) {
-        console.warn('[auth] No access token found in response!', data);
+        console.warn('[auth] No access token found in response');
       }
 
       if (options?.address) {
@@ -441,7 +439,7 @@ export async function verifyStellarPayload(
       const refreshToken = data.refreshToken || data.data?.refreshToken;
 
       if (!accessToken) {
-        console.warn('[auth] No access token found in response!', data);
+        console.warn('[auth] No access token found in response');
       }
 
       if (options?.address) {
@@ -496,20 +494,5 @@ export async function restoreAuthSession(address?: string): Promise<StoredAuthSe
 }
 
 export async function logoutServer(address?: string): Promise<void> {
-  const API_URL = getAuthApiBaseUrl();
-  const tokenToRevoke = currentToken?.accessToken || getStoredSession(address)?.accessToken;
-  if (API_URL && tokenToRevoke) {
-    try {
-      await fetch(`${API_URL}/auth/logout`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${tokenToRevoke}`,
-        },
-      });
-    } catch {
-      // ignore
-    }
-  }
   clearAccessToken(address);
 }

@@ -34,6 +34,29 @@ export const useStellarBalances = (publicKey?: string): UseStellarBalancesReturn
     }
 
     setLoading(true);
+    if (server) {
+      try {
+        const account = await server.loadAccount(publicKey);
+        setBalances(account.balances);
+        setError(null);
+        setLoading(false);
+        return;
+      } catch (err: any) {
+        if (err?.response?.status === 404 || err?.status === 404) {
+          setBalances([]);
+          setError(null);
+          setLoading(false);
+          return;
+        }
+        if (currentNetwork === 'mainnet') {
+          setError(err as Error);
+          setBalances([]);
+          setLoading(false);
+          return;
+        }
+      }
+    }
+
     if (currentNetwork !== 'mainnet') {
       try {
         const res = await fetch(getStellarExpertTestnetValueUrl(publicKey));
@@ -54,54 +77,27 @@ export const useStellarBalances = (publicKey?: string): UseStellarBalancesReturn
       } catch (err: any) {
         console.warn('Failed to fetch testnet balances from stellar.expert:', err);
       }
-      if (server) {
-        try {
-          const account = await server.loadAccount(publicKey);
-          setBalances(account.balances);
-          setError(null);
-        } catch (err: any) {
-          if (err?.response?.status === 404 || err?.status === 404) {
-            setBalances([]);
-            setError(null);
-          } else {
-            setError(err as Error);
-            setBalances([]);
-          }
-        } finally {
-          setLoading(false);
-        }
-        return;
-      }
-      setBalances([]);
-      setError(null);
-      setLoading(false);
-      return;
     }
 
-    if (!server) {
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const account = await server.loadAccount(publicKey);
-      setBalances(account.balances);
-      setError(null);
-    } catch (err: any) {
-      if (err?.response?.status === 404 || err?.status === 404) {
-        setBalances([]);
-        setError(null);
-      } else {
-        setError(err as Error);
-        setBalances([]);
-      }
-    } finally {
-      setLoading(false);
-    }
+    setBalances([]);
+    setError(null);
+    setLoading(false);
   }, [publicKey, server, currentNetwork]);
 
   useEffect(() => {
     fetchBalances();
+  }, [fetchBalances]);
+
+  useEffect(() => {
+    const handleRefresh = () => {
+      void fetchBalances();
+    };
+    window.addEventListener('stellar-trustline-added', handleRefresh);
+    window.addEventListener('stellar-balance-changed', handleRefresh);
+    return () => {
+      window.removeEventListener('stellar-trustline-added', handleRefresh);
+      window.removeEventListener('stellar-balance-changed', handleRefresh);
+    };
   }, [fetchBalances]);
 
   return { balances, loading, error, server, refetch: fetchBalances };

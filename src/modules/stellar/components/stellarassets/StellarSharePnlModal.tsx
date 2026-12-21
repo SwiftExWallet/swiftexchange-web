@@ -1,5 +1,6 @@
 import { Check, Copy, Download, Eye, EyeOff, X } from 'lucide-react';
 import React, { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { SHARE_BACKGROUND_IMAGES } from './sharePnlConstants';
 
@@ -27,6 +28,7 @@ export const StellarSharePnlModal: React.FC<StellarSharePnlModalProps> = ({
   timeframe = '30D',
   referralCode,
 }) => {
+  const { t } = useTranslation('portfolio');
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [hideAmount, setHideAmount] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
@@ -336,7 +338,7 @@ export const StellarSharePnlModal: React.FC<StellarSharePnlModalProps> = ({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <h3 className="text-base font-bold text-[var(--color-text-primary)] tracking-tight">
-              Share PnL
+              {t('shareModal.title')}
             </h3>
             {/* Balance Visibility Toggle */}
             <button
@@ -349,7 +351,7 @@ export const StellarSharePnlModal: React.FC<StellarSharePnlModalProps> = ({
               ) : (
                 <Eye className="w-3.5 h-3.5 text-emerald-400" />
               )}
-              <span>{hideAmount ? 'Hidden' : 'Visible'}</span>
+              <span>{hideAmount ? t('shareModal.hidden') : t('shareModal.visible')}</span>
             </button>
           </div>
 
@@ -405,7 +407,9 @@ export const StellarSharePnlModal: React.FC<StellarSharePnlModalProps> = ({
                   }}
                 />
                 <span className="text-sm font-black text-white tracking-wider">SWIFTEX</span>
-                <span className="text-xs text-zinc-400 font-normal">Stellar PnL</span>
+                <span className="text-xs text-zinc-400 font-normal">
+                  {t('shareModal.subtitle')}
+                </span>
               </div>
 
               {/* Timeframe & Masked Address on a single clean line */}
@@ -419,7 +423,7 @@ export const StellarSharePnlModal: React.FC<StellarSharePnlModalProps> = ({
             {/* Realized Hero PnL */}
             <div>
               <div className="text-[9px] font-bold uppercase tracking-wider text-zinc-400">
-                Total Realized PnL
+                {t('shareModal.totalRealizedPnl')}
               </div>
               <div className="flex items-baseline gap-1.5 mt-0.5">
                 <span
@@ -442,15 +446,19 @@ export const StellarSharePnlModal: React.FC<StellarSharePnlModalProps> = ({
             {/* Stellar Portfolio Metrics (Win Rate & Total Trades) */}
             <div className="grid grid-cols-2 gap-3 pt-0.5">
               <div>
-                <div className="text-[10px] text-zinc-400 font-medium">Win Rate</div>
+                <div className="text-[10px] text-zinc-400 font-medium">
+                  {t('shareModal.winRate')}
+                </div>
                 <div className="text-xs sm:text-[13px] font-bold text-purple-400 mt-0.5 font-mono">
                   {winRate}%
                 </div>
               </div>
               <div>
-                <div className="text-[10px] text-zinc-400 font-medium">Total Trades</div>
+                <div className="text-[10px] text-zinc-400 font-medium">
+                  {t('shareModal.totalTrades')}
+                </div>
                 <div className="text-xs sm:text-[13px] font-bold text-cyan-400 mt-0.5 font-mono">
-                  {tradeCount || 1} Trades
+                  {t('shareModal.tradesUnit', { count: tradeCount || 1 })}
                 </div>
               </div>
             </div>
@@ -458,7 +466,9 @@ export const StellarSharePnlModal: React.FC<StellarSharePnlModalProps> = ({
             {/* Top Asset & Network */}
             <div className="grid grid-cols-2 gap-3 pt-0.5">
               <div>
-                <div className="text-[10px] text-zinc-400 font-medium">Top Asset</div>
+                <div className="text-[10px] text-zinc-400 font-medium">
+                  {t('shareModal.topAsset')}
+                </div>
                 <div className="text-xs font-bold text-emerald-400 mt-0.5 font-mono truncate">
                   {bestTrade?.asset || 'XLM'}
                   {bestTrade?.pnl ? (
@@ -469,7 +479,9 @@ export const StellarSharePnlModal: React.FC<StellarSharePnlModalProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-[10px] text-zinc-400 font-medium">Network</div>
+                <div className="text-[10px] text-zinc-400 font-medium">
+                  {t('shareModal.network')}
+                </div>
                 <div className="text-xs font-bold text-sky-400 tracking-wide font-mono mt-0.5">
                   Pubnet
                 </div>
@@ -478,7 +490,9 @@ export const StellarSharePnlModal: React.FC<StellarSharePnlModalProps> = ({
 
             {/* Bottom Verification Strip */}
             <div className="flex items-center justify-between pt-1 border-t border-white/5 text-[9px] text-zinc-400">
-              <span className="text-emerald-400 font-medium">✓ Verified On-Chain</span>
+              <span className="text-emerald-400 font-medium">
+                {t('shareModal.verifiedOnChain')}
+              </span>
               <span className="font-mono text-zinc-500">Ref: {displayReferral}</span>
             </div>
           </div>
@@ -487,7 +501,7 @@ export const StellarSharePnlModal: React.FC<StellarSharePnlModalProps> = ({
         {/* Thumbnail Selector */}
         <div className="flex flex-col gap-1.5">
           <span className="text-xs font-semibold text-[var(--color-text-secondary)]">
-            Choose your background image
+            {t('shareModal.chooseBackground')}
           </span>
           <div className="flex items-center gap-2.5">
             {SHARE_BACKGROUND_IMAGES.map((img, index) => {
@@ -592,7 +606,7 @@ export const StellarSharePnlModal: React.FC<StellarSharePnlModalProps> = ({
               )}
             </div>
             <span className="text-[10px] font-medium text-[var(--color-text-secondary)]">
-              {isCopied ? 'Copied!' : 'Copy'}
+              {isCopied ? t('shareModal.copied') : t('shareModal.copy')}
             </span>
           </button>
 
@@ -606,7 +620,7 @@ export const StellarSharePnlModal: React.FC<StellarSharePnlModalProps> = ({
               <Download className="w-4 h-4" />
             </div>
             <span className="text-[10px] font-medium text-[var(--color-text-secondary)]">
-              Download
+              {t('shareModal.download')}
             </span>
           </button>
         </div>

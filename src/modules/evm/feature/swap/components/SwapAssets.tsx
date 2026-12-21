@@ -9,6 +9,7 @@ import {
   Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { ethers } from 'ethers';
@@ -23,6 +24,11 @@ import { rejectPendingWCRequest } from '../../../../../utils/walletConnectUtils'
 import { ActionGuard } from '../../../../commonfeature/components/ActionGuard';
 import TransactionButton from '../../../../commonfeature/components/TransactionButton';
 import { useAssetSelectorModal } from '../../../../commonfeature/components/useAssetSelectorModal';
+import { AttestationModal } from '../../../../rwa/components/AttestationModal';
+import { OrderProgressModal } from '../../../../rwa/components/OrderProgressModal';
+import { findEvmRwaAsset } from '../../../../rwa/data/assets';
+import { useRwaSwapIntegration } from '../../../../rwa/hooks/useRwaSwapIntegration';
+import { payOptionsFor } from '../../../../rwa/utils/tradeRules';
 import { StellarActivationBanner } from '../../../../walletconnect/components/StellarActivationBanner';
 import { getStellarConfig } from '../../../../walletconnect/config/chains';
 import { WalletType } from '../../../../walletconnect/constants/Wallet';
@@ -66,9 +72,10 @@ interface SwapAssetsProps {
 }
 
 const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
+  const { t } = useTranslation('trading');
   const navigate = useNavigate();
   const { connectedWallets, getProvider } = useWalletConnect();
-  const { showToast } = useNotificationStore();
+  const showToast = useNotificationStore(s => s.showToast);
 
   const evmWallet = connectedWallets[WalletType.EVM];
   const stellarWallet = connectedWallets[WalletType.STELLAR];
@@ -77,7 +84,6 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const stellarAddress = stellarWallet?.address || '';
   const currentChainId = evmWallet?.chainId || null;
   const currentNetwork = useWalletStore((state: any) => state.network) as 'mainnet' | 'testnet';
-  const isTestnet = currentNetwork === 'testnet';
 
   const fromChainId = useSwapStore(s => s.fromChainId);
   const setFromChainId = useSwapStore(s => s.setFromChainId);
@@ -123,11 +129,15 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const [gaslessRoute, setGaslessRoute] = useState<'fusion' | 'pimlico_uniswap'>('fusion');
   const [swapTab, setSwapTab] = useState<'swap' | 'cctp'>('swap');
 
-  useEffect(() => {
-    if (!isTestnet && swapTab === 'cctp') {
-      setSwapTab('swap');
-    }
-  }, [isTestnet, swapTab]);
+  const rwa = useRwaSwapIntegration({
+    fromChainId,
+    toChainId,
+    sellAddress: sellAssetAddress,
+    buyAddress: buyAssetAddress,
+    sellAmount,
+    evmAddress,
+    getProvider: () => getProvider(WalletType.EVM),
+  });
 
   const actionType = useMemo(
     () =>
@@ -310,6 +320,21 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
       const isNative = isExplicitlyNative || (isNativeCurrency && !sellAssetAddress);
 
+      const rwaFallback = findEvmRwaAsset(fromChainId, sellAssetAddress);
+      if (rwaFallback) {
+        return {
+          id: `rwa-${rwaFallback.id}`,
+          symbol: rwaFallback.symbol,
+          name: rwaFallback.name,
+          logoURI: rwaFallback.logo || undefined,
+          balance: '0',
+          decimals: rwaFallback.decimals,
+          isNative: false,
+          address: rwaFallback.address || '',
+          chainId: rwaFallback.chainId || Number(fromChainId),
+        };
+      }
+
       const knownTokenAddr =
         chainConfig?.tokens?.[sellAssetSymbol.toUpperCase()] ||
         chainConfig?.tokens?.[sellAssetSymbol] ||
@@ -368,17 +393,13 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
       if (buyAssetSymbol) {
         const isXlm = buyAssetSymbol.toUpperCase() === 'XLM';
         const chainConfig = getChainById(toChainId);
-        const knownAddr =
-          chainConfig?.tokens?.[buyAssetSymbol.toUpperCase()] ||
-          (buyAssetSymbol.toUpperCase() === 'USDC'
-            ? 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
-            : '');
+        const knownAddr = chainConfig?.tokens?.[buyAssetSymbol.toUpperCase()] || '';
 
         const resolvedAddress = isXlm
           ? 'native'
           : buyAssetAddress && buyAssetAddress !== 'native'
             ? buyAssetAddress
-            : knownAddr || '';
+            : knownAddr;
 
         return {
           id: `stellar-${toChainId}-${buyAssetSymbol}`,
@@ -421,6 +442,21 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     if (chainAsset) return chainAsset;
 
     if (buyAssetSymbol) {
+      const rwaFallback = findEvmRwaAsset(toChainId, buyAssetAddress);
+      if (rwaFallback) {
+        return {
+          id: `rwa-${rwaFallback.id}`,
+          symbol: rwaFallback.symbol,
+          name: rwaFallback.name,
+          logoURI: rwaFallback.logo || undefined,
+          balance: '0',
+          decimals: rwaFallback.decimals,
+          isNative: false,
+          address: rwaFallback.address || '',
+          chainId: rwaFallback.chainId || Number(toChainId),
+        };
+      }
+
       const chainConfig = getChainById(toChainId);
       const nativeSymbol = (
         chainConfig?.nativeCurrency?.symbol ||
@@ -497,7 +533,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const isSameAssetSelected = useMemo(() => {
     return (
       actionType === 'SWAP' &&
-      fromChainId === toChainId &&
+      String(fromChainId) === String(toChainId) &&
       isSameAsset(selectedSellAsset, selectedBuyAsset) &&
       !!selectedSellAsset
     );
@@ -509,7 +545,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const showFusionScreenRef = useRef(false);
 
   const { currentQuote, setCurrentQuote, isQuoteLoading, fetchUnifiedQuote } = useSwapQuote({
-    sellAmount,
+    sellAmount: rwa.isActive ? '' : sellAmount,
     showFusionScreen: showFusionScreenRef.current || gasless.isModalOpen,
     actionType,
     fromChainId,
@@ -735,16 +771,18 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
         return;
       }
 
+      const isSellRwa = Boolean(findEvmRwaAsset(fromChainId, sellAssetAddress));
+
       let currentSellInEvm = swapAssets.find(a =>
         sellAssetAddress ? matchesAddress(a, sellAssetAddress) : a.symbol === sellAssetSymbol
       );
 
-      if (!currentSellInEvm) {
+      if (!currentSellInEvm && !isSellRwa) {
         currentSellInEvm = swapAssets.find(a => a.symbol === sellAssetSymbol);
       }
 
       let finalSell = currentSellInEvm;
-      if (!finalSell) {
+      if (!finalSell && !isSellRwa) {
         const nativeAsset = swapAssets.find(a => a.isNative);
         finalSell = nativeAsset || swapAssets[0];
       }
@@ -755,17 +793,18 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
       }
 
       if (fromChainId === toChainId) {
+        const isBuyRwa = Boolean(findEvmRwaAsset(toChainId, buyAssetAddress));
         let currentBuyInEvm = swapAssets.find(a =>
           buyAssetAddress ? matchesAddress(a, buyAssetAddress) : a.symbol === buyAssetSymbol
         );
 
-        if (!currentBuyInEvm) {
+        if (!currentBuyInEvm && !isBuyRwa) {
           currentBuyInEvm = swapAssets.find(a => a.symbol === buyAssetSymbol);
         }
 
         let bestBuy = currentBuyInEvm;
 
-        if (!bestBuy || (finalSell && isSameAsset(finalSell, bestBuy))) {
+        if (!isBuyRwa && (!bestBuy || (finalSell && isSameAsset(finalSell, bestBuy)))) {
           const nativeAsset = swapAssets.find(a => a.isNative);
 
           bestBuy =
@@ -782,6 +821,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
           if (bestBuy.address !== buyAssetAddress) setBuyAssetAddress(bestBuy.address || '');
         }
       } else {
+        const isBuyRwa = Boolean(findEvmRwaAsset(toChainId, buyAssetAddress));
         let destTokens: any[] = [];
         if (isStellar(toChainId)) {
           destTokens = stellarAssets.length > 0 ? stellarAssets : getAssetsForChain(toChainId);
@@ -789,7 +829,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
           destTokens = getTokensForChain(toChainId);
         }
 
-        if (destTokens.length > 0) {
+        if (destTokens.length > 0 && !isBuyRwa) {
           const currentBuyInDest = destTokens.find(a =>
             buyAssetAddress ? matchesAddress(a, buyAssetAddress) : a.symbol === buyAssetSymbol
           );
@@ -1100,112 +1140,107 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
       )
     : null;
 
+  const displayButtonLabel = useMemo(() => {
+    if (buttonLabel === 'Connect EVM Wallet') return t('wallet.connectEvmWallet');
+    if (buttonLabel === 'Connect Stellar Wallet') return t('wallet.connectStellarWallet');
+    if (buttonLabel === 'Connect Wallet') return t('wallet.connectWallet');
+    if (buttonLabel === 'Enter amount') return t('swap.enterAmount');
+    if (buttonLabel === 'Pair not available') return t('swap.pairNotAvailable');
+    if (buttonLabel === 'Not available on testnet') return t('swap.notAvailableTestnet');
+    return buttonLabel;
+  }, [buttonLabel, t]);
+
   return (
     <PageLayout
-      title={isTestnet && swapTab === 'cctp' ? 'Circle CCTP Bridge' : 'Token Swap'}
-      subtitle={
-        isTestnet && swapTab === 'cctp'
-          ? 'Native Cross-Chain USDC (EVM ↔ Stellar)'
-          : 'Swap & Bridge'
-      }
+      title={swapTab === 'cctp' ? t('swap.cctpTitle') : t('swap.title')}
+      subtitle={swapTab === 'cctp' ? t('swap.cctpSubtitle') : t('swap.subtitle')}
       onBack={onClose}
       showBackButton={!!onClose}
       maxWidth="lg"
       isBeta
       betaMessage="This feature is in Beta. Please double-check the network and address crypto transactions can't be reversed."
     >
-      {(isTestnet ||
-        (gasless.isEnabled && !isStellar(fromChainId) && !isStellar(toChainId))) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          {isTestnet ? (
-            <div className="flex items-center gap-1.5 p-1 bg-secondary/80 rounded-xl border border-divider/40 w-fit">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="flex items-center gap-1.5 p-1 bg-secondary/80 rounded-xl border border-divider/40 w-fit">
+          <button
+            type="button"
+            onClick={() => setSwapTab('swap')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+              swapTab === 'swap' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'
+            }`}
+          >
+            {t('swap.subtitle')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSwapTab('cctp')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+              swapTab === 'cctp' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'
+            }`}
+          >
+            <span>Circle CCTP</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/20 text-white font-extrabold uppercase">
+              USDC
+            </span>
+          </button>
+        </div>
+
+        {swapTab === 'swap' &&
+          gasless.isEnabled &&
+          !isStellar(fromChainId) &&
+          !isStellar(toChainId) && (
+            <div className="flex items-center gap-2">
+              {isGasless && String(fromChainId) === String(toChainId) && (
+                <div className="flex items-center p-0.5 rounded-xl bg-secondary/80 border border-divider/40 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setGaslessRoute('fusion')}
+                    className={`px-2.5 py-1 rounded-lg transition-all ${
+                      gaslessRoute === 'fusion'
+                        ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                        : 'text-muted hover:text-primary'
+                    }`}
+                  >
+                    1inch Fusion
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGaslessRoute('pimlico_uniswap')}
+                    className={`px-2.5 py-1 rounded-lg transition-all ${
+                      gaslessRoute === 'pimlico_uniswap'
+                        ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                        : 'text-muted hover:text-primary'
+                    }`}
+                  >
+                    Uniswap (Pimlico)
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
-                onClick={() => setSwapTab('swap')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  swapTab === 'swap'
-                    ? 'bg-brand text-white shadow-sm'
-                    : 'text-muted hover:text-primary'
+                onClick={() => setIsGasless(!isGasless)}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${
+                  isGasless
+                    ? 'bg-green-500/15 border-green-500/40 text-green-400 shadow-sm'
+                    : 'bg-secondary/80 border-divider/40 text-muted hover:text-primary'
                 }`}
+                title="Toggle 0-native-gas execution via Pimlico / 1inch Fusion"
               >
-                Swap & Bridge
-              </button>
-              <button
-                type="button"
-                onClick={() => setSwapTab('cctp')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                  swapTab === 'cctp'
-                    ? 'bg-brand text-white shadow-sm'
-                    : 'text-muted hover:text-primary'
-                }`}
-              >
-                <span>Circle CCTP</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/20 text-white font-extrabold uppercase">
-                  USDC
+                <Zap size={13} className={isGasless ? 'fill-green-400 text-green-400' : ''} />
+                <span>{t('swap.gaslessSwap')}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase ${
+                    isGasless ? 'bg-green-500 text-black' : 'bg-white/10 text-muted'
+                  }`}
+                >
+                  {isGasless ? 'ON' : 'OFF'}
                 </span>
               </button>
             </div>
-          ) : (
-            <div />
           )}
+      </div>
 
-          {swapTab === 'swap' &&
-            gasless.isEnabled &&
-            !isStellar(fromChainId) &&
-            !isStellar(toChainId) && (
-              <div className="flex items-center gap-2">
-                {isGasless && String(fromChainId) === String(toChainId) && (
-                  <div className="flex items-center p-0.5 rounded-xl bg-secondary/80 border border-divider/40 text-[11px] font-bold">
-                    <button
-                      type="button"
-                      onClick={() => setGaslessRoute('fusion')}
-                      className={`px-2.5 py-1 rounded-lg transition-all ${
-                        gaslessRoute === 'fusion'
-                          ? 'bg-green-500/20 text-green-400 border border-green-500/30'
-                          : 'text-muted hover:text-primary'
-                      }`}
-                    >
-                      1inch Fusion
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setGaslessRoute('pimlico_uniswap')}
-                      className={`px-2.5 py-1 rounded-lg transition-all ${
-                        gaslessRoute === 'pimlico_uniswap'
-                          ? 'bg-green-500/20 text-green-400 border border-green-500/30'
-                          : 'text-muted hover:text-primary'
-                      }`}
-                    >
-                      Uniswap (Pimlico)
-                    </button>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setIsGasless(!isGasless)}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${
-                    isGasless
-                      ? 'bg-green-500/15 border-green-500/40 text-green-400 shadow-sm'
-                      : 'bg-secondary/80 border-divider/40 text-muted hover:text-primary'
-                  }`}
-                  title="Toggle 0-native-gas execution via Pimlico / 1inch Fusion"
-                >
-                  <Zap size={13} className={isGasless ? 'fill-green-400 text-green-400' : ''} />
-                  <span>Gasless Swap</span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase ${
-                      isGasless ? 'bg-green-500 text-black' : 'bg-white/10 text-muted'
-                    }`}
-                  >
-                    {isGasless ? 'ON' : 'OFF'}
-                  </span>
-                </button>
-              </div>
-            )}
-        </div>
-      )}
-
-      {isTestnet && swapTab === 'cctp' ? (
+      {swapTab === 'cctp' ? (
         <CctpBridgeComponent
           currentNetwork={currentNetwork}
           onBackToSwap={() => setSwapTab('swap')}
@@ -1223,8 +1258,10 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
           signingWallet={signingWallet}
           onDismiss={async () => {
             const { status, pendingRequest, clearPending } = useGlobalTxStore.getState();
-            if (status === 'pending' && pendingRequest && selectedSellAsset) {
-              const provider = getProvider(selectedSellAsset.walletType);
+            if (status === 'pending' && pendingRequest) {
+              const provider = getProvider(
+                isStellar(fromChainId) ? WalletType.STELLAR : WalletType.EVM
+              );
               if (provider) {
                 useNotificationStore.getState().showToast({
                   type: 'EVM_SWAP',
@@ -1329,14 +1366,14 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
             <div className="flex justify-between items-center mb-4 sm:mb-6">
               <label className="text-xs font-black uppercase tracking-[0.15em] text-muted opacity-90">
-                You Pay
+                {t('swap.youPay')}
               </label>
               {isSellWalletConnected && (
                 <button
                   onClick={handleMaxAmount}
                   className="text-[10px] font-black text-brand hover:scale-110 active:scale-95 transition-all px-3 py-1 bg-brand/10 border border-brand/20 rounded-full"
                 >
-                  MAX
+                  {t('swap.max')}
                 </button>
               )}
             </div>
@@ -1347,6 +1384,12 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                   openAssetSelector(actionType, {
                     defaultNetwork: fromChainId,
                     pairedChainId: toChainId,
+                    ...(rwa.isActive && rwa.side === 'buy' && rwa.activeAsset?.chainId
+                      ? {
+                          forceNetwork: rwa.activeAsset.chainId,
+                          allowedAddresses: payOptionsFor(rwa.activeAsset).map(t => t.address),
+                        }
+                      : {}),
                     onSelect: async (a: any) => {
                       const stellarTargetId = getStellarConfig(currentNetwork).chainId;
                       const targetChainId = isStellar(a.chainId)
@@ -1358,6 +1401,23 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                         : a.contract || a.address || a.issuer || '';
                       setSellAssetSymbol(a.symbol);
                       setSellAssetAddress(effAddress);
+                      if (
+                        a.isRwa &&
+                        a.rwaAsset &&
+                        (a.rwaAsset.chain === 'ETH' || a.rwaAsset.chain === 'BSC')
+                      ) {
+                        const opts = payOptionsFor(a.rwaAsset);
+                        const curOk =
+                          String(toChainId) === String(targetChainId) &&
+                          opts.some(
+                            p => p.address.toLowerCase() === (buyAssetAddress || '').toLowerCase()
+                          );
+                        if (!curOk && opts[0]) {
+                          setToChainId(targetChainId);
+                          setBuyAssetSymbol(opts[0].symbol);
+                          setBuyAssetAddress(opts[0].address);
+                        }
+                      }
                       try {
                         await handleChainSelectInModal(targetChainId, true);
                       } catch (err) {
@@ -1440,7 +1500,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
               <div className="flex items-center gap-1.5 sm:gap-2 text-muted">
                 {!isSellWalletConnected ? (
                   <span className="text-muted text-[10px] sm:text-[11px] font-medium">
-                    Connect wallet to see balance
+                    {t('swap.connectForBalance')}
                   </span>
                 ) : (
                   <>
@@ -1451,7 +1511,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                     >
                       <RefreshCw size={12} />
                     </button>
-                    <span>Balance:</span>
+                    <span>{t('swap.balance')}</span>
                     <span className="text-primary font-black">
                       {isRefreshing || (selectedSellAsset as any)?.balance === undefined ? (
                         <span className="inline-block w-14 h-3.5 bg-brand/30 animate-pulse rounded-full align-middle ml-1" />
@@ -1471,8 +1531,8 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
               {isInsufficientBalance && (
                 <span className="text-red-500 bg-red-500/10 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full font-black flex items-center gap-1 sm:gap-1.5 text-[9px] sm:text-[11px] transition-all">
                   <span className="filter drop-shadow-[0_0_2px_rgba(239,68,68,0.5)]">☹️</span>
-                  <span className="hidden xs:inline">Insufficient Balance</span>
-                  <span className="xs:hidden">Insufficient</span>
+                  <span className="hidden xs:inline">{t('swap.insufficientBalance')}</span>
+                  <span className="xs:hidden">{t('swap.insufficient')}</span>
                 </span>
               )}
             </div>
@@ -1497,7 +1557,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
           <div className="bg-tertiary rounded-2xl  p-4 py-6 lg:p-6 shadow-sm relative overflow-hidden flex flex-col border border-divider/50 w-full max-w-full">
             <div className="flex justify-between items-center mb-4 sm:mb-6">
               <label className="text-xs font-black uppercase tracking-[0.15em] text-muted opacity-90">
-                You Receive
+                {t('swap.youReceive')}
               </label>
             </div>
 
@@ -1507,6 +1567,12 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                   openAssetSelector(actionType, {
                     defaultNetwork: toChainId,
                     pairedChainId: fromChainId,
+                    ...(rwa.isActive && rwa.side === 'sell' && rwa.activeAsset?.chainId
+                      ? {
+                          forceNetwork: rwa.activeAsset.chainId,
+                          allowedAddresses: payOptionsFor(rwa.activeAsset).map(t => t.address),
+                        }
+                      : {}),
                     onSelect: (a: any) => {
                       const stellarTargetId = getStellarConfig(currentNetwork).chainId;
                       const targetChainId = isStellar(a.chainId)
@@ -1518,6 +1584,33 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                         : a.contract || a.address || a.issuer || '';
                       setBuyAssetSymbol(a.symbol);
                       setBuyAssetAddress(effAddress);
+                      if (
+                        a.isRwa &&
+                        a.rwaAsset &&
+                        (a.rwaAsset.chain === 'ETH' || a.rwaAsset.chain === 'BSC')
+                      ) {
+                        const opts = payOptionsFor(a.rwaAsset);
+                        const curOk =
+                          String(fromChainId) === String(targetChainId) &&
+                          opts.some(
+                            p => p.address.toLowerCase() === (sellAssetAddress || '').toLowerCase()
+                          );
+                        if (!curOk && opts[0]) {
+                          setSellAssetSymbol(opts[0].symbol);
+                          setSellAssetAddress(opts[0].address);
+                          setToChainId(targetChainId);
+                          if (String(fromChainId) !== String(targetChainId)) {
+                            showToast({
+                              type: 'EVM_SWAP',
+                              title: 'Network Updated',
+                              message: `Switched pair to ${a.rwaAsset.chain === 'BSC' ? 'BNB Chain' : 'Ethereum'} ${opts[0].symbol} for ${a.symbol}.`,
+                              dontSave: true,
+                            });
+                          }
+                          handleChainSelectInModal(targetChainId, true);
+                          return;
+                        }
+                      }
                       handleChainSelectInModal(targetChainId, false);
                     },
                   })
@@ -1571,11 +1664,25 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                             : 'text-3xl sm:text-4xl tabular-nums'
                     }`}
                   >
-                    {currentQuote.loading || swapQuoteLoading ? (
+                    {rwa.isActive ? (
+                      rwa.quoteLoading ? (
+                        <div className="flex flex-col items-end gap-1.5 py-1">
+                          <div className="w-32 sm:w-44 h-8 sm:h-9 rounded-xl animate-shimmer-brand" />
+                        </div>
+                      ) : rwa.calculatedBuyAmount && !isSameAssetSelected ? (
+                        <span>{rwa.calculatedBuyAmount}</span>
+                      ) : (
+                        '--'
+                      )
+                    ) : currentQuote.loading || swapQuoteLoading ? (
                       <div className="flex flex-col items-end gap-1.5 py-1">
                         <div className="w-32 sm:w-44 h-8 sm:h-9 rounded-xl animate-shimmer-brand" />
                       </div>
-                    ) : currentQuote.data && !currentQuote.error && !isSameAssetSelected ? (
+                    ) : currentQuote.data &&
+                      (!currentQuote.error ||
+                        currentQuote.error === 'Trustline required' ||
+                        currentQuote.error === 'Account activation required') &&
+                      !isSameAssetSelected ? (
                       <span>{calculatedBuyAmount}</span>
                     ) : (
                       '--'
@@ -1639,10 +1746,10 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                         <div className="flex items-center justify-between py-3 border-b border-white/5">
                           <div className="flex flex-col">
                             <span className="text-[11px] font-black uppercase tracking-widest text-[#00E08B]">
-                              Best Rate Available
+                              {t('swap.bestRate')}
                             </span>
                             <span className="text-[10px] text-muted mt-0.5 font-medium">
-                              Route via NEAR Intents
+                              {t('swap.routeNear')}
                             </span>
                           </div>
 
@@ -1737,7 +1844,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                       )}
                       <div className="flex items-center justify-between py-2 border-b border-white/5">
                         <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                          Rate
+                          {t('swap.rate')}
                         </span>
                         <span className="text-[11px] font-black text-primary truncate ml-2 flex-1 w-0 text-right min-w-0">
                           1 {sellAssetSymbol} ≈ {portfolioUtils.formatBalance(conversionRate)}{' '}
@@ -1752,7 +1859,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                             {/* Route */}
                             <div className="flex items-center justify-between py-2 border-b border-white/5">
                               <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                Route
+                                {t('swap.route')}
                               </span>
                               <div className="flex items-center gap-1.5">
                                 <span className="text-[11px] font-black text-primary">
@@ -1761,8 +1868,8 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                                 {currentQuote.data?.path?.hops && (
                                   <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-white/5 text-muted border border-white/10">
                                     {currentQuote.data.path.hops === 1
-                                      ? 'Direct'
-                                      : `${currentQuote.data.path.hops} hops`}
+                                      ? t('swap.direct')
+                                      : t('swap.hops', { count: currentQuote.data.path.hops })}
                                   </span>
                                 )}
                               </div>
@@ -1771,7 +1878,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                             {/* Price Impact */}
                             <div className="flex items-center justify-between py-2 border-b border-white/5">
                               <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                Price Impact
+                                {t('swap.priceImpact')}
                               </span>
                               <span
                                 className={`text-[11px] font-black ${
@@ -1801,7 +1908,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                             {/* Max Slippage */}
                             <div className="flex items-center justify-between py-2 border-b border-white/5">
                               <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                Max Slippage
+                                {t('swap.maxSlippage')}
                               </span>
                               <button
                                 onClick={() => setIsSettingsOpen(true)}
@@ -1810,7 +1917,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                               >
                                 <span className="text-[11px] font-black text-primary">
                                   {isDynamicSlippage
-                                    ? `Auto (${userSlippageTolerance}%)`
+                                    ? t('swap.autoSlippage', { pct: userSlippageTolerance })
                                     : `${userSlippageTolerance}%`}
                                 </span>
                                 <Settings
@@ -1823,7 +1930,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                             {/* Network Fee */}
                             <div className="flex items-center justify-between py-2 border-b border-white/5">
                               <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                Network Fee
+                                {t('swap.networkFee')}
                               </span>
                               <span className="text-[11px] font-black text-primary">
                                 ~0.00001 XLM
@@ -1838,7 +1945,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                           <>
                             <div className="flex items-center justify-between py-2 border-b border-white/5">
                               <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                Max Slippage
+                                {t('swap.maxSlippage')}
                               </span>
                               <button
                                 onClick={() => setIsSettingsOpen(true)}
@@ -1849,9 +1956,9 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                                   className={`text-[11px] font-black ${isGasless && showFusionScreen ? 'text-green-500' : 'text-primary'}`}
                                 >
                                   {isGasless && showFusionScreen
-                                    ? 'None'
+                                    ? t('swap.none')
                                     : isDynamicSlippage
-                                      ? `Auto (${userSlippageTolerance}%)`
+                                      ? t('swap.autoSlippage', { pct: userSlippageTolerance })
                                       : `${userSlippageTolerance}%`}
                                 </span>
                                 <Settings
@@ -1865,7 +1972,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                               <>
                                 <div className="flex items-center justify-between py-2 border-b border-white/5">
                                   <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                    Network Fee
+                                    {t('swap.networkFee')}
                                   </span>
                                   {isGasless && showFusionScreen ? (
                                     <div className="flex items-center gap-2">
@@ -1877,7 +1984,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                                           </span>
                                         )}
                                       <span className="text-[11px] font-black text-green-500">
-                                        Free
+                                        {t('swap.free')}
                                       </span>
                                     </div>
                                   ) : (
@@ -1913,7 +2020,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                                 <>
                                   <div className="flex items-center justify-between py-2 border-b border-white/5">
                                     <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                      Price Impact
+                                      {t('swap.priceImpact')}
                                     </span>
                                     <span
                                       className={`text-[11px] font-black ${q.priceImpactPercent > 2 ? 'text-orange-500' : 'text-primary'}`}
@@ -1928,7 +2035,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
                                   <div className="flex items-center justify-between py-2 border-b border-white/5">
                                     <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                      Protocol Fee
+                                      {t('swap.protocolFee')}
                                     </span>
                                     <span className="text-[11px] font-black text-primary">
                                       {q.fee?.bps ? `${(q.fee.bps / 100).toFixed(2)}%` : '0.30%'}
@@ -1937,7 +2044,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
                                   <div className="flex items-center justify-between py-2 border-b border-white/5">
                                     <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                      Estimated Fee
+                                      {t('swap.estimatedFee')}
                                     </span>
                                     <span className="text-[11px] font-black text-primary">
                                       {(() => {
@@ -2094,7 +2201,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                       )}
                       <div className="flex items-center justify-between py-2">
                         <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                          Min. Received
+                          {t('swap.minReceived')}
                         </span>
                         <span className="text-[12px] font-black text-brand truncate ml-2 flex-1 w-0 text-right min-w-0">
                           {portfolioUtils.formatBalance(minimumReceived)} {buyAssetSymbol}
@@ -2125,18 +2232,18 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-semibold text-yellow-700 dark:text-yellow-300">
-                      High Price Impact
+                      {t('swap.highPriceImpact')}
                     </p>
 
                     <p className="mt-1 text-xs text-yellow-700/80 dark:text-yellow-200/80">
-                      This trade may execute at a significantly different price due to low
-                      liquidity. Price impact is greater than 5%.
+                      {t('swap.highPriceImpactDesc')}
                     </p>
                   </div>
                 </div>
               )}
 
             {currentQuote.error &&
+              !rwa.isActive &&
               !isLoadingExecution &&
               (() => {
                 const isTrustlineErr =
@@ -2196,17 +2303,80 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                 );
               })()}
 
+            {rwa.isActive && rwa.quoteError && (
+              <div className="flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 mb-3 text-xs text-red-400">
+                <AlertCircle size={16} className="shrink-0 mt-0.5" />
+                <span>{rwa.quoteError}</span>
+              </div>
+            )}
+            {rwa.isActive && rwa.quoteOk && (
+              <div className="rounded-xl bg-tertiary border border-divider/40 px-4 py-3 mb-3 space-y-1.5 text-xs">
+                {rwa.rateLabel && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted">Rate</span>
+                    <span className="font-bold text-primary">{rwa.rateLabel}</span>
+                  </div>
+                )}
+                {rwa.feePctLabel && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted">Provider Fee</span>
+                    <span className="font-bold text-primary">{rwa.feePctLabel}</span>
+                  </div>
+                )}
+                {rwa.minReceivedText && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted">Min. Received</span>
+                    <span className="font-bold text-brand">{rwa.minReceivedText}</span>
+                  </div>
+                )}
+                {rwa.closedLabel && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted">Market</span>
+                    <span className="font-medium text-amber-400">{rwa.closedLabel}</span>
+                  </div>
+                )}
+                {rwa.activeAsset?.termsUrl && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted uppercase">{rwa.activeAsset.issuer}</span>
+                    <a
+                      href={rwa.activeAsset.termsUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-semibold text-brand hover:underline"
+                    >
+                      Issuer Terms
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
             <ActionGuard
-              title="Connect Wallet"
+              title={t('wallet.connectWallet')}
               requiredWallets={requiredWallets}
-              disabled={isLoadingExecution}
+              disabled={rwa.isActive ? rwa.submitting : isLoadingExecution}
             >
               <TransactionButton
-                label={buttonLabel}
-                loadingLabel={executionLoadingLabel}
-                isLoading={isLoadingExecution}
-                isDisabled={isSwapDisabled}
-                isError={!!isErrorState && !isLoadingExecution}
+                label={
+                  rwa.isActive && !isWrongChain
+                    ? rwa.submitting
+                      ? t('swap.submittingOrder')
+                      : isInsufficientBalance
+                        ? `${t('swap.insufficient')} ${sellAssetSymbol}`
+                        : `${rwa.side === 'buy' ? t('dashboard.buy') : 'Sell'} ${rwa.activeAsset?.symbol}`
+                    : displayButtonLabel
+                }
+                loadingLabel={rwa.isActive ? t('swap.submittingOrder') : executionLoadingLabel}
+                isLoading={rwa.isActive ? rwa.submitting : isLoadingExecution}
+                isDisabled={
+                  rwa.isActive && !isWrongChain
+                    ? !rwa.canExecute || isInsufficientBalance
+                    : isSwapDisabled
+                }
+                isError={
+                  rwa.isActive
+                    ? Boolean(rwa.quoteError) || isInsufficientBalance
+                    : !!isErrorState && !isLoadingExecution
+                }
                 onClick={
                   isWrongChain
                     ? async () => {
@@ -2217,99 +2387,101 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                           console.warn('[SwapAssets] Chain switch failed:', e);
                         }
                       }
-                    : gasless.isEnabled &&
-                        isGasless &&
-                        !isStellar(fromChainId) &&
-                        !isStellar(toChainId) &&
-                        selectedSellAsset &&
-                        selectedBuyAsset
-                      ? () => {
-                          const sellDecimals = (selectedSellAsset as any).decimals ?? 18;
-                          const rawAmt = ethers
-                            .parseUnits(sellAmount || '0', sellDecimals)
-                            .toString();
-                          gasless.prepareGaslessSwap(
-                            {
-                              fromChainId: Number(fromChainId),
-                              toChainId: Number(toChainId),
-                              sellToken: {
-                                address: (selectedSellAsset as any).address || '',
-                                symbol: sellAssetSymbol,
-                                decimals: sellDecimals,
-                                chainId: Number(fromChainId),
-                                isNative: Boolean((selectedSellAsset as any).isNative),
-                              },
-                              buyToken: {
-                                address: (selectedBuyAsset as any).address || '',
-                                symbol: buyAssetSymbol,
-                                decimals: (selectedBuyAsset as any).decimals ?? 18,
-                                chainId: Number(toChainId),
-                                isNative: Boolean((selectedBuyAsset as any).isNative),
-                              },
-                              amount: rawAmt,
-                              humanAmount: sellAmount,
-                              senderAddress: evmAddress as `0x${string}`,
-                              rawQuote: currentQuote.data ?? undefined,
-                              preferPimlicoUniswap:
-                                gaslessRoute === 'pimlico_uniswap' ||
-                                currentQuote.source === 'EVM_SWAP',
-                              resolveCalls: async () => {
-                                const tokenInPayload = {
+                    : rwa.isActive
+                      ? rwa.executeSwap
+                      : gasless.isEnabled &&
+                          isGasless &&
+                          !isStellar(fromChainId) &&
+                          !isStellar(toChainId) &&
+                          selectedSellAsset &&
+                          selectedBuyAsset
+                        ? () => {
+                            const sellDecimals = (selectedSellAsset as any).decimals ?? 18;
+                            const rawAmt = ethers
+                              .parseUnits(sellAmount || '0', sellDecimals)
+                              .toString();
+                            gasless.prepareGaslessSwap(
+                              {
+                                fromChainId: Number(fromChainId),
+                                toChainId: Number(toChainId),
+                                sellToken: {
                                   address: (selectedSellAsset as any).address || '',
                                   symbol: sellAssetSymbol,
                                   decimals: sellDecimals,
                                   chainId: Number(fromChainId),
                                   isNative: Boolean((selectedSellAsset as any).isNative),
-                                };
-                                const tokenOutPayload = {
+                                },
+                                buyToken: {
                                   address: (selectedBuyAsset as any).address || '',
                                   symbol: buyAssetSymbol,
                                   decimals: (selectedBuyAsset as any).decimals ?? 18,
                                   chainId: Number(toChainId),
                                   isNative: Boolean((selectedBuyAsset as any).isNative),
-                                };
-                                const evmQuote =
-                                  currentQuote.source === 'EVM_SWAP' && currentQuote.data
-                                    ? (currentQuote.data as any)
-                                    : await getSwapQuote(Number(fromChainId), {
-                                        tokenIn: {
-                                          ...tokenInPayload,
-                                          name: sellAssetSymbol,
-                                          balance: '0',
-                                          logoUri: null,
-                                        },
-                                        tokenOut: {
-                                          ...tokenOutPayload,
-                                          name: buyAssetSymbol,
-                                          balance: '0',
-                                          logoUri: null,
-                                        },
-                                        amount: sellAmount,
-                                        recipient: evmAddress,
-                                        slippage: userSlippageTolerance.toString(),
-                                      });
-                                const txs = await prepareSwapTransaction({
-                                  chainId: Number(fromChainId),
-                                  quote: evmQuote,
-                                  tokenIn: tokenInPayload,
-                                  tokenOut: tokenOutPayload,
-                                  amount: sellAmount,
-                                  senderAddress: evmAddress,
-                                  slippageTolerance: userSlippageTolerance,
-                                });
-                                return txs
-                                  .filter(tx => tx && tx.to && tx.data)
-                                  .map(tx => ({
-                                    to: tx.to as `0x${string}`,
-                                    data: tx.data as `0x${string}`,
-                                    value: BigInt(tx.value || '0'),
-                                  }));
+                                },
+                                amount: rawAmt,
+                                humanAmount: sellAmount,
+                                senderAddress: evmAddress as `0x${string}`,
+                                rawQuote: currentQuote.data ?? undefined,
+                                preferPimlicoUniswap:
+                                  gaslessRoute === 'pimlico_uniswap' ||
+                                  currentQuote.source === 'EVM_SWAP',
+                                resolveCalls: async () => {
+                                  const tokenInPayload = {
+                                    address: (selectedSellAsset as any).address || '',
+                                    symbol: sellAssetSymbol,
+                                    decimals: sellDecimals,
+                                    chainId: Number(fromChainId),
+                                    isNative: Boolean((selectedSellAsset as any).isNative),
+                                  };
+                                  const tokenOutPayload = {
+                                    address: (selectedBuyAsset as any).address || '',
+                                    symbol: buyAssetSymbol,
+                                    decimals: (selectedBuyAsset as any).decimals ?? 18,
+                                    chainId: Number(toChainId),
+                                    isNative: Boolean((selectedBuyAsset as any).isNative),
+                                  };
+                                  const evmQuote =
+                                    currentQuote.source === 'EVM_SWAP' && currentQuote.data
+                                      ? (currentQuote.data as any)
+                                      : await getSwapQuote(Number(fromChainId), {
+                                          tokenIn: {
+                                            ...tokenInPayload,
+                                            name: sellAssetSymbol,
+                                            balance: '0',
+                                            logoUri: null,
+                                          },
+                                          tokenOut: {
+                                            ...tokenOutPayload,
+                                            name: buyAssetSymbol,
+                                            balance: '0',
+                                            logoUri: null,
+                                          },
+                                          amount: sellAmount,
+                                          recipient: evmAddress,
+                                          slippage: userSlippageTolerance.toString(),
+                                        });
+                                  const txs = await prepareSwapTransaction({
+                                    chainId: Number(fromChainId),
+                                    quote: evmQuote,
+                                    tokenIn: tokenInPayload,
+                                    tokenOut: tokenOutPayload,
+                                    amount: sellAmount,
+                                    senderAddress: evmAddress,
+                                    slippageTolerance: userSlippageTolerance,
+                                  });
+                                  return txs
+                                    .filter(tx => tx && tx.to && tx.data)
+                                    .map(tx => ({
+                                      to: tx.to as `0x${string}`,
+                                      data: tx.data as `0x${string}`,
+                                      value: BigInt(tx.value || '0'),
+                                    }));
+                                },
                               },
-                            },
-                            getProvider(WalletType.EVM)
-                          );
-                        }
-                      : handleUnifiedSwap
+                              getProvider(WalletType.EVM)
+                            );
+                          }
+                        : handleUnifiedSwap
                 }
                 icon={
                   isGasless && actionType === 'SWAP' ? (
@@ -2319,6 +2491,21 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                 className={`relative z-10 ${isErrorState && !isLoadingExecution ? ' border-t-red-500/20 mt-5' : 'mt-5'}`}
               />
             </ActionGuard>
+
+            {rwa.isActive && (
+              <>
+                <AttestationModal
+                  open={rwa.showAttestation}
+                  country={rwa.country}
+                  onAccept={rwa.acceptAttestation}
+                  onDecline={() => rwa.setShowAttestation(false)}
+                />
+                <OrderProgressModal
+                  record={rwa.activeOrder}
+                  onClose={() => rwa.setActiveOrder(null)}
+                />
+              </>
+            )}
           </div>
         </div>
       )}
@@ -2375,6 +2562,10 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
             } catch (err) {
               console.error('Fusion swap failed:', err);
               const errMsg = parseSwapError(err);
+              if (errMsg === 'User cancelled the transaction') {
+                resetLoadingState();
+                return;
+              }
               setBridgeErrorMsg(errMsg);
               resetLoadingState();
               setBridgeTxStatus('error');

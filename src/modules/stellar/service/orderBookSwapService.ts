@@ -165,7 +165,6 @@ export class OrderBookSwapService extends StellarBaseService {
 
     const startPollingFallback = () => {
       if (stopped) return;
-      console.log('[StellarOrderbook] Falling back to polling every 10s...');
       pollingInterval = setInterval(async () => {
         try {
           const book = await this.getOrderBook(selling, buying);
@@ -202,9 +201,6 @@ export class OrderBookSwapService extends StellarBaseService {
               if (retryCount < 3) {
                 retryCount++;
                 const delay = 2000 * retryCount;
-                console.log(
-                  `[StellarOrderbook] Retrying stream connection (${retryCount}/3) in ${delay}ms...`
-                );
                 reconnectTimeout = setTimeout(() => {
                   startStream();
                 }, delay);

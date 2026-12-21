@@ -22,6 +22,7 @@ import { usePortfolioStore } from '../../../../walletconnect/store/portfolioStor
 import { storeSwapOrder } from '../../../service/evmTransactionStatusService';
 import { getChainById } from '../../../utils/Chainregistry';
 import { getEVMNetworkConfig } from '../../../utils/evmUtils';
+import { get1InchFusionQuote } from '../services/fusionOrderService';
 import type { UnifiedQuote } from '../types/swap.types';
 import { isStellar } from '../utils/swapAssetUtils';
 import { parseSwapError } from '../utils/swapErrorHandler';
@@ -126,8 +127,8 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
   const swapAbortRef = useRef<AbortController | null>(null);
   const activationPollingRef = useRef<NodeJS.Timeout | null>(null);
 
-  const { showToast } = useNotificationStore();
-  const { openModal } = useTransactionModalStore();
+  const showToast = useNotificationStore(s => s.showToast);
+  const openModal = useTransactionModalStore(s => s.openModal);
 
   const setBridgeTxStatus = useSwapStore(s => s.setPendingTxStatus);
   const setBridgeErrorMsg = useSwapStore(s => s.setPendingTxErrorMsg);
@@ -294,6 +295,10 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
       }
       console.error('Stellar swap execution failed:', err);
       const errMsg = parseSwapError(err);
+      if (errMsg === 'User cancelled the transaction') {
+        resetLoadingState();
+        return;
+      }
       setBridgeErrorMsg(errMsg);
       setBridgeTxStatus('error');
       openModal({
@@ -369,6 +374,10 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
       }
       console.error('Swap execution failed:', err);
       const errMsg = parseSwapError(err);
+      if (errMsg === 'User cancelled the transaction') {
+        resetLoadingState();
+        return;
+      }
       setBridgeErrorMsg(errMsg);
       setBridgeTxStatus('error');
       openModal({
@@ -427,6 +436,8 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
         toChainId
       );
 
+      if (!nearBuyAsset) throw new Error('Could not resolve NEAR Intent destination asset');
+
       const isStellarOrigin = isStellarBlockchain(nearSellAsset.blockchain);
       const isStellarDest = nearBuyAsset ? isStellarBlockchain(nearBuyAsset.blockchain) : false;
 
@@ -448,7 +459,7 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
         slippageTolerance: userSlippageTolerance * 100,
         originAsset: nearSellAsset.assetId,
         depositType: 'ORIGIN_CHAIN',
-        destinationAsset: nearBuyAsset?.assetId || ((quote.data as any)?.destinationAsset ?? ''),
+        destinationAsset: nearBuyAsset.assetId,
         amount: safeParseUnits(sellAmount, nearSellAsset.decimals),
         recipient,
         recipientType: 'DESTINATION_CHAIN' as const,
@@ -457,7 +468,7 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
         deadline: new Date(Date.now() + 900000).toISOString(), // 15 minutes
       };
 
-      const liveQuoteRes = await getNearIntentQuote(liveQuotePayload);
+      const liveQuoteRes = await getNearIntentQuote(liveQuotePayload, currentNetwork);
       const liveQuote = liveQuoteRes.quote;
 
       if (!liveQuote?.depositAddress) {
@@ -505,12 +516,9 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
       if (isStellar(toChainId) && isStellarAccountActive === false) {
         // Hard guard: reject if the live quote doesn't give enough XLM to activate the account
         const MIN_ACTIVATION_XLM = 4;
-        const liveOutFormatted = parseFloat(
-          liveQuote.amountOutFormatted || liveQuote.amountOut || '0'
-        );
-        if (liveOutFormatted < MIN_ACTIVATION_XLM) {
+        if (liveAmountOut < MIN_ACTIVATION_XLM) {
           throw new Error(
-            `Minimum 4 XLM required for wallet activation. You need at least ${MIN_ACTIVATION_XLM} XLM but this swap only gives ${liveOutFormatted.toFixed(4)} XLM. Please increase your input amount.`
+            `Minimum 4 XLM required for wallet activation. You need at least ${MIN_ACTIVATION_XLM} XLM but this swap only gives ${liveAmountOut.toFixed(4)} XLM. Please increase your input amount.`
           );
         }
       }
@@ -521,6 +529,7 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
       setIsWaitingForWallet(true);
 
       const hash = await executeNearIntentDeposit(nearSellAsset, sellAmount, liveQuote);
+      setIsWaitingForWallet(false);
       checkAborted();
 
       if (!isStellarOrigin && evmAddress && hash && hash.startsWith('0x')) {
@@ -636,9 +645,13 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
           setBridgeTxStatus('idle');
           return;
         }
+        if (quoteSnapshot.source === 'FUSION_PLUS' && quoteSnapshot.data && !quoteSnapshot.error) {
+          setShowFusionScreen(true);
+          setBridgeTxStatus('idle');
+          return;
+        }
         setIsFusionLoading(true);
         try {
-          const { get1InchFusionQuote } = await import('../services/fusionOrderService');
           const { safeParseUnits } = await import('../services/oneClickApi');
           const { AGGREGATOR_NATIVE_ADDRESS } = await import('../constants/swap.constants');
 
@@ -772,19 +785,25 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
           window.dispatchEvent(new Event('stellar-trustline-added'));
           window.dispatchEvent(new Event('stellar-balance-changed'));
 
-          resetLoadingState();
+          const shouldAutoSwap = actionType === 'SWAP' && isStellar(fromChainId);
           showToast({
             type: 'STELLAR',
             title: 'Trustline Added',
-            message: `Trustline created for ${rawCode}. You can now execute your swap!`,
+            message: shouldAutoSwap
+              ? `Trustline created for ${rawCode}. Proceeding with your swap...`
+              : `Trustline created for ${rawCode}. You can now execute your swap!`,
           });
-          openModal({
-            status: 'success',
-            type: 'Trustline',
-            hash: trustlineResult.transactionHash,
-            isStellar: true,
-          });
-          return;
+
+          if (!shouldAutoSwap) {
+            resetLoadingState();
+            openModal({
+              status: 'success',
+              type: 'Trustline',
+              hash: trustlineResult.transactionHash,
+              isStellar: true,
+            });
+            return;
+          }
         } catch (err: any) {
           setIsWaitingForWallet(false);
           if ((err as any)?.name === 'AbortError') throw err;

@@ -12,8 +12,9 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 
 import { ROUTES } from '../../../constants/routes';
 import { useSwapStore } from '../../../store/swapStore';
@@ -63,10 +64,26 @@ export const StellarActivationModal: React.FC<StellarActivationModalProps> = ({
     setSellAssetAddress,
     setBuyAssetSymbol,
     setBuyAssetAddress,
-  } = useSwapStore();
+  } = useSwapStore(
+    useShallow(s => ({
+      setFromChainId: s.setFromChainId,
+      setToChainId: s.setToChainId,
+      setSellAssetSymbol: s.setSellAssetSymbol,
+      setSellAssetAddress: s.setSellAssetAddress,
+      setBuyAssetSymbol: s.setBuyAssetSymbol,
+      setBuyAssetAddress: s.setBuyAssetAddress,
+    }))
+  );
 
   const [isFundingFriendbot, setIsFundingFriendbot] = useState(false);
   const [friendbotError, setFriendbotError] = useState<string | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let timer: NodeJS.Timeout;
@@ -136,7 +153,8 @@ export const StellarActivationModal: React.FC<StellarActivationModalProps> = ({
       }
       setActivationSuccess(true);
       await checkStatus(true);
-      setTimeout(() => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = setTimeout(() => {
         if (onActivated) onActivated();
         onClose();
       }, 1200);
@@ -151,7 +169,8 @@ export const StellarActivationModal: React.FC<StellarActivationModalProps> = ({
     const active = await checkStatus(true);
     if (active) {
       setActivationSuccess(true);
-      setTimeout(() => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = setTimeout(() => {
         if (onActivated) onActivated();
         onClose();
       }, 1200);

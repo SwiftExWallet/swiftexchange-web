@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import {
   getBrackets,
@@ -414,6 +415,7 @@ export interface DetailsTabProps {
 }
 
 export const DetailsTab: React.FC<DetailsTabProps> = ({ activeChartTab, onChartTabChange }) => {
+  const { t } = useTranslation('trading');
   const symbol = useMarketStore(state => state.selectedSymbol);
   const coin = symbol.split('-')[0] || 'BTC';
 
@@ -443,6 +445,11 @@ export const DetailsTab: React.FC<DetailsTabProps> = ({ activeChartTab, onChartT
   }, [coin, activeSubTab]);
 
   const tabs: SubTab[] = ['Token Information', 'Leverage & Margin', 'Funding History'];
+  const tabLabels: Record<SubTab, string> = {
+    'Token Information': t('perps.tokenInformation'),
+    'Leverage & Margin': t('perps.leverageAndMargin'),
+    'Funding History': t('perps.fundingHistory'),
+  };
 
   return (
     <div className="w-full h-full bg-secondary flex flex-col min-h-0 min-w-0 max-h-full max-w-full">
@@ -453,19 +460,19 @@ export const DetailsTab: React.FC<DetailsTabProps> = ({ activeChartTab, onChartT
               onClick={() => onChartTabChange('price')}
               className={`transition-colors hover:text-primary ${activeChartTab === 'price' ? 'text-primary font-medium' : ''}`}
             >
-              Chart
+              {t('perps.chart')}
             </button>
             <button
               onClick={() => onChartTabChange('depth')}
               className={`transition-colors hover:text-primary ${activeChartTab === 'depth' ? 'text-primary font-medium' : ''}`}
             >
-              Depth
+              {t('perps.depth')}
             </button>
             <button
               onClick={() => onChartTabChange('details')}
               className={`transition-colors hover:text-primary ${activeChartTab === 'details' ? 'text-primary font-medium' : ''}`}
             >
-              Details
+              {t('perps.details')}
             </button>
           </div>
         </div>
@@ -483,7 +490,7 @@ export const DetailsTab: React.FC<DetailsTabProps> = ({ activeChartTab, onChartT
                 : 'text-muted hover:text-primary'
             }`}
           >
-            {tab}
+            {tabLabels[tab]}
           </button>
         ))}
       </div>

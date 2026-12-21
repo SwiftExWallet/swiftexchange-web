@@ -258,18 +258,56 @@ async function fetchWithRetry(
   throw new Error('Max retries reached');
 }
 
-async function parseError(res: Response): Promise<string> {
+function sanitizeApiErrorMessage(rawMessage: string, status: number): string {
+  const cleaned = rawMessage
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/^API error:\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const leaksRoute =
+    /\bCannot\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\/\S*/i.test(cleaned) ||
+    /\/api\/v?\d*\//i.test(cleaned);
+
+  if (leaksRoute || status === 404) {
+    return 'Service is temporarily unavailable. Please try again later.';
+  }
+  if (status === 429) {
+    return 'Too many requests. Please wait a moment and try again.';
+  }
+  if (status >= 500) {
+    return 'Server error occurred. Please try again later.';
+  }
+  if (!cleaned || /^not found$/i.test(cleaned)) {
+    return 'Request could not be completed. Please try again.';
+  }
+
+  return cleaned;
+}
+
+async function parseError(res: Response): Promise<Error> {
+  let body: any = null;
+  let message = sanitizeApiErrorMessage(res.statusText, res.status);
   try {
     const text = await res.text();
-    if (!text) return res.statusText;
-    const body = JSON.parse(text);
-    const raw = body.message || body.error;
-    if (Array.isArray(raw)) return raw.join('. ');
-    if (typeof raw === 'string') return raw;
+    if (text) {
+      body = JSON.parse(text);
+      const raw = body?.message || body?.error;
+      if (Array.isArray(raw)) {
+        message = sanitizeApiErrorMessage(raw.join('. '), res.status);
+      } else if (typeof raw === 'string') {
+        message = sanitizeApiErrorMessage(raw, res.status);
+      }
+    }
   } catch {
     void 0;
   }
-  return res.statusText;
+  const err: any = new Error(message);
+  err.status = res.status;
+  if (body && typeof body === 'object') {
+    err.data = body;
+  }
+  return err;
 }
 
 export function resolveConnectedWalletAddress(chainType?: 'evm' | 'stellar' | string): string {
@@ -483,6 +521,11 @@ export async function fetchApiResponseFromProxy<T>(
   signal?: AbortSignal,
   chainTypeOverride?: 'evm' | 'stellar'
 ): Promise<ApiResponse<T>> {
+  const effectiveToken = getEffectiveAuthToken();
+  if (!effectiveToken) {
+    throw new Error('Authentication required: auth token not available');
+  }
+
   const targetChain = chainTypeOverride || inferChainType(endpoint, undefined, body);
   if (
     !endpoint.startsWith('/wallet') &&
@@ -507,7 +550,7 @@ export async function fetchApiResponseFromProxy<T>(
     },
     retries
   );
-  if (!res.ok) throw new Error(`API error: ${await parseError(res)}`);
+  if (!res.ok) throw await parseError(res);
   return { data: await parseBody<T>(res) };
 }
 
@@ -540,7 +583,7 @@ export async function fetchApiResponseFromServer<T>(
     },
     retries
   );
-  if (!res.ok) throw new Error(`API error: ${await parseError(res)}`);
+  if (!res.ok) throw await parseError(res);
   return { data: await parseBody<T>(res) };
 }
 
@@ -592,8 +635,11 @@ export async function activateWallet(
   });
 
   if (!res.ok) {
-    const errorText = await parseError(res);
-    throw new Error(errorText || `Wallet activation failed with status ${res.status}`);
+    const err = await parseError(res);
+    if (!err.message) {
+      err.message = `Wallet activation failed with status ${res.status}`;
+    }
+    throw err;
   }
 
   return parseBody<ActivateWalletResponse>(res);
@@ -615,6 +661,7 @@ export async function getWalletGasInfo(
   prefix: string,
   address: string
 ): Promise<WalletGasInfo | null> {
+  if (!getEffectiveAuthToken()) return null;
   const key = getGasKey(prefix, address);
 
   const cached = readLocalCache<WalletGasInfo>(key, GAS_TTL);
@@ -637,15 +684,18 @@ export async function getWalletGasInfo(
 
 //Stellar PnL
 
+export type StellarPnlMethod = 'fifo' | 'lifo';
+
 export async function fetchStellarPnl(
   address: string,
   from: string,
   to: string,
-  includeExcel: boolean = false
+  includeExcel: boolean = false,
+  method: StellarPnlMethod = 'fifo'
 ): Promise<unknown> {
   const token = API_CONFIG.deviceJwt;
 
-  const key = `${address}_${from}_${to}_${includeExcel}`;
+  const key = `${address}_${from}_${to}_${includeExcel}_${method}`;
 
   const cached = getPnlCache(key);
   if (cached) return cached;
@@ -665,7 +715,8 @@ export async function fetchStellarPnl(
     const useAuthRoute = Boolean(token && isOwnAddress && evmWallet?.address);
 
     const basePath = useAuthRoute ? '/pnl' : '/pnl-public';
-    const url = `${basePath}?address=${address}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&nocache=true&summary=${summary}&excel=${includeExcel}`;
+    const methodParam = method === 'lifo' ? '&method=lifo' : '';
+    const url = `${basePath}?address=${address}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&nocache=true&summary=${summary}&excel=${includeExcel}${methodParam}`;
 
     const headers: Record<string, string> = {};
     if (useAuthRoute) {

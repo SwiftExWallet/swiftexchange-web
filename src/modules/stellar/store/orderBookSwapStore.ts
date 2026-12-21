@@ -61,6 +61,8 @@ export const useLargeOrderStore = create<LargeOrderStore>()(
     }),
     {
       name: 'large-order-storage',
+      version: 1,
+      migrate: persisted => (persisted && typeof persisted === 'object' ? persisted : {}),
       partialize: state => ({
         favorites: state.favorites,
         defaultSlippage: state.defaultSlippage,

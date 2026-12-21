@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
+import { getEffectiveAuthToken } from '../../../service/apiService';
 import { type Asset, type ProviderStatus, usePortfolioStore } from '../store/portfolioStore';
 import { useWalletStore } from '../store/walletConnectStore';
 
@@ -16,7 +18,9 @@ interface UseWalletAssetsReturn {
 }
 
 export function useWalletAssets(network: string): UseWalletAssetsReturn {
-  const { connectedWallets } = useWalletStore();
+  const { connectedWallets, isAuthenticated } = useWalletStore(
+    useShallow(s => ({ connectedWallets: s.connectedWallets, isAuthenticated: s.isAuthenticated }))
+  );
 
   const storeAssets = usePortfolioStore(state => state.assets);
   const isLoading = usePortfolioStore(state => state.isLoading);
@@ -28,32 +32,67 @@ export function useWalletAssets(network: string): UseWalletAssetsReturn {
   const refreshAssets = usePortfolioStore(state => state.refreshAssets);
 
   useEffect(() => {
-    if (connectedWallets.evm || connectedWallets.stellar) {
-      fetchAssets(connectedWallets, network);
+    const hasAuth = isAuthenticated || Boolean(getEffectiveAuthToken());
+    const canFetchEvm = hasAuth && Boolean(connectedWallets.evm?.address);
+    const canFetchStellar = Boolean(connectedWallets.stellar?.address);
+
+    if (canFetchEvm || canFetchStellar) {
+      const walletsToFetch = {
+        ...(canFetchEvm ? { evm: connectedWallets.evm } : {}),
+        ...(canFetchStellar ? { stellar: connectedWallets.stellar } : {}),
+      };
+      fetchAssets(walletsToFetch, network);
     }
 
     const interval = setInterval(() => {
-      if (
-        document.visibilityState === 'visible' &&
-        (connectedWallets.evm || connectedWallets.stellar)
-      ) {
-        fetchAssets(connectedWallets, network);
+      const currentWallets = useWalletStore.getState().connectedWallets;
+      const hasIntervalAuth =
+        useWalletStore.getState().isAuthenticated || Boolean(getEffectiveAuthToken());
+      const canIntervalEvm = hasIntervalAuth && Boolean(currentWallets.evm?.address);
+      const canIntervalStellar = Boolean(currentWallets.stellar?.address);
+
+      if (document.visibilityState === 'visible' && (canIntervalEvm || canIntervalStellar)) {
+        const walletsToFetch = {
+          ...(canIntervalEvm ? { evm: currentWallets.evm } : {}),
+          ...(canIntervalStellar ? { stellar: currentWallets.stellar } : {}),
+        };
+        fetchAssets(walletsToFetch, network);
       }
     }, 30000);
 
     return () => clearInterval(interval);
-  }, [connectedWallets, network, fetchAssets]);
+  }, [connectedWallets, isAuthenticated, network, fetchAssets]);
+
+  const assets = useMemo(() => {
+    const hasEvm = Boolean(connectedWallets.evm?.address);
+    const hasStellar = Boolean(connectedWallets.stellar?.address);
+    return storeAssets.filter(a => {
+      if (a.chainType === 'evm') return hasEvm;
+      if (a.chainType === 'stellar') return hasStellar;
+      return hasEvm || hasStellar;
+    });
+  }, [storeAssets, connectedWallets.evm?.address, connectedWallets.stellar?.address]);
 
   const totalValue = useMemo(() => {
-    return storeAssets.reduce((sum, a) => sum + (a.balance || 0) * (a.current_price || 0), 0);
-  }, [storeAssets]);
+    return assets.reduce((sum, a) => sum + (a.balance || 0) * (a.current_price || 0), 0);
+  }, [assets]);
 
   const refetch = useCallback(async () => {
-    await refreshAssets(connectedWallets, network);
-  }, [connectedWallets, network, refreshAssets]);
+    const hasAuth = isAuthenticated || Boolean(getEffectiveAuthToken());
+    const canFetchEvm = hasAuth && Boolean(connectedWallets.evm?.address);
+    const canFetchStellar = Boolean(connectedWallets.stellar?.address);
+    if (!canFetchEvm && !canFetchStellar) return;
+    await refreshAssets(
+      {
+        ...(canFetchEvm ? { evm: connectedWallets.evm } : {}),
+        ...(canFetchStellar ? { stellar: connectedWallets.stellar } : {}),
+      },
+      network
+    );
+  }, [connectedWallets, isAuthenticated, network, refreshAssets]);
 
   return {
-    assets: storeAssets,
+    assets,
     loading: isLoading,
     isRefreshing: isFetching,
     totalValue,

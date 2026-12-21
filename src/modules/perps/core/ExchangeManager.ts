@@ -45,6 +45,8 @@ export const useExchangeManager = create<ExchangeManagerState>()(
     }),
     {
       name: 'exchange-manager-storage',
+      version: 1,
+      migrate: persisted => (persisted && typeof persisted === 'object' ? persisted : {}),
       partialize: state => ({ currentExchange: state.currentExchange }),
     }
   )

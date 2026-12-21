@@ -1,5 +1,6 @@
 import { Clock, ExternalLink, Loader2, RefreshCw, SearchX } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
 import PageLayout from '../../../components/layout/PageLayout';
@@ -22,6 +23,7 @@ import {
   getEvmChainsForNetwork,
   getExplorerUrl,
   getGlobalAssetMetadata,
+  isStellarChainId,
 } from '../utils/Chainregistry';
 import { formatBlockNumber } from '../utils/blockNumber';
 import { checkTxStatus } from '../utils/checkTxStatus';
@@ -35,10 +37,11 @@ let globalLastFetchTime = 0;
 
 type ViewType = 'recent' | 'stellar' | number;
 
-const STATUS_STYLES: Record<LocalTransactionWithStatus['status'], string> = {
-  pending: 'bg-yellow-500/10 border border-yellow-500/20 text-yellow-500',
-  success: 'bg-green-500/10 border border-green-500/20 text-green-500',
-  failed: 'bg-red-500/10 border border-red-500/20 text-red-500',
+const STATUS_STYLES: Record<LocalTransactionWithStatus['status'] | 'expired', string> = {
+  pending: 'bg-yellow-500/10 border border-yellow-500/25 text-yellow-400',
+  success: 'bg-emerald-500/10 border border-emerald-500/25 text-emerald-400',
+  failed: 'bg-rose-500/10 border border-rose-500/25 text-rose-400',
+  expired: 'bg-amber-500/10 border border-amber-500/25 text-amber-400',
 };
 
 const formatRecentTime = (timestamp: number): string => {
@@ -92,18 +95,14 @@ const isBypassedProvider = (provider: string | undefined | null): boolean => {
 };
 
 const resolveChainLogoUrl = (cId: string | number): string => {
-  const id = String(cId).toUpperCase();
-
-  if (id === 'SRB' || id === 'STELLAR' || id === 'PUBNET' || id === 'TESTNET') {
+  if (isStellarChainId(cId)) {
     return 'https://coin-images.coingecko.com/coins/images/100/large/Stellar_symbol_black_RGB.png';
   }
   return getChainLogoUrl(cId) || '';
 };
 
 const resolveChainDisplayName = (cId: string | number): string => {
-  const id = String(cId).toUpperCase();
-
-  if (id === 'SRB' || id === 'STELLAR' || id === 'PUBNET' || id === 'TESTNET') return 'Stellar';
+  if (isStellarChainId(cId)) return 'Stellar';
   return getChainName(cId);
 };
 
@@ -146,6 +145,7 @@ const ElapsedTime = ({ startTime }: { startTime: number }) => {
 };
 
 const EvmTransactionHistory: React.FC = () => {
+  const { t } = useTranslation('trading');
   const [searchParams, setSearchParams] = useSearchParams();
   const txHashFromUrl = searchParams.get('hash');
 
@@ -295,6 +295,7 @@ const EvmTransactionHistory: React.FC = () => {
         timestamp: new Date(order.createdAt).getTime(),
         description: description,
         status: resolvedStatus,
+        rawStatus: order.status,
         from: order.walletAddress,
         network: currentNetwork,
         provider: order.provider,
@@ -498,10 +499,32 @@ const EvmTransactionHistory: React.FC = () => {
     ]
   );
 
-  // 12-second TTL auto-refresh controller with screen active and tab visibility detection
+  // Initial / stale fetch when screen mounts or refresh dependencies change
   useEffect(() => {
+    if (document.visibilityState !== 'visible') return;
+    const elapsed = Date.now() - globalLastFetchTime;
+    if (elapsed >= REFRESH_TTL_MS || globalLastFetchTime === 0) {
+      performRefresh(false);
+    }
+  }, [performRefresh]);
+
+  // Poll with setInterval ONLY while there are pending transactions; stop as soon as all settle
+  useEffect(() => {
+    if (!hasPending) return;
+
     let initialTimeout: ReturnType<typeof setTimeout> | null = null;
     let intervalTimer: ReturnType<typeof setInterval> | null = null;
+
+    const clearTimers = () => {
+      if (intervalTimer) {
+        clearInterval(intervalTimer);
+        intervalTimer = null;
+      }
+      if (initialTimeout) {
+        clearTimeout(initialTimeout);
+        initialTimeout = null;
+      }
+    };
 
     const startPolling = () => {
       if (intervalTimer) clearInterval(intervalTimer);
@@ -512,13 +535,15 @@ const EvmTransactionHistory: React.FC = () => {
       }, REFRESH_TTL_MS);
     };
 
-    if (document.visibilityState === 'visible') {
+    const schedulePolling = () => {
+      if (document.visibilityState !== 'visible') return;
       const elapsed = Date.now() - globalLastFetchTime;
       if (elapsed >= REFRESH_TTL_MS || globalLastFetchTime === 0) {
-        performRefresh(false);
+        performRefresh(true);
         startPolling();
       } else {
         const remaining = REFRESH_TTL_MS - elapsed;
+        if (initialTimeout) clearTimeout(initialTimeout);
         initialTimeout = setTimeout(() => {
           if (document.visibilityState === 'visible') {
             performRefresh(true);
@@ -526,44 +551,25 @@ const EvmTransactionHistory: React.FC = () => {
           }
         }, remaining);
       }
-    }
+    };
+
+    schedulePolling();
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        if (intervalTimer) {
-          clearInterval(intervalTimer);
-          intervalTimer = null;
-        }
-        if (initialTimeout) {
-          clearTimeout(initialTimeout);
-          initialTimeout = null;
-        }
+        clearTimers();
       } else if (document.visibilityState === 'visible') {
-        const elapsed = Date.now() - globalLastFetchTime;
-        if (elapsed >= REFRESH_TTL_MS) {
-          performRefresh(true);
-          startPolling();
-        } else {
-          const remaining = REFRESH_TTL_MS - elapsed;
-          if (initialTimeout) clearTimeout(initialTimeout);
-          initialTimeout = setTimeout(() => {
-            if (document.visibilityState === 'visible') {
-              performRefresh(true);
-              startPolling();
-            }
-          }, remaining);
-        }
+        schedulePolling();
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      if (intervalTimer) clearInterval(intervalTimer);
-      if (initialTimeout) clearTimeout(initialTimeout);
+      clearTimers();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [performRefresh]);
+  }, [hasPending, performRefresh]);
 
   const clearTxHashFromUrl = () => {
     setSearchParams(
@@ -869,11 +875,11 @@ const EvmTransactionHistory: React.FC = () => {
 
   if (!hasEvm && !hasStellar) {
     return (
-      <PageLayout title="Transactions" maxWidth="7xl">
+      <PageLayout title={t('transactions.title')} maxWidth="7xl">
         <EmptyState
           icon={<Clock size={32} />}
-          title="No Wallet Connected"
-          description="Please connect a wallet (EVM or Stellar) to view your transaction history."
+          title={t('transactions.noWalletTitle')}
+          description={t('transactions.noWalletDesc')}
         />
       </PageLayout>
     );
@@ -887,7 +893,7 @@ const EvmTransactionHistory: React.FC = () => {
             onClick={() => switchView('recent')}
             className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 ${selectedView === 'recent' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'}`}
           >
-            Recent
+            {t('transactions.recent')}
             {hasPending && <span className="w-2 h-2 bg-yellow-500 rounded-full animate-pulse" />}
           </button>
           {availableChains.map(chain => (
@@ -929,7 +935,7 @@ const EvmTransactionHistory: React.FC = () => {
       return (
         <div className="flex flex-col items-center justify-center py-20">
           <Loader2 className="w-8 h-8 animate-spin text-brand-primary mb-4" />
-          <p className="text-sm text-muted animate-pulse">Loading recent transactions...</p>
+          <p className="text-sm text-muted animate-pulse">{t('transactions.loadingRecent')}</p>
         </div>
       );
     }
@@ -939,12 +945,14 @@ const EvmTransactionHistory: React.FC = () => {
         <EmptyState
           icon={<Clock size={32} />}
           title={
-            !hasEvm && !hasStellar ? 'Connect Wallet to View History' : 'No Recent Transactions'
+            !hasEvm && !hasStellar
+              ? t('transactions.connectHistoryTitle')
+              : t('transactions.noRecentTitle')
           }
           description={
             !hasEvm && !hasStellar
-              ? 'Connect your wallet to track swaps, transfers, and bridge transactions.'
-              : 'Your recent transactions will appear here after you make a swap, send, or bridge.'
+              ? t('transactions.connectHistoryDesc')
+              : t('transactions.noRecentDesc')
           }
           actionButton={
             !hasEvm && !hasStellar ? (
@@ -952,7 +960,7 @@ const EvmTransactionHistory: React.FC = () => {
                 onClick={openModal}
                 className="btn btn-primary px-5 py-2.5 rounded-xl font-semibold text-sm shadow-md"
               >
-                Connect Wallet
+                {t('wallet.connectWallet')}
               </button>
             ) : null
           }
@@ -966,7 +974,24 @@ const EvmTransactionHistory: React.FC = () => {
       const isSelected = selectedLocalTx?.hash === tx.hash;
       const isPending = tx.status === 'pending';
       const isFailed = tx.status === 'failed';
-      const statusStyle = STATUS_STYLES[tx.status];
+      const rawStatusLower = ((tx as any).rawStatus || '').toLowerCase();
+      const statusStyleKey: LocalTransactionWithStatus['status'] | 'expired' =
+        rawStatusLower === 'expired' || rawStatusLower === 'refunded' ? 'expired' : tx.status;
+      const isExpiredCard = statusStyleKey === 'expired';
+      const isTrueFailed = isFailed && !isExpiredCard;
+      const statusStyle = STATUS_STYLES[statusStyleKey];
+
+      const statusLabelMap: Record<string, string> = {
+        pending: t('transactions.statusPending'),
+        success: t('transactions.statusSuccess'),
+        failed: t('transactions.statusFailed'),
+        expired: t('transactions.statusExpired'),
+        executed: t('transactions.statusExecuted'),
+        completed: t('transactions.statusCompleted'),
+        cancelled: t('transactions.statusCancelled'),
+        refunded: t('transactions.statusRefunded'),
+      };
+      const statusLabel = statusLabelMap[rawStatusLower] || statusLabelMap[tx.status] || tx.status;
 
       const txProvider = ((tx as any).provider || '').toUpperCase();
       const isFusion = txProvider === 'ONEINCH_FUSION' || txProvider === 'ONEINCH_FUSION_PLUS';
@@ -1085,9 +1110,11 @@ const EvmTransactionHistory: React.FC = () => {
                 ? 'bg-secondary border border-color shadow-sm'
                 : isPending
                   ? 'bg-primary border border-yellow-500/20 hover:border-yellow-500/40 shadow-sm shadow-yellow-500/5'
-                  : isFailed
-                    ? 'bg-primary border border-red-500/25 hover:border-red-500/45 shadow-sm shadow-red-500/5 bg-red-500/[0.01]'
-                    : 'bg-primary border border-transparent hover:border-color'
+                  : isExpiredCard
+                    ? 'bg-primary border border-amber-500/20 hover:border-amber-500/40'
+                    : isTrueFailed
+                      ? 'bg-primary border border-rose-500/25 hover:border-rose-500/45 shadow-sm shadow-rose-500/5 bg-rose-500/[0.01]'
+                      : 'bg-primary border border-transparent hover:border-color'
             }`}
           >
             <div className="flex items-center gap-2.5">
@@ -1155,9 +1182,9 @@ const EvmTransactionHistory: React.FC = () => {
                     {cleanLabel}
                   </span>
                   <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 capitalize tracking-wide ${statusStyle}`}
+                    className={`inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 tracking-wide ${statusStyle}`}
                   >
-                    {tx.status}
+                    {statusLabel}
                   </span>
                   {isPending && (
                     <Loader2 size={9} className="animate-spin text-yellow-500 shrink-0" />
@@ -1174,7 +1201,7 @@ const EvmTransactionHistory: React.FC = () => {
                   <div className="flex items-start gap-2">
                     <div className="flex flex-col min-w-0">
                       <span className="text-[8px] text-muted uppercase tracking-wider font-semibold leading-none mb-0.5">
-                        From
+                        {t('transactions.from')}
                       </span>
                       <span className="text-[9px] font-bold text-primary truncate leading-tight">
                         {fromAssetSymbol || '—'}
@@ -1188,7 +1215,7 @@ const EvmTransactionHistory: React.FC = () => {
 
                     <div className="flex flex-col min-w-0">
                       <span className="text-[8px] text-muted uppercase tracking-wider font-semibold leading-none mb-0.5">
-                        To
+                        {t('transactions.to')}
                       </span>
                       <span className="text-[9px] font-bold text-primary truncate leading-tight">
                         {toAssetSymbol || '—'}
@@ -1250,7 +1277,13 @@ const EvmTransactionHistory: React.FC = () => {
                       href={
                         isNearIntent
                           ? `https://explorer.near-intents.org/transactions/${tx.hash}`
-                          : getExplorerUrl(tx.chainId, 'tx', tx.hash)
+                          : getExplorerUrl(
+                              isStellarChainId(tx.chainId) && tx.network === 'testnet'
+                                ? 'TESTNET'
+                                : tx.chainId,
+                              'tx',
+                              tx.hash
+                            )
                       }
                       target="_blank"
                       rel="noopener noreferrer"
@@ -1278,10 +1311,12 @@ const EvmTransactionHistory: React.FC = () => {
           <div className="flex items-center gap-3">
             <p className="text-xs text-muted">
               {isAutoRefreshing
-                ? 'Refreshing transactions...'
+                ? t('transactions.refreshing')
                 : hasPending
-                  ? 'Auto-refreshing pending transactions (12s)...'
-                  : `${showPendingOnly ? pendingTransactions.length : combinedRecent.length} transaction(s)`}
+                  ? t('transactions.autoRefreshing')
+                  : t('transactions.count', {
+                      count: showPendingOnly ? pendingTransactions.length : combinedRecent.length,
+                    })}
             </p>
             {hasPending && (
               <div className="flex bg-tertiary rounded-lg p-0.5 gap-0.5 border border-color">
@@ -1293,7 +1328,7 @@ const EvmTransactionHistory: React.FC = () => {
                       : 'text-muted hover:text-primary'
                   }`}
                 >
-                  All
+                  {t('transactions.all')}
                 </button>
                 <button
                   onClick={() => setShowPendingOnly(true)}
@@ -1431,8 +1466,8 @@ const EvmTransactionHistory: React.FC = () => {
         <div className="flex items-center justify-between">
           <p className="text-xs text-muted">
             {isAutoRefreshing
-              ? 'Refreshing transactions...'
-              : `${historyData.length} transaction(s)`}
+              ? t('transactions.refreshing')
+              : t('transactions.count', { count: historyData.length })}
           </p>
           <button
             onClick={() => performRefresh(false)}
@@ -1602,7 +1637,7 @@ const EvmTransactionHistory: React.FC = () => {
 
   return (
     <PageLayout
-      title="Transactions"
+      title={t('transactions.title')}
       headerActions={HeaderActions}
       maxWidth="7xl"
       isBeta

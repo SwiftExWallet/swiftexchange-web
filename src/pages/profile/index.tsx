@@ -31,8 +31,6 @@ const Profile: React.FC = () => {
   const { network } = useWalletNetwork();
   const session = useWalletStore(state => state.session);
 
-  console.log(session, '================');
-
   const devicePayload = session?.peer?.metadata?.userDevice;
   const isSwiftExUser = isValidDevicePayload(devicePayload);
 

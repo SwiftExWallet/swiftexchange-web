@@ -1,5 +1,6 @@
 import { AlertCircle, ChevronRight, Copy, Info, Loader2, RefreshCw, Wallet } from 'lucide-react';
 import React, { useCallback, useMemo, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import BigNumber from 'bignumber.js';
 
@@ -278,6 +279,7 @@ const TransactionStatus = React.memo<TransactionStatusProps>(function Transactio
 
 const SendAssets: React.FC<SendCryptoProps> = ({ onBack }) => {
   const { openAssetSelector } = useAssetSelectorModal();
+  const { t } = useTranslation('trading');
   const recipientRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
 
@@ -436,7 +438,7 @@ const SendAssets: React.FC<SendCryptoProps> = ({ onBack }) => {
 
         <div className="space-y-2">
           <label className="block text-[11px] font-extrabold text-text-muted uppercase tracking-wider px-1">
-            Select Asset & Network
+            {t('send.selectAssetNetwork')}
           </label>
           <button
             onClick={() => openAssetSelector('SEND')}
@@ -464,7 +466,7 @@ const SendAssets: React.FC<SendCryptoProps> = ({ onBack }) => {
                 </div>
                 <div>
                   <div className="font-black text-lg text-text-primary leading-none mb-1">
-                    {currentAsset?.symbol || 'Select Asset'}
+                    {currentAsset?.symbol || t('send.selectAsset')}
                   </div>
                   <div className="text-[10px] text-brand-primary font-black uppercase tracking-widest bg-brand-primary/10 border border-brand-primary/20 px-2 py-0.5 rounded-lg inline-block">
                     {currentAsset?.network || 'All'}
@@ -486,7 +488,7 @@ const SendAssets: React.FC<SendCryptoProps> = ({ onBack }) => {
                 htmlFor="recipientAddress"
                 className="block text-[10px] font-extrabold text-text-muted uppercase tracking-wider mb-2"
               >
-                Recipient Address
+                {t('send.recipientAddress')}
               </label>
               <div className="bg-bg-secondary/70 rounded-xl px-3 h-14 flex items-center border border-divider/20 focus-within:border-brand-primary/40 transition-colors">
                 <input
@@ -498,8 +500,8 @@ const SendAssets: React.FC<SendCryptoProps> = ({ onBack }) => {
                   }`}
                   placeholder={
                     currentAsset?.type === 'stellar'
-                      ? 'Stellar Address (G...)'
-                      : 'EVM Address (0x...)'
+                      ? t('send.stellarPlaceholder')
+                      : t('send.evmPlaceholder')
                   }
                   value={recipientAddress}
                   onChange={handleRecipientChange}
@@ -516,14 +518,14 @@ const SendAssets: React.FC<SendCryptoProps> = ({ onBack }) => {
                   htmlFor="amount"
                   className="text-[10px] font-extrabold text-text-muted uppercase tracking-wider"
                 >
-                  Amount
+                  {t('send.amount')}
                 </label>
                 <button
                   type="button"
                   onClick={handleMaxClick}
                   className="text-[10px] font-black text-brand-primary uppercase hover:opacity-75 transition-opacity px-2 py-0.5 rounded-md bg-brand-primary/10 border border-brand-primary/20"
                 >
-                  Use Max
+                  {t('send.useMax')}
                 </button>
               </div>
               <div className="bg-bg-secondary/70 rounded-xl px-3 h-14 flex items-center border border-divider/20 focus-within:border-brand-primary/40 transition-colors">
@@ -556,14 +558,17 @@ const SendAssets: React.FC<SendCryptoProps> = ({ onBack }) => {
                 htmlFor="memo"
                 className="block text-[10px] font-extrabold text-text-muted uppercase tracking-wider mb-2"
               >
-                Memo <span className="text-[8px] font-normal lowercase opacity-70">(Optional)</span>
+                {t('send.memo')}{' '}
+                <span className="text-[8px] font-normal lowercase opacity-70">
+                  {t('send.optional')}
+                </span>
               </label>
               <div className="bg-bg-secondary/70 rounded-xl px-3 h-14 flex items-center border border-divider/20 focus-within:border-brand-primary/40 transition-colors">
                 <input
                   type="text"
                   id="memo"
                   className="w-full bg-transparent border-none focus:ring-0 outline-none text-xs font-medium text-text-primary placeholder:text-text-muted"
-                  placeholder="Tag for exchanges"
+                  placeholder={t('send.memoPlaceholder')}
                   value={memo}
                   onChange={handleMemoChange}
                 />
@@ -576,7 +581,7 @@ const SendAssets: React.FC<SendCryptoProps> = ({ onBack }) => {
           <div className="bg-bg-tertiary/90 rounded-2xl p-4 border border-divider/40 backdrop-blur-xl shadow-lg">
             <div className="space-y-3">
               <div className="flex justify-between items-center text-xs">
-                <span className="text-text-secondary font-medium">Estimated Fee</span>
+                <span className="text-text-secondary font-medium">{t('send.estimatedFee')}</span>
                 <div className="flex items-center gap-1.5 font-bold text-text-primary">
                   {isEstimatingFees ? (
                     <Loader2 size={10} className="animate-spin opacity-50 text-brand-primary" />
@@ -587,7 +592,7 @@ const SendAssets: React.FC<SendCryptoProps> = ({ onBack }) => {
               </div>
               <div className="h-px bg-divider/15" />
               <div className="flex justify-between items-center">
-                <span className="text-sm font-bold text-text-primary">Total to Send</span>
+                <span className="text-sm font-bold text-text-primary">{t('send.totalToSend')}</span>
                 <span className="text-lg font-black text-brand-primary tracking-tight">
                   {formatAmount(totalAmount, currentAsset.decimals)} {currentAsset.symbol}
                 </span>
@@ -607,9 +612,9 @@ const SendAssets: React.FC<SendCryptoProps> = ({ onBack }) => {
           requiredWallets={[currentAsset?.type === 'stellar' ? WalletType.STELLAR : WalletType.EVM]}
         >
           <TransactionButton
-            label={!senderAddress ? 'Connect Wallet' : buttonLabel}
+            label={!senderAddress ? t('wallet.connectWallet') : buttonLabel}
             loadingLabel={
-              isFetchingRecipientTrust ? 'Checking Recipient...' : 'Calculating Fees...'
+              isFetchingRecipientTrust ? t('send.checkingRecipient') : t('send.calculatingFees')
             }
             isLoading={isEstimatingFees || isFetchingRecipientTrust}
             isDisabled={senderAddress ? !isFormValid && !needsTrustline : false}
@@ -650,8 +655,8 @@ const SendAssets: React.FC<SendCryptoProps> = ({ onBack }) => {
 
   return (
     <PageLayout
-      title="Send Assets"
-      subtitle="Fast & secure global transfers"
+      title={t('send.title')}
+      subtitle={t('send.subtitle')}
       onBack={transactionState.step === 'form' ? onBack : handleBackToForm}
       maxWidth="lg"
       hasFooter={false}

@@ -27,7 +27,13 @@ export const useThemeStore = create<ThemeState>()(
     }),
     {
       name: 'theme-storage',
+      version: 1,
       storage: createJSONStorage(() => localStorage),
+      partialize: state => ({ theme: state.theme }),
+      migrate: persisted =>
+        persisted && typeof persisted === 'object'
+          ? (persisted as { theme: ThemeType })
+          : { theme: 'dark' as ThemeType },
       onRehydrateStorage: () => state => {
         if (state?.theme) {
           document.documentElement.classList.remove('light', 'dark', 'navy');

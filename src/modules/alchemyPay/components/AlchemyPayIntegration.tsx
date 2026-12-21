@@ -1,11 +1,13 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import PageLayout from '../../../components/layout/PageLayout';
 import AlchemyCryptoBuy from './AlchemyCryptoBuy';
 import AlchemyCryptoSell from './AlchemyCryptoSell';
 
 const AlchemyPayIntegration = () => {
-  const [activeTab, setActiveTab] = useState('buy');
+  const { t } = useTranslation('trading');
+  const [activeTab, setActiveTab] = useState<'buy' | 'sell'>('buy');
   const [isTransactionActive, setIsTransactionActive] = useState(false);
 
   const onClose = () => {
@@ -16,28 +18,28 @@ const AlchemyPayIntegration = () => {
   const footerContent = (
     <div className="text-center text-muted">
       <p className="text-sm">
-        Powered by Alchemy Pay |{' '}
+        {t('fiat.poweredBy')} |{' '}
         <a
           href="https://alchemypay.org"
           target="_blank"
           rel="noopener noreferrer"
           className="text-brand hover:text-brand-hover transition-colors"
         >
-          Learn More
+          {t('fiat.learnMore')}
         </a>
       </p>
     </div>
   );
 
-  const tabs = [
-    { id: 'buy', label: 'Buy Crypto', icon: '↙' },
-    { id: 'sell', label: 'Sell Crypto', icon: '↗' },
+  const tabs: { id: 'buy' | 'sell'; label: string; icon: string }[] = [
+    { id: 'buy', label: t('fiat.buyCrypto'), icon: '↙' },
+    { id: 'sell', label: t('fiat.sellCrypto'), icon: '↗' },
   ];
 
   return (
     <PageLayout
-      title="Buy & Sell Crypto"
-      subtitle="Securely buy and sell crypto"
+      title={t('fiat.title')}
+      subtitle={t('fiat.subtitle')}
       onBack={isTransactionActive ? undefined : onClose}
       showBackButton={!onClose && !isTransactionActive}
       maxWidth="lg"
@@ -78,7 +80,7 @@ const AlchemyPayIntegration = () => {
           {isTransactionActive && (
             <div className="absolute top-4 right-4 z-10 flex items-center gap-2 px-3 py-1.5 bg-brand-primary/10 text-brand-primary rounded-full text-xs font-bold animate-pulse">
               <div className="w-2 h-2 rounded-full bg-brand-primary" />
-              Transaction in Progress
+              {t('fiat.transactionInProgress')}
             </div>
           )}
           <div className={activeTab === 'buy' ? 'block' : 'hidden'}>

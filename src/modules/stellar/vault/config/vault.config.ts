@@ -9,6 +9,7 @@ export interface VaultAssetConfig {
   contractId: string;
   issuer?: string;
   iconUrl?: string;
+  coingeckoId?: string;
   oraclePriceUsd: number;
 }
 
@@ -61,59 +62,29 @@ export const TESTNET_VAULT_CONFIG: NetworkVaultEnvironment = {
       name: 'SwiftEx USDC Vault',
       symbol: 'swUSDC',
       description:
-        'Curated single-asset vault deployed via DeFindex factory with fixed strategy allocation into Blend Protocol.',
-      poolLabel: 'Fixed Allocation',
-      vaultAddress: 'CC2CCCTTCEUSM3S7EHLTSHKREISPVJWJAWXW7KRCSMC3FH23KEP5CHI4',
-      strategyAddress: 'CC6HQEGLZAQA6DOPGG2YZECYYYZGAMZJJTG7XBCYI5AXEKINRKAKLEVD',
-      strategyName: 'Curated Blend Strategy',
+        'Upgradable single-asset vault deployed via DeFindex factory with Blend Protocol yield strategy.',
+      poolLabel: 'Upgradable Blend Strategy',
+      vaultAddress: 'CBTKWXDJFXTJBWZRCOWODBR2Y7FPK5A6LX6TI5USVOJCIR6QXUABGDPS',
+      strategyAddress: 'CALLOM5I7XLQPPOPQMYAHUWW4N7O3JKT42KQ4ASEEVBXDJQNJOALFSUY',
+      strategyName: 'Blend Testnet USDC Strategy',
       underlyingProtocol: 'Blend Protocol',
-      targetApyPercent: 8.75,
-      isUpgradable: false,
-      expectedApyBps: 875,
+      targetApyPercent: 0,
+      isUpgradable: true,
+      expectedApyBps: 0,
       underlyingAsset: {
         code: 'USDC',
         symbol: 'USDC',
-        name: 'USD Coin',
+        name: 'Blend Testnet USD Coin',
         decimals: 7,
-        contractId: 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA',
-        issuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+        contractId: 'CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU',
+        issuer: 'GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56',
         oraclePriceUsd: 1.0,
       },
       roles: {
         vaultManager: 'GBGTSXNXED7NYEDCHVQZ7FF3J2QHPYFI3DA5UOZIFIHBQ444RA6NOTPY',
-        rebalanceManager: 'GBGTSXNXED7NYEDCHVQZ7FF3J2QHPYFI3DA5UOZIFIHBQ444RA6NOTPY',
-        emergencyManager: 'GBGTSXNXED7NYEDCHVQZ7FF3J2QHPYFI3DA5UOZIFIHBQ444RA6NOTPY',
-        feeReceiver: 'GBGTSXNXED7NYEDCHVQZ7FF3J2QHPYFI3DA5UOZIFIHBQ444RA6NOTPY',
-      },
-    },
-    {
-      id: 'swiftex-eurc-vault',
-      name: 'SwiftEx EURC Vault',
-      symbol: 'swEURC',
-      description:
-        'Curated single-asset vault deployed via DeFindex factory with fixed strategy allocation into Blend Protocol.',
-      poolLabel: 'Fixed Allocation',
-      vaultAddress: 'CDA5DNXIPKEIKCIO2ELJ64KAOLYXKDBU6KHFGHMNWGFLCNMX2MBABXJZ',
-      strategyAddress: 'CDVQ6PS2G33N2I5TFQWECFS4LOBAPOS37NXSTTKGI2YXSATYMOC3JPXS',
-      strategyName: 'Euro Money Market Yield Strategy',
-      underlyingProtocol: 'Blend Protocol',
-      targetApyPercent: 5.2,
-      isUpgradable: false,
-      expectedApyBps: 520,
-      underlyingAsset: {
-        code: 'EURC',
-        symbol: 'EURC',
-        name: 'Euro Coin',
-        decimals: 7,
-        contractId: 'CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ',
-        issuer: 'GB3Q6QDZYTHWT7E5PVS3W7FUT5GVAFC5KSZFFLPU25GO7VTC3NM2ZTVO',
-        oraclePriceUsd: 1.08,
-      },
-      roles: {
-        vaultManager: 'GBGTSXNXED7NYEDCHVQZ7FF3J2QHPYFI3DA5UOZIFIHBQ444RA6NOTPY',
-        rebalanceManager: 'GBGTSXNXED7NYEDCHVQZ7FF3J2QHPYFI3DA5UOZIFIHBQ444RA6NOTPY',
-        emergencyManager: 'GBGTSXNXED7NYEDCHVQZ7FF3J2QHPYFI3DA5UOZIFIHBQ444RA6NOTPY',
-        feeReceiver: 'GBGTSXNXED7NYEDCHVQZ7FF3J2QHPYFI3DA5UOZIFIHBQ444RA6NOTPY',
+        rebalanceManager: 'GC5NTTVH3VTWLYIE2OX4WK7KKDGWQHZFWYJVOQTMBSNVFOKID7XXDQ75',
+        emergencyManager: 'GBWSVCCTWXP2Y6FT22HQL37GTJJLKZQGW2ZMNUTTF2QGHJ7XHTS34YXD',
+        feeReceiver: 'GA75EEBNJHRGABDM2FDVDMXAPXWULBHTHX7Q7LVWTFHVLAKWC4YOKOPY',
       },
     },
   ],
@@ -125,26 +96,27 @@ export const MAINNET_VAULT_CONFIG: NetworkVaultEnvironment = {
   rpcUrl:
     (typeof import.meta !== 'undefined' &&
       (import.meta as any).env?.VITE_SOROBAN_MAINNET_RPC_URL) ||
-    'https://soroban-rpc.mainnet.stellar.org',
+    'https://mainnet.sorobanrpc.com',
   horizonUrl:
     (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_HORIZON_MAINNET_URL) ||
     'https://horizon.stellar.org',
   explorerBaseUrl: 'https://stellar.expert/explorer/public',
-  factoryAddress: 'CA2A544F3C46L76U3G4I6636R5775P34Y775O3QG4N5P7A7E4F2T5A55',
+  factoryAddress: 'CDKFHFJIET3A73A2YN4KV7NSV32S6YGQMUFH3DNJXLBWL4SKEGVRNFKI',
   vaults: [
     {
       id: 'swiftex-usdc-mainnet',
-      name: 'SwiftEx USDC Prime Vault',
-      symbol: 'swUSDC',
-      description: 'Production yield-optimized vault deployed into audited Stellar money markets.',
-      poolLabel: 'Fixed Allocation',
-      vaultAddress: 'CA2A544F3C46L76U3G4I6636R5775P34Y775O3QG4N5P7A7E4F2T5A55',
-      strategyAddress: 'CB3B544F3C46L76U3G4I6636R5775P34Y775O3QG4N5P7A7E4F2T5B66',
-      strategyName: 'Curated Blend Strategy',
+      name: 'SwiftEx USDC Vault',
+      symbol: 'sxUSDC',
+      description:
+        'Upgradable single-asset vault deployed via DeFindex factory with Blend Protocol yield strategy.',
+      poolLabel: 'Upgradable Blend Strategy',
+      vaultAddress: 'CAU2JVUBWMQJIZGN3RJH5J7MYXDYMZXUHSBMGSUX776M363DASKEKTYF',
+      strategyAddress: 'CDB2WMKQQNVZMEBY7Q7GZ5C7E7IAFSNMZ7GGVD6WKTCEWK7XOIAVZSAP',
+      strategyName: 'Blend Mainnet USDC Strategy',
       underlyingProtocol: 'Blend Protocol',
-      targetApyPercent: 6.36,
-      isUpgradable: false,
-      expectedApyBps: 636,
+      targetApyPercent: 0,
+      isUpgradable: true,
+      expectedApyBps: 0,
       underlyingAsset: {
         code: 'USDC',
         symbol: 'USDC',
@@ -155,10 +127,42 @@ export const MAINNET_VAULT_CONFIG: NetworkVaultEnvironment = {
         oraclePriceUsd: 1.0,
       },
       roles: {
-        vaultManager: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
-        rebalanceManager: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
-        emergencyManager: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
-        feeReceiver: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+        vaultManager: 'GDN5C6BOV6IZWH6LIPHSHYGK2DNI7K77OPN5KHOTKCWRVL2EJOMSXVT4',
+        rebalanceManager: 'GCYUQDAMSCAROATHWWSGGLRD6AKFVGCNMETQ5WJDTFKQ57HGIPW6CDBJ',
+        emergencyManager: 'GCT23BQLGWA77CKEDKDGAMHP2X3YVRUF2IWTLKFJG4ULGJQOOM6KZITW',
+        feeReceiver: 'GCKTFMGOC5MFGSNSY3GKOOV3IGB7HRRWIQWFKVXMVSYY3ATEBSUH5VBS',
+      },
+    },
+    {
+      id: 'swiftex-eurc-mainnet',
+      name: 'SwiftEx EURC Vault',
+      symbol: 'sxEURC',
+      description:
+        'Upgradable single-asset EURC vault deployed via DeFindex factory with Blend Protocol yield strategy.',
+      poolLabel: 'Upgradable Blend Strategy',
+      vaultAddress: 'CCP6XFPDALTD7KARBN3RQLT4776SSN4VKI4AOI52DCT4RNJKEA3NXQH7',
+      strategyAddress: 'CC5CE6MWISDXT3MLNQ7R3FVILFVFEIH3COWGH45GJKL6BD2ZHF7F7JVI',
+      strategyName: 'Blend Mainnet EURC Strategy',
+      underlyingProtocol: 'Blend Protocol',
+      targetApyPercent: 0,
+      isUpgradable: true,
+      expectedApyBps: 0,
+      underlyingAsset: {
+        code: 'EURC',
+        symbol: 'EURC',
+        name: 'Euro Coin',
+        decimals: 7,
+        contractId: 'CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV',
+        issuer: 'GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2',
+        iconUrl: 'https://coin-images.coingecko.com/coins/images/26045/large/EURC.png?1769615705',
+        coingeckoId: 'euro-coin',
+        oraclePriceUsd: 1.08,
+      },
+      roles: {
+        vaultManager: 'GDN5C6BOV6IZWH6LIPHSHYGK2DNI7K77OPN5KHOTKCWRVL2EJOMSXVT4',
+        rebalanceManager: 'GCYUQDAMSCAROATHWWSGGLRD6AKFVGCNMETQ5WJDTFKQ57HGIPW6CDBJ',
+        emergencyManager: 'GCT23BQLGWA77CKEDKDGAMHP2X3YVRUF2IWTLKFJG4ULGJQOOM6KZITW',
+        feeReceiver: 'GCKTFMGOC5MFGSNSY3GKOOV3IGB7HRRWIQWFKVXMVSYY3ATEBSUH5VBS',
       },
     },
   ],
@@ -171,23 +175,20 @@ export const getVaultEnvironment = (network: NetworkType = 'testnet'): NetworkVa
   return network === 'mainnet' ? MAINNET_VAULT_CONFIG : TESTNET_VAULT_CONFIG;
 };
 
-export const getExplorerContractUrl = (
-  address: string,
+const buildExplorerUrl = (
+  kind: 'contract' | 'tx' | 'account',
+  identifier: string,
   network: NetworkType = 'testnet'
 ): string => {
   const env = getVaultEnvironment(network);
-  return `${env.explorerBaseUrl}/contract/${address}`;
+  return `${env.explorerBaseUrl}/${kind}/${identifier}`;
 };
 
-export const getExplorerTxUrl = (txHash: string, network: NetworkType = 'testnet'): string => {
-  const env = getVaultEnvironment(network);
-  return `${env.explorerBaseUrl}/tx/${txHash}`;
-};
+export const getExplorerContractUrl = (address: string, network: NetworkType = 'testnet'): string =>
+  buildExplorerUrl('contract', address, network);
 
-export const getExplorerAccountUrl = (
-  address: string,
-  network: NetworkType = 'testnet'
-): string => {
-  const env = getVaultEnvironment(network);
-  return `${env.explorerBaseUrl}/account/${address}`;
-};
+export const getExplorerTxUrl = (txHash: string, network: NetworkType = 'testnet'): string =>
+  buildExplorerUrl('tx', txHash, network);
+
+export const getExplorerAccountUrl = (address: string, network: NetworkType = 'testnet'): string =>
+  buildExplorerUrl('account', address, network);

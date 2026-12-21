@@ -397,6 +397,34 @@ export function discoverStellarExtensions(): DiscoveredExtension[] {
 
 const pendingProviderInits = new Map<string, Promise<any>>();
 
+/**
+ * Clear a cached pending-init promise so the next getOrCreateProvider creates a fresh instance.
+ */
+export function clearPendingProviderInit(key: string): void {
+  pendingProviderInits.delete(key);
+}
+
+/**
+ * Tear down a WalletConnect/Reown provider's listeners and underlying relayer transport
+ * so stale WebSocket frames cannot interfere with a fresh provider on reconnect.
+ */
+export async function destroyProvider(provider: any): Promise<void> {
+  if (!provider) return;
+  try {
+    provider.removeAllListeners?.();
+  } catch {
+    // ignore
+  }
+  try {
+    const relayer = provider.client?.core?.relayer;
+    if (relayer && typeof relayer.transportClose === 'function') {
+      await relayer.transportClose();
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export async function getOrCreateProvider(ctx: WalletServiceContext, key: string): Promise<any> {
   const existing = ctx.providers.get(key);
   if (existing && (existing as any).__providerKey === key) {

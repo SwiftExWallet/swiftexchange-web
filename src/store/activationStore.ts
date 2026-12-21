@@ -62,6 +62,12 @@ export const useActivationStore = create<ActivationStore>()(
     }),
     {
       name: 'stellar-activation-storage',
+      version: 1,
+      partialize: state => ({ pendingActivation: state.pendingActivation }),
+      migrate: persisted =>
+        persisted && typeof persisted === 'object'
+          ? (persisted as { pendingActivation: PendingActivation | null })
+          : { pendingActivation: null },
     }
   )
 );

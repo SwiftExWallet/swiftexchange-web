@@ -1,4 +1,5 @@
 import React, { type ReactNode, useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useGeolocationStore } from '../../../store/geolocationStore';
 import { isLocationRestricted } from '../../../utils/geolocationUtils';
@@ -16,7 +17,14 @@ export const GeolocationGuard: React.FC<GeolocationGuardProps> = ({
   fallback,
   blocking = false,
 }) => {
-  const { location, isLoading, isError, fetchLocation } = useGeolocationStore();
+  const { location, isLoading, isError, fetchLocation } = useGeolocationStore(
+    useShallow(s => ({
+      location: s.location,
+      isLoading: s.isLoading,
+      isError: s.isError,
+      fetchLocation: s.fetchLocation,
+    }))
+  );
 
   useEffect(() => {
     fetchLocation();

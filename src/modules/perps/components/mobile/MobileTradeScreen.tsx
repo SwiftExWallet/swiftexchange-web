@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useShallow } from 'zustand/react/shallow';
 
 import BigNumber from 'bignumber.js';
 
@@ -139,20 +140,72 @@ export const MobileTradeScreen: React.FC<MobileTradeScreenProps> = ({
   onSwitchSide,
 }) => {
   const isLong = side === 'BUY';
-  const store = useOrderEntryStore();
+  const store = useOrderEntryStore(
+    useShallow(s => ({
+      activationPrice: s.activationPrice,
+      attachedSlEnabled: s.attachedSlEnabled,
+      attachedSlPrice: s.attachedSlPrice,
+      attachedSlTrigger: s.attachedSlTrigger,
+      attachedTpEnabled: s.attachedTpEnabled,
+      attachedTpPrice: s.attachedTpPrice,
+      attachedTpTrigger: s.attachedTpTrigger,
+      callbackRate: s.callbackRate,
+      chaseOffset: s.chaseOffset,
+      chasePriceMode: s.chasePriceMode,
+      isReduceOnly: s.isReduceOnly,
+      leverage: s.leverage,
+      leverageBySymbol: s.leverageBySymbol,
+      marginType: s.marginType,
+      marginTypeBySymbol: s.marginTypeBySymbol,
+      maxChaseDifferenceEnabled: s.maxChaseDifferenceEnabled,
+      maxChaseOffset: s.maxChaseOffset,
+      orderType: s.orderType,
+      price: s.price,
+      scaledDistribution: s.scaledDistribution,
+      scaledOrderCount: s.scaledOrderCount,
+      scaledPriceLower: s.scaledPriceLower,
+      scaledPriceUpper: s.scaledPriceUpper,
+      setActivationPrice: s.setActivationPrice,
+      setAttachedSlEnabled: s.setAttachedSlEnabled,
+      setAttachedSlPrice: s.setAttachedSlPrice,
+      setAttachedSlTrigger: s.setAttachedSlTrigger,
+      setAttachedTpEnabled: s.setAttachedTpEnabled,
+      setAttachedTpPrice: s.setAttachedTpPrice,
+      setAttachedTpTrigger: s.setAttachedTpTrigger,
+      setCallbackRate: s.setCallbackRate,
+      setChaseOffset: s.setChaseOffset,
+      setChasePriceMode: s.setChasePriceMode,
+      setOrderType: s.setOrderType,
+      setPrice: s.setPrice,
+      setScaledDistribution: s.setScaledDistribution,
+      setScaledOrderCount: s.setScaledOrderCount,
+      setScaledPriceLower: s.setScaledPriceLower,
+      setScaledPriceUpper: s.setScaledPriceUpper,
+      setSize: s.setSize,
+      setSizeAsset: s.setSizeAsset,
+      setStopPrice: s.setStopPrice,
+      side: s.side,
+      size: s.size,
+      sizeAsset: s.sizeAsset,
+      stopPrice: s.stopPrice,
+      syncForSymbol: s.syncForSymbol,
+      timeInForce: s.timeInForce,
+    }))
+  );
   const selectedSymbol = useMarketStore(state => state.selectedSymbol);
   const markets = useMarketStore(state => state.markets);
   const currentMarket = markets[selectedSymbol] || markets[selectedSymbol.replace('-', '')];
   const baseAsset = currentMarket?.baseAsset || selectedSymbol.split('-')[0] || 'BTC';
   const quoteAsset = currentMarket?.quoteAsset || selectedSymbol.split('-')[1] || 'USDT';
 
-  const assetCtxByMarket = useTickerStore(state => state.assetCtxByMarket);
   const cleanSym = selectedSymbol.replace('-', '');
-  const markPriceStr =
-    assetCtxByMarket[cleanSym]?.markPx ||
-    assetCtxByMarket[`${cleanSym}USDT`]?.markPx ||
-    assetCtxByMarket[selectedSymbol]?.markPx ||
-    '0';
+  const markPriceStr = useTickerStore(
+    state =>
+      state.assetCtxByMarket[cleanSym]?.markPx ||
+      state.assetCtxByMarket[`${cleanSym}USDT`]?.markPx ||
+      state.assetCtxByMarket[selectedSymbol]?.markPx ||
+      '0'
+  );
   const currentPrice = parseFloat(markPriceStr) || 0;
 
   const currentExchange = useExchangeManager(state => state.currentExchange);

@@ -67,7 +67,7 @@ export const useSendAsset = (onBack?: () => void) => {
   const { connectedWallets, getProvider } = useWalletConnect();
   const { sendTransaction } = useTransactionRouter();
   const currentNetwork = useWalletStore(state => state.network);
-  const { isLocked } = useGlobalTxStore();
+  const isLocked = useGlobalTxStore(s => s.isLocked);
   const storeAssets = usePortfolioStore(state => state.assets);
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();

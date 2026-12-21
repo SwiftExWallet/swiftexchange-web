@@ -40,64 +40,27 @@ class TransactionRouter {
     chainId: string | number,
     walletId: string
   ): void {
-    console.group(`[Router] registerSession - ${type}`);
-
     if (!provider || !address) {
-      console.error(`Invalid session data for ${type}`, { provider, address });
-      console.groupEnd();
+      console.error(`[Router] Invalid session data for ${type}`, { provider, address });
       return;
     }
 
     this.sessions.set(type, { provider, address, chainId, walletId });
-
-    console.log('Session registered:', {
-      type,
-      address,
-      chainId,
-      walletId,
-      providerType: typeof provider,
-      providerMethods: provider ? Object.keys(provider).slice(0, 5) : 'none',
-    });
-
-    console.log('Total active sessions:', this.sessions.size);
-    console.log('Session keys:', Array.from(this.sessions.keys()));
-    console.groupEnd();
   }
 
   unregisterSession(type: WalletType): void {
-    console.log(`[Router] Unregistering ${type} session`);
-    const deleted = this.sessions.delete(type);
-    console.log(
-      `${deleted ? 'deleted session' : 'not deleted'} Session ${deleted ? 'removed' : 'not found'}`
-    );
-    console.log('Remaining sessions:', Array.from(this.sessions.keys()));
+    this.sessions.delete(type);
   }
 
   getSession(type: WalletType): WalletSession | null {
-    const session = this.sessions.get(type) || null;
-    console.log(`[Router] getSession(${type}):`, session ? 'Found' : 'Not found');
-    if (session) {
-      console.log('Session details:', {
-        address: session.address,
-        chainId: session.chainId,
-        walletId: session.walletId,
-        hasProvider: !!session.provider,
-      });
-    }
-    return session;
+    return this.sessions.get(type) || null;
   }
 
   hasActiveSession(type: WalletType): boolean {
-    const exists = this.sessions.has(type);
-    console.log(`[Router] hasActiveSession(${type}): ${exists ? 'Yes' : 'No'}`);
-    return exists;
+    return this.sessions.has(type);
   }
 
   getAllSessions(): Map<WalletType, WalletSession> {
-    console.log('[Router] getAllSessions - Total:', this.sessions.size);
-    this.sessions.forEach((session, type) => {
-      console.log(`  - ${type}:`, session.address);
-    });
     return new Map(this.sessions);
   }
 
@@ -106,13 +69,10 @@ class TransactionRouter {
   }
 
   clearAllSessions(): void {
-    console.warn('[Router] Clearing ALL sessions');
     this.sessions.clear();
-    console.log('All sessions cleared');
   }
 
   async routeTransaction(request: TransactionRequest): Promise<TransactionResponse> {
-    console.group('[Router] routeTransaction START');
     const token = localStorage.getItem('device_token');
     if (token) {
       sendCustomNotification(token, {
@@ -122,92 +82,36 @@ class TransactionRouter {
         console.error(err);
       });
     }
-    console.log('Request details:', {
-      type: request.type,
-      network: request.network,
-      networkKey: request.networkKey,
-      from: request.from,
-      to: request.to,
-      amount: request.amount,
-      hasData: !!request.data,
-      memo: request.memo,
-    });
 
     const walletType = this.getWalletType(request.type);
-    console.log('Target wallet type:', walletType);
-
     const session = this.getSession(walletType);
 
     if (!session) {
-      console.error(`No active session for ${walletType}`);
-      console.log('Available sessions:', Array.from(this.sessions.keys()));
-      console.groupEnd();
       throw new Error(`Please connect your ${request.type.toUpperCase()} wallet first.`);
     }
 
-    console.log('Session found:', {
-      sessionAddress: session.address,
-      requestFrom: request.from,
-      addressMatch: session.address.toLowerCase() === request.from.toLowerCase(),
-      chainId: session.chainId,
-      walletId: session.walletId,
-    });
-
     if (!session.provider) {
-      console.error('Session provider is null/undefined');
-      console.groupEnd();
       throw new Error(`Provider not available for ${request.type.toUpperCase()} wallet.`);
     }
 
-    console.log('Provider check:', {
-      hasProvider: !!session.provider,
-      providerType: typeof session.provider,
-      hasRequest: typeof session.provider.request === 'function',
-      hasClient: !!session.provider.client,
-      hasSession: !!session.provider.session,
-      providerKeys: session.provider ? Object.keys(session.provider).slice(0, 10) : [],
-    });
-
     if (session.address.toLowerCase() !== request.from.toLowerCase()) {
-      console.error('Address mismatch:', {
-        sessionAddress: session.address,
-        requestFrom: request.from,
-      });
-      console.groupEnd();
       throw new Error('Connected wallet address does not match transaction sender.');
     }
 
-    console.log('Address verification passed');
-    console.log(`Routing to ${request.type} handler...`);
+    let result: TransactionResponse;
 
-    try {
-      let result: TransactionResponse;
-
-      switch (request.type) {
-        case 'evm':
-          result = await this.handleEVMTransaction(session, request);
-          break;
-        case 'stellar':
-          result = await this.handleStellarTransaction(session, request);
-          break;
-
-        default:
-          console.error('Unsupported transaction type:', request.type);
-          throw new Error(`Unsupported transaction type: ${request.type}`);
-      }
-
-      console.log('Transaction completed successfully:', result);
-      console.groupEnd();
-      return result;
-    } catch (error: any) {
-      console.error('Transaction failed:', {
-        error: error.message,
-        code: error.code,
-        stack: error.stack?.slice(0, 200),
-      });
-      console.groupEnd();
-      throw error;
+    switch (request.type) {
+      case 'evm':
+        result = await this.handleEVMTransaction(session, request);
+        break;
+      case 'stellar':
+        result = await this.handleStellarTransaction(session, request);
+        break;
+      default:
+        throw new Error(`Unsupported transaction type: ${request.type}`);
     }
+
+    return result;
   }
 
   private ensureProviderNamespaces(provider: any): void {
@@ -388,11 +292,8 @@ class TransactionRouter {
     session: WalletSession,
     request: TransactionRequest
   ): Promise<TransactionResponse> {
-    console.group('[Router] handleStellarTransaction');
-
     try {
       if (!request.data?.xdr) {
-        console.error('Missing XDR data');
         throw new Error('Stellar transaction requires XDR data');
       }
 
@@ -419,7 +320,8 @@ class TransactionRouter {
         request.data.network ||
         (['pubnet', 'mainnet', 'PUBLIC', 'publink'].includes(networkKeyStr) ? 'PUBNET' : 'TESTNET');
 
-      const { signAndSubmitTransaction } = await import('../../stellar/utils/transactionService');
+      const { normalizeStellarHash, signAndSubmitTransaction } =
+        await import('../../stellar/utils/transactionService');
 
       const result = await signAndSubmitTransaction({
         xdr: request.data.xdr,
@@ -429,22 +331,17 @@ class TransactionRouter {
         stellarAddress: session.address,
       });
 
-      if (!result.success || !result.hash) {
+      const normalizedHash = normalizeStellarHash(result.hash);
+      if (!result.success || !normalizedHash) {
         throw new Error(result.error || 'Stellar transaction failed');
       }
 
-      console.log('Stellar transaction successful!', result.hash);
-      console.groupEnd();
       return {
         status: 'success',
-        hash: result.hash,
+        hash: normalizedHash,
       };
     } catch (error: any) {
-      console.error('Stellar transaction failed:', {
-        message: error.message,
-        code: error.code,
-        fullError: error,
-      });
+      console.error('[Router] Stellar transaction failed:', error?.message || error);
 
       let errorMessage = error.message || 'Stellar transaction failed';
       if (error.response?.data?.extras?.result_codes?.transaction) {
@@ -464,7 +361,6 @@ class TransactionRouter {
           errorMessage = 'Stellar Error: tx_insufficient_balance';
       }
 
-      console.groupEnd();
       const enhancedError = new Error(errorMessage);
       (enhancedError as any).originalError = error;
       (enhancedError as any).code = error.code;
@@ -478,9 +374,7 @@ class TransactionRouter {
       stellar: WalletType.STELLAR,
     };
 
-    const walletType = mapping[type];
-    console.log(`[Router] Mapped ${type} → ${walletType}`);
-    return walletType;
+    return mapping[type];
   }
 }
 

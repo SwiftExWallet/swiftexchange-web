@@ -2,6 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getCurrentNetwork } from '../../../../../service/apiConfig';
 import {
+  CCTP_STELLAR_DOMAIN,
+  type CctpRecoveryState,
+  buildReceiveMessageTx,
+  buildStellarReceiveMessageXdr,
+  discoverUnclaimedCctpBurns,
+  getCctpDomainForEvmChain,
+  inspectCctpRecovery,
+  markCctpBurnClaimed,
+  requestIrisReattestation,
+  saveCctpBurnHistory,
+} from '../../../../../service/cctpRecoveryService';
+import {
   CCTP_SUPPORTED_EVM_CHAINS,
   type CctpBridgeDirection,
   type CctpBridgeQuote,
@@ -9,25 +21,25 @@ import {
   type CctpCreateBridgeRequest,
   type CctpEvmChainConfig,
   type CctpTransferStatus,
+  cancelCctpBridge,
   createCctpBridge,
   formatBridgeError,
   generateCctpIdempotencyKey,
   getCctpBridgeQuote,
   getCctpBridgeTransfer,
   getCctpChainConfig,
-  submitCctpApprovalTx,
-  submitCctpDestinationTx,
+  getEnabledCctpChains,
   submitCctpSourceTx,
+  submitCctpStellarSignature,
   validateEvmAddress,
   validateStellarAddress,
   validateUsdcAmount,
 } from '../../../../../service/evmToStellarCctpService';
 import { sendEVMTransaction } from '../../../../../utils/walletConnectUtils';
 import {
-  refreshStellarPreconditions,
   signAndSubmitTransaction,
+  signStellarTransactionOnly,
 } from '../../../../stellar/utils/transactionService';
-import { getStellarConfig } from '../../../../walletconnect/config/chains';
 import { parseRawChainId, switchOrAddChain } from '../../../utils/evmChainUtils';
 
 async function waitForTxReceipt(
@@ -122,16 +134,19 @@ export function useEvmToStellarCctp({
 }: UseEvmToStellarCctpProps) {
   const currentNetwork = propNetwork || getCurrentNetwork();
 
+  const enabledEvmChains = useMemo(() => getEnabledCctpChains(currentNetwork), [currentNetwork]);
+
   const [direction, setDirection] = useState<CctpBridgeDirection>(initialDirection);
   const [selectedEvmChainId, setSelectedEvmChainId] = useState<number>(() => {
     if (initialEvmChainId) return initialEvmChainId;
     if (propChainId) {
-      const match = CCTP_SUPPORTED_EVM_CHAINS.find(
+      const match = getEnabledCctpChains(currentNetwork).find(
         c => c[currentNetwork].chainId === Number(propChainId)
       );
       if (match) return match[currentNetwork].chainId;
     }
-    return CCTP_SUPPORTED_EVM_CHAINS[0][currentNetwork].chainId;
+    const defaultChain = getEnabledCctpChains(currentNetwork)[0] || CCTP_SUPPORTED_EVM_CHAINS[0];
+    return defaultChain[currentNetwork].chainId;
   });
 
   const [amount, setAmount] = useState('');
@@ -145,18 +160,28 @@ export function useEvmToStellarCctp({
   const [isSigning, setIsSigning] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState<CctpRecoveryState | null>(null);
+  const [claimableBurns, setClaimableBurns] = useState<CctpRecoveryState[]>([]);
+  const [isScanningBurns, setIsScanningBurns] = useState(false);
 
   const processingRef = useRef(false);
   const lastSigningRef = useRef<string | null>(null);
+  const lastSigningRequestRef = useRef<{
+    status: CctpTransferStatus;
+    signingRequest: NonNullable<CctpBridgeTransfer['signingRequest']>;
+  } | null>(null);
   const quoteAbortRef = useRef<AbortController | null>(null);
   const retrySignatureRef = useRef<(() => Promise<void>) | null>(null);
+  const recoveryAbortRef = useRef<AbortController | null>(null);
+  const recoverySeqRef = useRef(0);
+  const scanAbortRef = useRef<AbortController | null>(null);
+  const scanSeqRef = useRef(0);
+  const claimingRef = useRef(false);
 
   const selectedEvmChain = useMemo<CctpEvmChainConfig>(() => {
-    const matched = CCTP_SUPPORTED_EVM_CHAINS.find(
-      c => c[currentNetwork].chainId === selectedEvmChainId
-    );
-    return matched || CCTP_SUPPORTED_EVM_CHAINS[0];
-  }, [selectedEvmChainId, currentNetwork]);
+    const matched = enabledEvmChains.find(c => c[currentNetwork].chainId === selectedEvmChainId);
+    return matched || enabledEvmChains[0] || CCTP_SUPPORTED_EVM_CHAINS[0];
+  }, [enabledEvmChains, selectedEvmChainId, currentNetwork]);
 
   const isAvax = useMemo(() => {
     return (
@@ -191,7 +216,8 @@ export function useEvmToStellarCctp({
     setDirection(prev => {
       const next = prev === 'EVM_TO_STELLAR' ? 'STELLAR_TO_EVM' : 'EVM_TO_STELLAR';
       if (next === 'STELLAR_TO_EVM') {
-        setSelectedEvmChainId(currentNetwork === 'testnet' ? 11155111 : 1);
+        const defaultChain = enabledEvmChains[0] || CCTP_SUPPORTED_EVM_CHAINS[0];
+        setSelectedEvmChainId(defaultChain[currentNetwork].chainId);
       }
       return next;
     });
@@ -199,6 +225,10 @@ export function useEvmToStellarCctp({
     setAmount('');
     setError(null);
     setMessage('');
+    recoveryAbortRef.current?.abort();
+    recoverySeqRef.current += 1;
+    claimingRef.current = false;
+    setRecovery(null);
   }, [currentNetwork, setSelectedEvmChainId]);
 
   useEffect(() => {
@@ -218,6 +248,13 @@ export function useEvmToStellarCctp({
             transferPromise
               .then(fresh => {
                 if (fresh) {
+                  if (
+                    fresh.status === 'COMPLETED' ||
+                    fresh.status === 'FAILED' ||
+                    fresh.status === 'CANCELLED'
+                  ) {
+                    localStorage.removeItem(storageKey);
+                  }
                   setTransfer(prev => ({
                     ...fresh,
                     sourceTxHash: fresh.sourceTxHash || prev?.sourceTxHash || parsed.sourceTxHash,
@@ -230,7 +267,15 @@ export function useEvmToStellarCctp({
                   }));
                 }
               })
-              .catch(err => console.warn('[CCTP Bridge] Failed to resume transfer status:', err));
+              .catch(err => {
+                const msg = String(err?.message || '').toLowerCase();
+                if (msg.includes('not found') || msg.includes('404')) {
+                  localStorage.removeItem(storageKey);
+                  setTransfer(null);
+                } else {
+                  console.warn('[CCTP Bridge] Failed to resume transfer status:', err);
+                }
+              });
           }
         }
       }
@@ -244,23 +289,59 @@ export function useEvmToStellarCctp({
       localStorage.removeItem(storageKey);
       return;
     }
+    const isUnsignedInitial =
+      [
+        'APPROVAL_SIGNATURE_REQUIRED',
+        'BRIDGE_SIGNATURE_REQUIRED',
+        'BURN_SIGNATURE_REQUIRED',
+      ].includes(transfer.status) &&
+      !transfer.approvalTxHash &&
+      !transfer.sourceTxHash;
     if (
       transfer.status === 'COMPLETED' ||
       transfer.status === 'FAILED' ||
-      transfer.status === 'CANCELLED'
+      transfer.status === 'CANCELLED' ||
+      isUnsignedInitial
     ) {
       localStorage.removeItem(storageKey);
     } else {
       localStorage.setItem(storageKey, JSON.stringify(transfer));
     }
-  }, [transfer, storageKey]);
+    if (
+      transfer.sourceTxHash &&
+      transfer.status !== 'CANCELLED' &&
+      (transfer.status !== 'FAILED' || Boolean(transfer.attestation))
+    ) {
+      const sourceKind: 'EVM' | 'STELLAR' =
+        (transfer.direction || direction) === 'STELLAR_TO_EVM' ? 'STELLAR' : 'EVM';
+      if (transfer.status === 'COMPLETED') {
+        markCctpBurnClaimed(currentNetwork, transfer.sourceTxHash, sourceKind);
+      } else {
+        saveCctpBurnHistory(currentNetwork, {
+          txHash: transfer.sourceTxHash,
+          sourceKind,
+          sourceChainId: sourceKind === 'EVM' ? selectedEvmChainId : undefined,
+          evmAddress: transfer.evmAddress || evmAddress,
+          stellarAddress: transfer.stellarAddress || stellarAddress,
+          amount: transfer.amount || amount,
+          transferId: transfer.id,
+        });
+      }
+    }
+  }, [
+    transfer,
+    storageKey,
+    direction,
+    currentNetwork,
+    selectedEvmChainId,
+    evmAddress,
+    stellarAddress,
+    amount,
+  ]);
 
   const sourceChainKey = useMemo(() => {
-    if (direction === 'STELLAR_TO_EVM') {
-      return currentNetwork === 'testnet' ? 'sepolia' : 'ethereum';
-    }
     return selectedEvmChain[currentNetwork].sourceChainKey;
-  }, [direction, selectedEvmChain, currentNetwork]);
+  }, [selectedEvmChain, currentNetwork]);
 
   const getQuote = useCallback(
     async (overrideAmount?: string, isSilent = false) => {
@@ -303,19 +384,14 @@ export function useEvmToStellarCctp({
         setError(null);
         if (!isSilent) setMessage('Getting CCTP quote...');
 
-        const isStellarSource = direction === 'STELLAR_TO_EVM';
-        const targetChain = isStellarSource
-          ? currentNetwork === 'testnet'
-            ? 'sepolia'
-            : 'ethereum'
-          : sourceChainKey;
+        const targetChain = sourceChainKey;
         const result = await getCctpBridgeQuote(
           {
             direction,
             evmAddress: evmVal.normalized || evmAddress,
             stellarAddress,
             amount: quoteAmt,
-            sourceChain: targetChain,
+            ...(isStellarSource ? { destinationChain: targetChain } : { sourceChain: targetChain }),
             fast: effectiveFast,
           },
           quoteAbortRef.current.signal
@@ -429,25 +505,72 @@ export function useEvmToStellarCctp({
       setError(null);
       setMessage('Creating bridge transfer...');
 
-      const targetChain = isStellarSource
-        ? currentNetwork === 'testnet'
-          ? 'sepolia'
-          : 'ethereum'
-        : sourceChainKey;
-
-      const result = await createCctpBridge({
+      const targetChain = sourceChainKey;
+      const createPayload: CctpCreateBridgeRequest = {
         direction,
         evmAddress: evmVal.normalized || currentEvmAddress,
         stellarAddress: currentStellarAddress,
         amount: amount.trim(),
-        sourceChain: targetChain,
+        ...(isStellarSource ? { destinationChain: targetChain } : { sourceChain: targetChain }),
         fast: effectiveFast,
         ...(isStellarSource ? { idempotencyKey: generateCctpIdempotencyKey() } : {}),
-      });
+      };
 
-      setTransfer(result);
-      setMessage('Transfer created.');
-      return result;
+      try {
+        const result = await createCctpBridge(createPayload);
+        setTransfer(result);
+        setMessage('Transfer created.');
+        return result;
+      } catch (createErr: any) {
+        const errStatus = createErr?.status ?? createErr?.response?.status;
+        const blockingId = createErr?.data?.transferId ?? createErr?.response?.data?.transferId;
+        const blockingStatus = String(
+          createErr?.data?.transferStatus ?? createErr?.response?.data?.transferStatus ?? ''
+        );
+
+        if (errStatus === 409 && blockingId && isStellarSource) {
+          const isInFlightPostBurn = [
+            'SOURCE_PENDING',
+            'ATTESTATION_PENDING',
+            'MINT_SIGNATURE_REQUIRED',
+            'DESTINATION_PENDING',
+          ].includes(blockingStatus);
+
+          if (!isInFlightPostBurn) {
+            try {
+              await cancelCctpBridge(blockingId);
+              const retried = await createCctpBridge({
+                ...createPayload,
+                idempotencyKey: generateCctpIdempotencyKey(),
+              });
+              setTransfer(retried);
+              setMessage('Transfer created.');
+              return retried;
+            } catch {
+              void 0;
+            }
+          }
+
+          try {
+            const existing = await getCctpBridgeTransfer(blockingId);
+            if (existing && !['FAILED', 'CANCELLED', 'COMPLETED'].includes(existing.status)) {
+              setTransfer(existing);
+              setMessage('Resumed active bridge transfer.');
+              return existing;
+            }
+            const retried = await createCctpBridge({
+              ...createPayload,
+              idempotencyKey: generateCctpIdempotencyKey(),
+            });
+            setTransfer(retried);
+            setMessage('Transfer created.');
+            return retried;
+          } catch {
+            void 0;
+          }
+        }
+        throw createErr;
+      }
     } catch (err: any) {
       const formatted = formatBridgeError(err);
       const errMsg = formatted.error.message;
@@ -639,31 +762,37 @@ export function useEvmToStellarCctp({
 
         return finalTransfer;
       } else if (isMint) {
-        setMessage(`USDC minted on ${effectiveChainConfig.name || 'EVM'}! Finalizing transfer...`);
+        setMessage(
+          `USDC minted on ${effectiveChainConfig.name || 'EVM'}! Waiting for confirmation...`
+        );
+        await waitForTxReceipt(evmProvider, normalizedTxHash, 120_000, effectiveChainConfig.rpcUrl);
 
-        let destResult: CctpBridgeTransfer | null = null;
+        let polled: CctpBridgeTransfer | null = null;
         try {
-          destResult = await submitCctpDestinationTx(currentTransfer.id, normalizedTxHash);
-        } catch (destErr) {
-          console.warn('[CCTP Bridge] submitCctpDestinationTx warning:', destErr);
+          polled = await getCctpBridgeTransfer(currentTransfer.id);
+        } catch {
+          void 0;
         }
 
         const finalEvmMint: CctpBridgeTransfer = {
           ...currentTransfer,
-          ...(destResult ?? {}),
-          status: (destResult?.status as any) || 'COMPLETED',
-          destinationTxHash: normalizedTxHash,
+          ...(polled ?? {}),
+          status: (polled?.status as any) || 'COMPLETED',
+          destinationTxHash: polled?.destinationTxHash || normalizedTxHash,
           signingRequest: null,
         };
         setTransfer(finalEvmMint);
-        setMessage(
-          `Bridge completed successfully! USDC minted to ${effectiveChainConfig.name || 'EVM'}.`
-        );
-        onSuccess?.(finalEvmMint);
+        if (finalEvmMint.status === 'COMPLETED') {
+          setMessage(
+            `Bridge completed successfully! USDC minted to ${effectiveChainConfig.name || 'EVM'}.`
+          );
+          onSuccess?.(finalEvmMint);
+        }
         return finalEvmMint;
       } else {
-        // Direct broadcast completed by wallet -> Notify backend via /bridge/{id}/source-tx
-        setMessage('Deposit broadcasted! Notifying bridge relayer...');
+        setMessage('Deposit broadcasted! Waiting for confirmation...');
+        await waitForTxReceipt(evmProvider, normalizedTxHash, 120_000, chainConfig.rpcUrl);
+        setMessage('Deposit confirmed! Notifying bridge relayer...');
 
         let updated: CctpBridgeTransfer;
         try {
@@ -680,8 +809,8 @@ export function useEvmToStellarCctp({
 
         const finalDeposit: CctpBridgeTransfer = {
           ...updated,
-          status: 'SOURCE_PENDING',
-          sourceTxHash: normalizedTxHash,
+          status: updated.status || 'SOURCE_PENDING',
+          sourceTxHash: updated.sourceTxHash || normalizedTxHash,
           approvalTxHash: currentTransfer.approvalTxHash,
           signingRequest: null,
         };
@@ -710,7 +839,7 @@ export function useEvmToStellarCctp({
         throw new Error('Backend did not return Stellar XDR.');
       }
 
-      const xdr = refreshStellarPreconditions(rawXdr, networkPassphrase);
+      const xdr = rawXdr;
 
       const isApproval =
         signingRequest?.purpose === 'APPROVAL' ||
@@ -732,30 +861,36 @@ export function useEvmToStellarCctp({
       );
 
       if (isApproval) {
+        let signedXdr = '';
         let approvalTxHash = '';
         if (signStellarTx) {
           const signedRes = await signStellarTx(xdr);
           if (signedRes.length === 64 && /^[0-9a-fA-F]+$/.test(signedRes)) {
             approvalTxHash = signedRes;
           } else {
-            const { submitToHorizon } =
-              await import('../../../../stellar/utils/transactionService');
-            const config = getStellarConfig(currentNetwork);
-            approvalTxHash = await submitToHorizon(signedRes, config.horizonUrl);
+            signedXdr = signedRes;
           }
         } else {
-          const submitRes = await signAndSubmitTransaction({
+          signedXdr = await signStellarTransactionOnly(
             xdr,
-            network: currentNetwork,
             networkPassphrase,
-            provider: stellarProvider,
-            stellarAddress,
-          });
-          console.log('[CCTP Bridge] Approval submitRes:', submitRes);
-          if (!submitRes || !submitRes.success || !submitRes.hash) {
-            throw new Error(submitRes?.error || 'Stellar approval failed');
-          }
-          approvalTxHash = submitRes.hash;
+            stellarProvider,
+            currentNetwork
+          );
+        }
+
+        if (signedXdr) {
+          setMessage('Submitting Stellar approval to relayer...');
+          const res = await submitCctpStellarSignature(currentTransfer.id, signedXdr);
+          const nextApproval: CctpBridgeTransfer = {
+            ...currentTransfer,
+            ...res,
+            status: res.status === 'APPROVAL_SIGNATURE_REQUIRED' ? 'APPROVAL_PENDING' : res.status,
+            signingRequest: null,
+          };
+          setTransfer(nextApproval);
+          setMessage('Stellar USDC approval submitted! Waiting for confirmation...');
+          return nextApproval;
         }
 
         const updatedApproval: CctpBridgeTransfer = {
@@ -765,61 +900,11 @@ export function useEvmToStellarCctp({
           signingRequest: null,
         };
         setTransfer(updatedApproval);
-        setMessage('Stellar USDC approval broadcasted. Notifying backend...');
-
-        try {
-          const res = await submitCctpApprovalTx(currentTransfer.id, approvalTxHash);
-          if (res) {
-            setTransfer(prev => ({
-              ...(prev ?? res),
-              ...res,
-              approvalTxHash,
-              status:
-                res.status === 'APPROVAL_SIGNATURE_REQUIRED' ? 'APPROVAL_PENDING' : res.status,
-            }));
-          }
-        } catch (err) {
-          console.warn('[CCTP Bridge] submitCctpApprovalTx warning:', err);
-        }
-
         setMessage('USDC approved! Waiting for CCTP burn transaction from backend...');
-
-        let burnTransfer: CctpBridgeTransfer | null = null;
-        for (let i = 0; i < 20; i++) {
-          await new Promise(r => setTimeout(r, 3000));
-          try {
-            const polled = await getCctpBridgeTransfer(currentTransfer.id);
-            if (
-              polled &&
-              (polled.status === 'BURN_SIGNATURE_REQUIRED' ||
-                polled.status === 'BRIDGE_SIGNATURE_REQUIRED') &&
-              (polled.signingRequest?.xdr || polled.stellarUnsignedXdr)
-            ) {
-              const burnXdr = polled.signingRequest?.xdr || polled.stellarUnsignedXdr!;
-              burnTransfer = {
-                ...polled,
-                approvalTxHash,
-                signingRequest: { type: 'STELLAR', purpose: 'BURN', xdr: burnXdr },
-              };
-              break;
-            }
-          } catch (e) {
-            console.warn('[CCTP Bridge] Polling for burn error:', e);
-          }
-        }
-
-        if (burnTransfer) {
-          setTransfer(burnTransfer);
-          setMessage('USDC approved! Click to sign CCTP burn in Stellar wallet.');
-          processingRef.current = false;
-          setIsSigning(false);
-          lastSigningRef.current = null;
-          return burnTransfer;
-        }
-
         return updatedApproval;
       }
 
+      let signedXdr = '';
       let stellarTxHash = '';
 
       if (signStellarTx) {
@@ -827,24 +912,42 @@ export function useEvmToStellarCctp({
         if (signedRes.length === 64 && /^[0-9a-fA-F]+$/.test(signedRes)) {
           stellarTxHash = signedRes;
         } else {
-          const { submitToHorizon } = await import('../../../../stellar/utils/transactionService');
-          const config = getStellarConfig(currentNetwork);
-          stellarTxHash = await submitToHorizon(signedRes, config.horizonUrl);
+          signedXdr = signedRes;
         }
       } else {
-        const submitRes = await signAndSubmitTransaction({
+        signedXdr = await signStellarTransactionOnly(
           xdr,
-          network: currentNetwork,
           networkPassphrase,
-          provider: stellarProvider,
-          stellarAddress,
-        });
-        console.log('[CCTP Bridge] Burn submitRes:', submitRes);
+          stellarProvider,
+          currentNetwork
+        );
+      }
 
-        if (!submitRes || !submitRes.success || !submitRes.hash) {
-          throw new Error(submitRes?.error || 'Stellar transaction failed or was cancelled');
+      if (signedXdr) {
+        setMessage(
+          isMint
+            ? 'Submitting signed mint transaction to relayer...'
+            : 'Submitting Stellar burn to relayer...'
+        );
+        const res = await submitCctpStellarSignature(currentTransfer.id, signedXdr);
+        const nextTransfer: CctpBridgeTransfer = {
+          ...currentTransfer,
+          ...res,
+          status: res.status || (isMint ? 'DESTINATION_PENDING' : 'SOURCE_PENDING'),
+          signingRequest: null,
+        };
+        setTransfer(nextTransfer);
+        if (nextTransfer.status === 'COMPLETED') {
+          setMessage('Bridge completed successfully! USDC minted to Stellar.');
+          onSuccess?.(nextTransfer);
+        } else {
+          setMessage(
+            isMint
+              ? 'USDC mint submitted! Waiting for ledger finality...'
+              : 'Stellar burn submitted! Relayer tracking transfer...'
+          );
         }
-        stellarTxHash = submitRes.hash;
+        return nextTransfer;
       }
 
       if (!stellarTxHash) {
@@ -852,23 +955,14 @@ export function useEvmToStellarCctp({
       }
 
       if (isMint) {
-        setMessage('USDC minted on Stellar! Finalizing transfer...');
-
-        try {
-          await submitCctpDestinationTx(currentTransfer.id, stellarTxHash);
-        } catch {
-          void 0;
-        }
-
         const finalStellarMint: CctpBridgeTransfer = {
           ...currentTransfer,
-          status: 'COMPLETED',
+          status: 'DESTINATION_PENDING',
           destinationTxHash: stellarTxHash,
           signingRequest: null,
         };
         setTransfer(finalStellarMint);
-        setMessage('Bridge completed successfully! USDC minted to Stellar.');
-        onSuccess?.(finalStellarMint);
+        setMessage('USDC mint broadcasted! Waiting for ledger finality...');
         return finalStellarMint;
       } else {
         setMessage('Stellar burn broadcasted! Notifying bridge relayer...');
@@ -887,8 +981,8 @@ export function useEvmToStellarCctp({
 
         const finalStellarDeposit: CctpBridgeTransfer = {
           ...updated,
-          status: 'SOURCE_PENDING',
-          sourceTxHash: stellarTxHash,
+          status: updated.status || 'SOURCE_PENDING',
+          sourceTxHash: updated.sourceTxHash || stellarTxHash,
           signingRequest: null,
         };
         setTransfer(finalStellarDeposit);
@@ -896,7 +990,7 @@ export function useEvmToStellarCctp({
         return finalStellarDeposit;
       }
     },
-    [currentNetwork, networkPassphrase, stellarProvider, stellarAddress, signStellarTx, onSuccess]
+    [currentNetwork, networkPassphrase, stellarProvider, signStellarTx, onSuccess]
   );
 
   const processSigningRequest = useCallback(
@@ -939,6 +1033,18 @@ export function useEvmToStellarCctp({
       const signingKey = `${currentTransfer.id}:${currentTransfer.status}:${effectiveType}:${effectivePurpose || ''}`;
       if (lastSigningRef.current === signingKey) return;
       lastSigningRef.current = signingKey;
+      lastSigningRequestRef.current = request
+        ? { status: currentTransfer.status, signingRequest: request }
+        : isStellarMintWithoutRequest && currentTransfer.stellarUnsignedXdr
+          ? {
+              status: currentTransfer.status,
+              signingRequest: {
+                type: 'STELLAR',
+                purpose: 'MINT',
+                xdr: currentTransfer.stellarUnsignedXdr,
+              },
+            }
+          : null;
       processingRef.current = true;
       setIsSigning(true);
       setError(null);
@@ -986,6 +1092,17 @@ export function useEvmToStellarCctp({
 
         const isUserRejection = formatted.error.code === 'USER_REJECTED';
         if (isUserRejection) {
+          if (
+            currentTransfer.direction === 'STELLAR_TO_EVM' &&
+            !currentTransfer.sourceTxHash &&
+            [
+              'APPROVAL_SIGNATURE_REQUIRED',
+              'BURN_SIGNATURE_REQUIRED',
+              'BRIDGE_SIGNATURE_REQUIRED',
+            ].includes(currentTransfer.status)
+          ) {
+            void cancelCctpBridge(currentTransfer.id).catch(() => {});
+          }
           setMessage('Transaction rejected by user.');
           setTransfer(prev =>
             prev ? { ...prev, status: 'CANCELLED', signingRequest: null, error: errMsg } : null
@@ -1071,14 +1188,22 @@ export function useEvmToStellarCctp({
 
     if (!shouldPoll) return;
 
+    let isActive = true;
     const pollInterval = transfer.status === 'APPROVAL_PENDING' ? 3000 : 5000;
 
     const timer = setInterval(async () => {
       try {
         const result = await getCctpBridgeTransfer(transfer.id);
-        if (!result) return;
+        if (!result || !isActive) return;
         setTransfer(prev => {
-          if (!prev) return result;
+          if (!prev || prev.id !== result.id) return prev;
+          if (
+            prev.status === 'COMPLETED' ||
+            prev.status === 'FAILED' ||
+            prev.status === 'CANCELLED'
+          ) {
+            return prev;
+          }
 
           const isBurnResult =
             result.status === 'BRIDGE_SIGNATURE_REQUIRED' ||
@@ -1114,14 +1239,22 @@ export function useEvmToStellarCctp({
           };
         });
         if (result.status === 'COMPLETED') {
+          isActive = false;
+          clearInterval(timer);
           onSuccess?.(result);
+        } else if (result.status === 'FAILED') {
+          isActive = false;
+          clearInterval(timer);
         }
       } catch (pollErr) {
         console.error('[CCTP Bridge] Status polling error:', pollErr);
       }
     }, pollInterval);
 
-    return () => clearInterval(timer);
+    return () => {
+      isActive = false;
+      clearInterval(timer);
+    };
   }, [
     transfer?.id,
     transfer?.status,
@@ -1150,7 +1283,11 @@ export function useEvmToStellarCctp({
       currentNetwork === 'testnet'
         ? 'https://iris-api-sandbox.circle.com'
         : 'https://iris-api.circle.com';
-    const irisUrl = `${irisBase}/v2/messages/0?transactionHash=${txHash}`;
+    const sourceDomain =
+      (transfer?.direction || direction) === 'STELLAR_TO_EVM'
+        ? CCTP_STELLAR_DOMAIN
+        : (getCctpDomainForEvmChain(selectedEvmChainId, currentNetwork) ?? 0);
+    const irisUrl = `${irisBase}/v2/messages/${sourceDomain}?transactionHash=${txHash}`;
 
     const checkIris = async () => {
       try {
@@ -1185,7 +1322,15 @@ export function useEvmToStellarCctp({
       isSubscribed = false;
       clearInterval(interval);
     };
-  }, [transfer?.sourceTxHash, transfer?.attestation, transfer?.status, currentNetwork]);
+  }, [
+    transfer?.sourceTxHash,
+    transfer?.attestation,
+    transfer?.status,
+    transfer?.direction,
+    direction,
+    selectedEvmChainId,
+    currentNetwork,
+  ]);
 
   useEffect(() => {
     if (!transfer?.status) return;
@@ -1318,6 +1463,22 @@ export function useEvmToStellarCctp({
       } catch (err: any) {
         const formatted = formatBridgeError(err);
         setError(formatted.error.message);
+        if (formatted.error.code === 'USER_REJECTED') {
+          if (!readyTransfer.sourceTxHash) {
+            void cancelCctpBridge(readyTransfer.id).catch(() => {});
+          }
+          setMessage('Transaction rejected by user.');
+          setTransfer(prev =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'CANCELLED',
+                  signingRequest: null,
+                  error: formatted.error.message,
+                }
+              : null
+          );
+        }
       } finally {
         processingRef.current = false;
         setIsSigning(false);
@@ -1422,6 +1583,43 @@ export function useEvmToStellarCctp({
       return;
     }
 
+    if (transfer.status === 'CANCELLED') {
+      if (transfer.direction === 'STELLAR_TO_EVM' && !transfer.sourceTxHash) {
+        await startBridge();
+        return;
+      }
+      const savedSigning = lastSigningRequestRef.current;
+      if (savedSigning) {
+        const restored: CctpBridgeTransfer = {
+          ...transfer,
+          status: savedSigning.status,
+          signingRequest: savedSigning.signingRequest,
+          error: null,
+        };
+        setTransfer(restored);
+        lastSigningRef.current = null;
+        processSigningRequest(restored);
+        return;
+      }
+      setLoading(true);
+      setMessage('Checking transfer status...');
+      try {
+        const latest = await getCctpBridgeTransfer(transfer.id);
+        if (latest && latest.status !== 'FAILED' && latest.status !== 'CANCELLED') {
+          setTransfer(latest);
+          lastSigningRef.current = null;
+          processSigningRequest(latest);
+        } else {
+          setError('Transfer can no longer be resumed. Please start a new transfer.');
+        }
+      } catch (err: any) {
+        setError(err?.message || 'Failed to resume transfer');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     const hasSigningRequest =
       Boolean(transfer.signingRequest) ||
       (transfer.status === 'STELLAR_SIGNATURE_REQUIRED' && Boolean(transfer.stellarUnsignedXdr)) ||
@@ -1467,35 +1665,6 @@ export function useEvmToStellarCctp({
         transfer.status
       );
 
-      const isStellarApproval =
-        direction === 'STELLAR_TO_EVM' &&
-        (transfer.status === 'APPROVAL_SIGNATURE_REQUIRED' ||
-          transfer.status === 'APPROVAL_PENDING');
-
-      if (isStellarApproval) {
-        setLoading(true);
-        setMessage('Submitting Stellar approval to bridge relayer...');
-        try {
-          const updated = await submitCctpApprovalTx(transfer.id, cleanHash);
-          setTransfer(prev => ({
-            ...(prev ?? updated),
-            ...updated,
-            approvalTxHash: cleanHash,
-            status:
-              updated.status === 'APPROVAL_SIGNATURE_REQUIRED'
-                ? 'APPROVAL_PENDING'
-                : updated.status,
-          }));
-          setMessage('Approval submitted! Waiting for burn transaction...');
-        } catch (err: any) {
-          console.warn('[CCTP Bridge] Error submitting manual approval hash:', err);
-          setError(err?.message || 'Failed to submit approval hash');
-        } finally {
-          setLoading(false);
-        }
-        return;
-      }
-
       if (
         !transfer.sourceTxHash ||
         transfer.status === 'BRIDGE_SIGNATURE_REQUIRED' ||
@@ -1509,8 +1678,8 @@ export function useEvmToStellarCctp({
           const updated = await submitCctpSourceTx(transfer.id, cleanHash);
           const finalTransfer: CctpBridgeTransfer = {
             ...updated,
-            status: 'SOURCE_PENDING',
-            sourceTxHash: cleanHash,
+            status: updated.status || 'SOURCE_PENDING',
+            sourceTxHash: updated.sourceTxHash || cleanHash,
           };
           setTransfer(finalTransfer);
           setMessage('Transaction submitted! Relayer tracking transfer...');
@@ -1520,29 +1689,9 @@ export function useEvmToStellarCctp({
         } finally {
           setLoading(false);
         }
-        return;
-      }
-
-      if (
-        transfer.status === 'DESTINATION_PENDING' ||
-        transfer.status === 'MINT_SIGNATURE_REQUIRED' ||
-        (transfer.status === 'STELLAR_SIGNATURE_REQUIRED' && direction === 'EVM_TO_STELLAR')
-      ) {
-        setLoading(true);
-        try {
-          await submitCctpDestinationTx(transfer.id, cleanHash);
-          setTransfer(prev =>
-            prev ? { ...prev, status: 'COMPLETED', destinationTxHash: cleanHash } : null
-          );
-          setMessage('Bridge transfer completed!');
-        } catch (err: any) {
-          setError(err?.message || 'Failed to submit destination hash');
-        } finally {
-          setLoading(false);
-        }
       }
     },
-    [transfer, direction, evmAddress, stellarAddress, amount, signStellar]
+    [transfer, direction]
   );
 
   useEffect(() => {
@@ -1551,21 +1700,514 @@ export function useEvmToStellarCctp({
     }
   }, [manualSubmitTxHash]);
 
+  const clearRecovery = useCallback(() => {
+    recoveryAbortRef.current?.abort();
+    recoverySeqRef.current += 1;
+    claimingRef.current = false;
+    setRecovery(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      recoveryAbortRef.current?.abort();
+      recoverySeqRef.current += 1;
+      scanAbortRef.current?.abort();
+      scanSeqRef.current += 1;
+    };
+  }, []);
+
+  const scanUnclaimedBurns = useCallback(async (): Promise<CctpRecoveryState[]> => {
+    if (!stellarAddress && !evmAddress) {
+      setClaimableBurns([]);
+      return [];
+    }
+
+    scanAbortRef.current?.abort();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+    const seq = ++scanSeqRef.current;
+
+    setIsScanningBurns(true);
+    try {
+      const found = await discoverUnclaimedCctpBurns({
+        network: currentNetwork,
+        stellarAddress,
+        evmAddress,
+        signal: controller.signal,
+      });
+      if (seq !== scanSeqRef.current || controller.signal.aborted) {
+        return [];
+      }
+      setClaimableBurns(found);
+      return found;
+    } catch (err: any) {
+      if (seq !== scanSeqRef.current || controller.signal.aborted || err?.name === 'AbortError') {
+        return [];
+      }
+      return [];
+    } finally {
+      if (seq === scanSeqRef.current) {
+        setIsScanningBurns(false);
+      }
+    }
+  }, [currentNetwork, evmAddress, stellarAddress]);
+
+  useEffect(() => {
+    if (transfer?.id) return;
+    if (!stellarAddress && !evmAddress) {
+      setClaimableBurns([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      void scanUnclaimedBurns();
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      scanAbortRef.current?.abort();
+    };
+  }, [transfer?.id, stellarAddress, evmAddress, currentNetwork, scanUnclaimedBurns]);
+
+  const checkClaimStatus = useCallback(
+    async (
+      txHash: string,
+      sourceKindOverride?: 'EVM' | 'STELLAR',
+      evmChainIdOverride?: number
+    ): Promise<CctpRecoveryState | null> => {
+      const trimmed = txHash.trim();
+      if (!trimmed) return null;
+
+      const resolvedSourceKind: 'EVM' | 'STELLAR' =
+        sourceKindOverride || (direction === 'STELLAR_TO_EVM' ? 'STELLAR' : 'EVM');
+      const resolvedChainId =
+        resolvedSourceKind === 'EVM' ? evmChainIdOverride || selectedEvmChainId : undefined;
+
+      recoveryAbortRef.current?.abort();
+      const controller = new AbortController();
+      recoveryAbortRef.current = controller;
+      const seq = ++recoverySeqRef.current;
+
+      setRecovery({
+        phase: 'CHECKING',
+        txHash: trimmed,
+        sourceKind: resolvedSourceKind,
+        sourceDomain: -1,
+        sourceChainId: resolvedChainId,
+        humanMessage: 'Verifying burn transaction and Circle attestation...',
+      });
+
+      try {
+        const result = await inspectCctpRecovery({
+          network: currentNetwork,
+          sourceKind: resolvedSourceKind,
+          evmChainId: resolvedChainId,
+          txHash: trimmed,
+          knownDestinationTxHash: transfer?.destinationTxHash,
+          signal: controller.signal,
+        });
+
+        if (seq !== recoverySeqRef.current || controller.signal.aborted) {
+          return null;
+        }
+
+        setRecovery(result);
+
+        if (result.phase === 'ALREADY_CLAIMED' && transfer?.id && transfer.status !== 'COMPLETED') {
+          setTransfer(prev => (prev ? { ...prev, status: 'COMPLETED' } : prev));
+        }
+
+        return result;
+      } catch (err: any) {
+        if (
+          seq !== recoverySeqRef.current ||
+          controller.signal.aborted ||
+          err?.name === 'AbortError'
+        ) {
+          return null;
+        }
+        const errMsg = err?.message || 'Failed to verify burn status.';
+        const failedState: CctpRecoveryState = {
+          phase: 'ERROR',
+          txHash: trimmed,
+          sourceKind: resolvedSourceKind,
+          sourceDomain: -1,
+          sourceChainId: resolvedChainId,
+          humanMessage: errMsg,
+          error: errMsg,
+        };
+        setRecovery(failedState);
+        return failedState;
+      }
+    },
+    [
+      currentNetwork,
+      direction,
+      selectedEvmChainId,
+      transfer?.destinationTxHash,
+      transfer?.id,
+      transfer?.status,
+    ]
+  );
+
+  const reattestAndCheck = useCallback(async () => {
+    if (!recovery?.nonce || claimingRef.current) return;
+
+    recoveryAbortRef.current?.abort();
+    const controller = new AbortController();
+    recoveryAbortRef.current = controller;
+    const seq = ++recoverySeqRef.current;
+
+    setRecovery(prev =>
+      prev
+        ? {
+            ...prev,
+            phase: 'REATTESTING',
+            humanMessage: 'Requesting fresh attestation from Circle Iris...',
+            error: null,
+          }
+        : prev
+    );
+
+    try {
+      const res = await requestIrisReattestation({
+        network: currentNetwork,
+        nonce: recovery.nonce,
+        signal: controller.signal,
+      });
+
+      if (seq !== recoverySeqRef.current || controller.signal.aborted) return;
+
+      if (!res.ok) {
+        setRecovery(prev =>
+          prev
+            ? {
+                ...prev,
+                phase: 'EXPIRED_NEEDS_REATTEST',
+                error: res.error || 'Re-attestation failed.',
+                humanMessage: res.error || 'Re-attestation failed. Please try again.',
+              }
+            : prev
+        );
+        return;
+      }
+
+      const refreshed = await inspectCctpRecovery({
+        network: currentNetwork,
+        sourceKind: recovery.sourceKind,
+        evmChainId: recovery.sourceChainId,
+        txHash: recovery.txHash,
+        knownDestinationTxHash: transfer?.destinationTxHash,
+        signal: controller.signal,
+      });
+
+      if (seq !== recoverySeqRef.current || controller.signal.aborted) return;
+      setRecovery(refreshed);
+    } catch (err: any) {
+      if (
+        seq !== recoverySeqRef.current ||
+        controller.signal.aborted ||
+        err?.name === 'AbortError'
+      ) {
+        return;
+      }
+      setRecovery(prev =>
+        prev
+          ? {
+              ...prev,
+              phase: 'EXPIRED_NEEDS_REATTEST',
+              error: err?.message || 'Re-attestation failed.',
+              humanMessage: err?.message || 'Re-attestation failed.',
+            }
+          : prev
+      );
+    }
+  }, [currentNetwork, recovery, transfer?.destinationTxHash]);
+
+  const executeManualClaim = useCallback(
+    async (targetOverride?: CctpRecoveryState) => {
+      const target = targetOverride || recovery;
+      if (claimingRef.current) return;
+      if (
+        !target ||
+        (target.phase !== 'CLAIMABLE_EVM' && target.phase !== 'CLAIMABLE_STELLAR') ||
+        !target.message ||
+        !target.attestation
+      ) {
+        return;
+      }
+
+      if (target.phase === 'CLAIMABLE_STELLAR') {
+        if (!stellarAddress) {
+          const errState: CctpRecoveryState = {
+            ...target,
+            error: 'Connect a Stellar wallet to claim on Stellar.',
+          };
+          setRecovery(errState);
+          setClaimableBurns(prev => prev.map(b => (b.txHash === target.txHash ? errState : b)));
+          return;
+        }
+
+        claimingRef.current = true;
+        const seq = ++recoverySeqRef.current;
+        const tid = target.transferId || transfer?.id;
+
+        const claimingState: CctpRecoveryState = {
+          ...target,
+          phase: 'CLAIMING',
+          error: null,
+          humanMessage: 'Confirm claim transaction in your Stellar wallet...',
+        };
+        setRecovery(claimingState);
+        setClaimableBurns(prev => prev.map(b => (b.txHash === target.txHash ? claimingState : b)));
+
+        try {
+          let xdrToSign: string | undefined;
+          if (tid) {
+            try {
+              const latest = await getCctpBridgeTransfer(tid);
+              if (latest?.status === 'COMPLETED' || latest?.destinationTxHash) {
+                markCctpBurnClaimed(currentNetwork, target.txHash, target.sourceKind);
+                setClaimableBurns(prev => prev.filter(b => b.txHash !== target.txHash));
+                setRecovery({
+                  ...target,
+                  phase: 'CLAIMED',
+                  mintTxHash: latest.destinationTxHash || undefined,
+                  humanMessage: 'Already claimed on Stellar.',
+                });
+                return;
+              }
+              xdrToSign = latest?.signingRequest?.xdr || latest?.stellarUnsignedXdr;
+            } catch {
+              void 0;
+            }
+          }
+
+          if (!xdrToSign) {
+            xdrToSign = await buildStellarReceiveMessageXdr({
+              network: currentNetwork,
+              callerAddress: stellarAddress,
+              message: target.message,
+              attestation: target.attestation,
+            });
+          }
+
+          let stellarMintHash = '';
+          if (signStellarTx) {
+            stellarMintHash = await signStellarTx(xdrToSign);
+          } else {
+            const res = await signAndSubmitTransaction({
+              xdr: xdrToSign,
+              network: currentNetwork,
+              networkPassphrase,
+              provider: stellarProvider,
+              stellarAddress,
+            });
+            if (!res?.success || !res?.hash) {
+              throw new Error(res?.error || 'Stellar claim transaction failed or was rejected.');
+            }
+            stellarMintHash = res.hash;
+          }
+
+          if (seq !== recoverySeqRef.current) return;
+
+          markCctpBurnClaimed(currentNetwork, target.txHash, target.sourceKind);
+
+          if (tid && transfer?.id === tid) {
+            setTransfer(prev =>
+              prev ? { ...prev, status: 'COMPLETED', destinationTxHash: stellarMintHash } : prev
+            );
+          }
+
+          setRecovery({
+            ...target,
+            phase: 'CLAIMED',
+            mintTxHash: stellarMintHash,
+            error: null,
+            humanMessage: 'Successfully claimed USDC on Stellar!',
+          });
+          setClaimableBurns(prev => prev.filter(b => b.txHash !== target.txHash));
+        } catch (err: any) {
+          if (seq !== recoverySeqRef.current) return;
+          const rawMsg = err?.message || 'Failed to claim on Stellar.';
+          if (/nonce.*used|already.*used|already.*claimed/i.test(rawMsg)) {
+            markCctpBurnClaimed(currentNetwork, target.txHash, target.sourceKind);
+            setClaimableBurns(prev => prev.filter(b => b.txHash !== target.txHash));
+            setRecovery({
+              ...target,
+              phase: 'ALREADY_CLAIMED',
+              error: null,
+              humanMessage: 'Already claimed on Stellar.',
+            });
+            return;
+          }
+          const revertState: CctpRecoveryState = {
+            ...target,
+            phase: 'CLAIMABLE_STELLAR',
+            error: rawMsg,
+            humanMessage: `Claim failed: ${rawMsg}`,
+          };
+          setRecovery(revertState);
+          setClaimableBurns(prev => prev.map(b => (b.txHash === target.txHash ? revertState : b)));
+        } finally {
+          claimingRef.current = false;
+        }
+        return;
+      }
+
+      if (!target.destinationChainId) return;
+
+      if (!evmAddress) {
+        const errState: CctpRecoveryState = {
+          ...target,
+          error: 'Connect an EVM wallet to submit the claim transaction.',
+        };
+        setRecovery(errState);
+        setClaimableBurns(prev => prev.map(b => (b.txHash === target.txHash ? errState : b)));
+        return;
+      }
+
+      claimingRef.current = true;
+      const seq = ++recoverySeqRef.current;
+      const targetChainId = target.destinationChainId;
+      const targetRpc = target.destinationRpcUrl;
+      const targetChainName = target.destinationChainName || `Chain ${targetChainId}`;
+
+      const claimingState: CctpRecoveryState = {
+        ...target,
+        phase: 'CLAIMING',
+        error: null,
+        humanMessage: `Confirm claim transaction on ${targetChainName} in your EVM wallet...`,
+      };
+      setRecovery(claimingState);
+      setClaimableBurns(prev => prev.map(b => (b.txHash === target.txHash ? claimingState : b)));
+
+      try {
+        if (evmProvider && typeof evmProvider.request === 'function') {
+          try {
+            const currentChainHex = await evmProvider.request({ method: 'eth_chainId' });
+            const currentChain = parseRawChainId(currentChainHex);
+            if (currentChain !== targetChainId) {
+              await switchOrAddChain(evmProvider, targetChainId);
+            }
+          } catch (switchErr: any) {
+            console.warn('[CCTP Recovery] Chain switch warning:', switchErr);
+          }
+        }
+
+        const { to, data } = buildReceiveMessageTx({
+          network: currentNetwork,
+          message: target.message,
+          attestation: target.attestation,
+        });
+
+        const rawTx = {
+          from: evmAddress,
+          to,
+          data,
+          value: '0x0',
+        };
+
+        let mintTxHash = '';
+        if (signEvmTx) {
+          mintTxHash = await signEvmTx(rawTx, evmAddress, targetChainId);
+        } else if (evmProvider && typeof evmProvider.request === 'function') {
+          mintTxHash = await evmProvider.request({
+            method: 'eth_sendTransaction',
+            params: [rawTx],
+          });
+        } else if (evmProvider) {
+          mintTxHash = await sendEVMTransaction(evmProvider, targetChainId, rawTx);
+        } else {
+          throw new Error('No EVM wallet or provider available');
+        }
+
+        const normalizedMintHash = '0x' + String(mintTxHash).replace(/^(0x)+/i, '');
+
+        const waitingState: CctpRecoveryState = {
+          ...target,
+          phase: 'CLAIMING',
+          mintTxHash: normalizedMintHash,
+          humanMessage: `Claim submitted on ${targetChainName}. Waiting for confirmation...`,
+        };
+        setRecovery(waitingState);
+
+        await waitForTxReceipt(evmProvider, normalizedMintHash, 120_000, targetRpc);
+
+        if (seq !== recoverySeqRef.current) return;
+
+        markCctpBurnClaimed(currentNetwork, target.txHash, target.sourceKind);
+
+        if (transfer?.id) {
+          setTransfer(prev =>
+            prev ? { ...prev, status: 'COMPLETED', destinationTxHash: normalizedMintHash } : prev
+          );
+        }
+
+        const claimedState: CctpRecoveryState = {
+          ...target,
+          phase: 'CLAIMED',
+          mintTxHash: normalizedMintHash,
+          error: null,
+          humanMessage: `Successfully claimed USDC on ${targetChainName}!`,
+        };
+        setRecovery(claimedState);
+        setClaimableBurns(prev => prev.filter(b => b.txHash !== target.txHash));
+      } catch (err: any) {
+        if (seq !== recoverySeqRef.current) return;
+        const errMsg = err?.message || 'Failed to claim USDC.';
+        const revertState: CctpRecoveryState = {
+          ...target,
+          phase: 'CLAIMABLE_EVM',
+          error: errMsg,
+          humanMessage: `Claim failed: ${errMsg}`,
+        };
+        setRecovery(revertState);
+        setClaimableBurns(prev => prev.map(b => (b.txHash === target.txHash ? revertState : b)));
+      } finally {
+        claimingRef.current = false;
+      }
+    },
+    [
+      currentNetwork,
+      evmAddress,
+      evmProvider,
+      networkPassphrase,
+      recovery,
+      signEvmTx,
+      signStellarTx,
+      stellarAddress,
+      stellarProvider,
+      transfer?.id,
+    ]
+  );
+
   const reset = useCallback(() => {
+    if (
+      transfer?.id &&
+      transfer.direction === 'STELLAR_TO_EVM' &&
+      !transfer.sourceTxHash &&
+      !['COMPLETED', 'FAILED', 'CANCELLED'].includes(transfer.status)
+    ) {
+      void cancelCctpBridge(transfer.id).catch(() => {});
+    }
     setAmount('');
     setQuote(null);
     setTransfer(null);
     setMessage('');
     setError(null);
     lastSigningRef.current = null;
+    lastSigningRequestRef.current = null;
     processingRef.current = false;
     setIsSigning(false);
+    recoveryAbortRef.current?.abort();
+    recoverySeqRef.current += 1;
+    claimingRef.current = false;
+    setRecovery(null);
     try {
       localStorage.removeItem(storageKey);
     } catch {
       void 0;
     }
-  }, [storageKey]);
+  }, [storageKey, transfer?.id, transfer?.direction, transfer?.sourceTxHash, transfer?.status]);
 
   return {
     direction,
@@ -1574,7 +2216,7 @@ export function useEvmToStellarCctp({
     selectedEvmChain,
     selectedEvmChainId,
     setSelectedEvmChainId,
-    supportedEvmChains: CCTP_SUPPORTED_EVM_CHAINS,
+    supportedEvmChains: enabledEvmChains,
     amount,
     setAmount,
     fast: effectiveFast,
@@ -1598,6 +2240,14 @@ export function useEvmToStellarCctp({
     retrySignature,
     refreshStatus,
     manualSubmitTxHash,
+    recovery,
+    claimableBurns,
+    isScanningBurns,
+    scanUnclaimedBurns,
+    checkClaimStatus,
+    reattestAndCheck,
+    executeManualClaim,
+    clearRecovery,
     reset,
   };
 }

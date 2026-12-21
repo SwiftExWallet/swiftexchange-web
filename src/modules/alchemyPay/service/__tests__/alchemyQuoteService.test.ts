@@ -119,11 +119,14 @@ describe('alchemyQuoteService', () => {
 
       const result = await fetchAlchemyQuote(sampleQuoteRequest);
 
-      expect(fetchApiResponseFromServer).toHaveBeenCalledWith(
-        '/alchemy/fetch-quotes',
-        'POST',
-        sampleQuoteRequest
-      );
+      expect(fetchApiResponseFromServer).toHaveBeenCalledWith('/on-off-ramp/quote', 'POST', {
+        provider: 'alchemy',
+        side: 'buy',
+        crypto: sampleQuoteRequest.crypto,
+        network: sampleQuoteRequest.network,
+        fiat: sampleQuoteRequest.fiat,
+        amount: sampleQuoteRequest.amount,
+      });
       expect(result).toEqual(mockApiResponse.data);
     });
 

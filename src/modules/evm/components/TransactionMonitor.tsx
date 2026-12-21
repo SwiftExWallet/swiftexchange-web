@@ -12,7 +12,7 @@ import { getEVMNetworkConfig } from '../utils/evmUtils';
 import { rpcManager } from '../utils/rpcProvider';
 
 export const TransactionMonitor: React.FC = () => {
-  const { showToast } = useNotificationStore();
+  const showToast = useNotificationStore(s => s.showToast);
   const monitoredHashes = useRef<Set<string>>(new Set());
 
   useEffect(() => {
