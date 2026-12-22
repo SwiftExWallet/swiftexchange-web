@@ -128,6 +128,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
   const [crossChainWarning, setCrossChainWarning] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [showStellarRoutes, setShowStellarRoutes] = useState(false);
   const [gaslessRoute, setGaslessRoute] = useState<'fusion' | 'pimlico_uniswap'>(() =>
     GASLESS_CONFIG.sameChainDefaultRoute === 'fusion' ? 'fusion' : 'pimlico_uniswap'
   );
@@ -1945,6 +1946,82 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                                 )}
                               </div>
                             </div>
+
+                            {/* Compare Stellar Routes (Soroswap vs Aquarius vs Classic Horizon AMM) */}
+                            {Array.isArray(currentQuote.data?.routeQuotes) &&
+                              currentQuote.data.routeQuotes.length > 1 && (
+                                <div className="py-2 border-b border-white/5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowStellarRoutes(prev => !prev)}
+                                    className="w-full flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-muted hover:text-primary transition-colors cursor-pointer"
+                                  >
+                                    <span>
+                                      Compare Routes ({currentQuote.data.routeQuotes.length})
+                                    </span>
+                                    <ChevronDown
+                                      size={12}
+                                      className={`transition-transform ${showStellarRoutes ? 'rotate-180' : ''}`}
+                                    />
+                                  </button>
+
+                                  {showStellarRoutes && (
+                                    <div className="mt-2 space-y-1.5">
+                                      {currentQuote.data.routeQuotes.map((rq: any) => {
+                                        const isSelected = currentQuote.data?.source === rq.source;
+                                        return (
+                                          <button
+                                            key={rq.source}
+                                            type="button"
+                                            onClick={() =>
+                                              setCurrentQuote(prev => ({
+                                                ...prev,
+                                                data: rq.quote,
+                                              }))
+                                            }
+                                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                                              isSelected
+                                                ? 'border-brand/50 bg-brand/10'
+                                                : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.06]'
+                                            }`}
+                                          >
+                                            <div className="min-w-0">
+                                              <div className="flex items-center gap-1.5">
+                                                <span className="text-[11px] font-bold text-primary truncate">
+                                                  {rq.provider}
+                                                </span>
+                                                {rq.isBest && (
+                                                  <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+                                                    Best
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <span className="text-[10px] text-muted">
+                                                Impact: {Number(rq.priceImpact || 0).toFixed(2)}%
+                                              </span>
+                                            </div>
+                                            <div className="text-right shrink-0">
+                                              <div className="text-[11px] font-mono font-bold text-primary">
+                                                {portfolioUtils.formatBalance(rq.estimatedOutput)}{' '}
+                                                {buyAssetSymbol}
+                                              </div>
+                                              <div
+                                                className={`text-[10px] font-semibold ${
+                                                  rq.isBest ? 'text-emerald-400' : 'text-muted'
+                                                }`}
+                                              >
+                                                {rq.isBest
+                                                  ? 'Best rate'
+                                                  : `${Number(rq.diffPct).toFixed(2)}%`}
+                                              </div>
+                                            </div>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
 
                             {/* Price Impact */}
                             <div className="flex items-center justify-between py-2 border-b border-white/5">

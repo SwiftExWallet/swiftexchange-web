@@ -9,6 +9,7 @@ import { StellarBaseService } from '../service/StellarBaseService';
 import { AmmSwapService } from '../service/ammSwapService';
 import { AquariusService } from '../service/aquariusService';
 import { SoroswapService } from '../service/soroswapService';
+import { getBestStellarQuote } from '../service/stellarQuoteAggregator';
 import { useAmmSwapStore } from '../store/ammSwapStore';
 import type { SwapQuote, TokenInfo } from '../types/ammSwap.types';
 import { buildTrustlineTransaction, signAndSubmitTrustline } from '../utils/assetUtils/assetUtils';
@@ -24,6 +25,8 @@ export const useAmmSwap = ({ userAddress }: UseAmmSwapProps) => {
   const [soroswapService, setSoroswapService] = useState<SoroswapService | null>(null);
   const [aquariusService, setAquariusService] = useState<AquariusService | null>(null);
   const hasSetDefaultPairRef = useRef(false);
+  const quoteRequestIdRef = useRef(0);
+  const quoteAbortRef = useRef<AbortController | null>(null);
   const [fromToken, setFromToken] = useState<TokenInfo | null>(null);
   const [toToken, setToToken] = useState<TokenInfo | null>(null);
   const [fromAmount, setFromAmount] = useState('');
@@ -249,77 +252,61 @@ export const useAmmSwap = ({ userAddress }: UseAmmSwapProps) => {
     }
 
     const getQuote = async () => {
+      if (quoteAbortRef.current) quoteAbortRef.current.abort();
+      const controller = new AbortController();
+      quoteAbortRef.current = controller;
+      const reqId = ++quoteRequestIdRef.current;
+
       setIsLoading(true);
       setError(null);
       try {
-        let swapQuote: SwapQuote | null = null;
-        let lastError: string | null = null;
+        const config = getStellarConfig(network);
+        const { bestQuote, errors } = await getBestStellarQuote({
+          horizonUrl: config.horizonUrl,
+          networkPassphrase: config.networkPassphrase,
+          fromAsset: fromToken,
+          toAsset: toToken,
+          amount: fromAmount,
+          slippageTolerance,
+          userAddress,
+          ammService: service,
+          soroswapService,
+          aquariusService,
+          signal: controller.signal,
+        });
 
-        // Tier 1: Soroswap
-        if (soroswapService) {
-          try {
-            swapQuote = await soroswapService.getQuote(fromToken, toToken, fromAmount, {
-              slippageTolerance,
-              userAddress,
-            });
-            if (swapQuote) swapQuote.source = 'SOROSWAP';
-          } catch (err: any) {
-            console.warn(
-              '[useAmmSwap] Tier 1 Soroswap quote unavailable, checking Aquarius:',
-              err?.message || err
-            );
-            lastError = err instanceof Error ? err.message : 'Soroswap quote failed';
-          }
+        if (reqId !== quoteRequestIdRef.current || controller.signal.aborted) return;
+
+        if (!bestQuote) {
+          const msg =
+            errors.SOROSWAP ||
+            errors.AQUARIUS ||
+            errors.STELLAR_AMM ||
+            'Failed to get quote across all providers';
+          throw new Error(msg);
         }
 
-        // Tier 2: Aquarius AMM
-        if (!swapQuote && aquariusService) {
-          try {
-            swapQuote = await aquariusService.getQuote(fromToken, toToken, fromAmount, {
-              slippageTolerance,
-            });
-            if (swapQuote) swapQuote.source = 'AQUARIUS';
-          } catch (err: any) {
-            console.warn(
-              '[useAmmSwap] Tier 2 Aquarius quote unavailable, falling back to Horizon AMM:',
-              err?.message || err
-            );
-            lastError = err instanceof Error ? err.message : 'Aquarius quote failed';
-          }
-        }
-
-        // Tier 3: Classic Horizon AMM
-        if (!swapQuote && service) {
-          try {
-            swapQuote = await service.getSwapQuote(fromToken.asset, toToken.asset, fromAmount, {
-              slippageTolerance,
-            });
-            if (swapQuote) swapQuote.source = 'STELLAR_AMM';
-          } catch (err: any) {
-            console.warn('[useAmmSwap] Tier 3 Horizon AMM quote failed:', err?.message || err);
-            lastError = err instanceof Error ? err.message : 'Horizon AMM quote failed';
-          }
-        }
-
-        if (!swapQuote) {
-          throw new Error(lastError || 'Failed to get quote across all providers');
-        }
-
-        setQuote(swapQuote);
-        setToAmount(swapQuote.estimatedOutput);
+        setQuote(bestQuote);
+        setToAmount(bestQuote.estimatedOutput);
       } catch (err) {
+        if (reqId !== quoteRequestIdRef.current || controller.signal.aborted) return;
         console.error('Failed to get quote:', err);
         const errorMsg = err instanceof Error ? err.message : 'Failed to get quote';
         setError(errorMsg);
         setQuote(null);
         setToAmount('');
       } finally {
-        setIsLoading(false);
+        if (reqId === quoteRequestIdRef.current) {
+          setIsLoading(false);
+        }
       }
     };
 
     const debounceTimer = setTimeout(getQuote, 500);
-    return () => clearTimeout(debounceTimer);
+    return () => {
+      clearTimeout(debounceTimer);
+      if (quoteAbortRef.current) quoteAbortRef.current.abort();
+    };
   }, [
     service,
     soroswapService,
@@ -328,6 +315,8 @@ export const useAmmSwap = ({ userAddress }: UseAmmSwapProps) => {
     toToken,
     fromAmount,
     slippageTolerance,
+    network,
+    userAddress,
   ]);
 
   const swapTokens = useCallback(() => {
@@ -340,60 +329,43 @@ export const useAmmSwap = ({ userAddress }: UseAmmSwapProps) => {
   const refreshQuote = useCallback(async () => {
     if (!fromToken || !toToken || !fromAmount) return;
 
+    if (quoteAbortRef.current) quoteAbortRef.current.abort();
+    const controller = new AbortController();
+    quoteAbortRef.current = controller;
+    const reqId = ++quoteRequestIdRef.current;
+
     setIsLoading(true);
     try {
-      let swapQuote: SwapQuote | null = null;
+      const config = getStellarConfig(network);
+      const { bestQuote } = await getBestStellarQuote({
+        horizonUrl: config.horizonUrl,
+        networkPassphrase: config.networkPassphrase,
+        fromAsset: fromToken,
+        toAsset: toToken,
+        amount: fromAmount,
+        slippageTolerance,
+        userAddress,
+        ammService: service,
+        soroswapService,
+        aquariusService,
+        signal: controller.signal,
+      });
 
-      // Tier 1: Soroswap
-      if (soroswapService) {
-        try {
-          swapQuote = await soroswapService.getQuote(fromToken, toToken, fromAmount, {
-            slippageTolerance,
-            userAddress,
-          });
-          if (swapQuote) swapQuote.source = 'SOROSWAP';
-        } catch (soroErr) {
-          console.warn('[useAmmSwap] Soroswap refresh failed, checking Aquarius:', soroErr);
-        }
-      }
+      if (reqId !== quoteRequestIdRef.current || controller.signal.aborted) return;
 
-      // Tier 2: Aquarius AMM
-      if (!swapQuote && aquariusService) {
-        try {
-          swapQuote = await aquariusService.getQuote(fromToken, toToken, fromAmount, {
-            slippageTolerance,
-          });
-          if (swapQuote) swapQuote.source = 'AQUARIUS';
-        } catch (aquaErr) {
-          console.warn(
-            '[useAmmSwap] Aquarius refresh failed, falling back to Horizon AMM:',
-            aquaErr
-          );
-        }
-      }
-
-      // Tier 3: Horizon AMM
-      if (!swapQuote && service) {
-        try {
-          swapQuote = await service.getSwapQuote(fromToken.asset, toToken.asset, fromAmount, {
-            slippageTolerance,
-          });
-          if (swapQuote) swapQuote.source = 'STELLAR_AMM';
-        } catch (ammErr) {
-          console.warn('[useAmmSwap] Horizon AMM refresh failed:', ammErr);
-        }
-      }
-
-      if (swapQuote) {
-        setQuote(swapQuote);
-        setToAmount(swapQuote.estimatedOutput);
+      if (bestQuote) {
+        setQuote(bestQuote);
+        setToAmount(bestQuote.estimatedOutput);
         setError(null);
       }
     } catch (err) {
+      if (reqId !== quoteRequestIdRef.current || controller.signal.aborted) return;
       console.error('Failed to refresh quote:', err);
       setError(err instanceof Error ? err.message : 'Failed to refresh quote');
     } finally {
-      setIsLoading(false);
+      if (reqId === quoteRequestIdRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [
     service,
@@ -403,6 +375,8 @@ export const useAmmSwap = ({ userAddress }: UseAmmSwapProps) => {
     toToken,
     fromAmount,
     slippageTolerance,
+    network,
+    userAddress,
   ]);
 
   useEffect(() => {
