@@ -4,6 +4,7 @@ import {
   PIMLICO_SIMPLE_7702_ACCOUNT,
   Pimlico7702Provider,
   buildErc20ApproveCall,
+  computeGasServiceFeeBreakdown,
   isAllowed7702Delegation,
 } from '../pimlico';
 import type { Eip1193Provider, GaslessTokenInfo, WalletCapabilities } from '../types';
@@ -119,5 +120,28 @@ describe('Pimlico7702Provider', () => {
         SUPPORTED_CAPS
       )
     ).rejects.toThrow('Blocked untrusted EIP-7702 delegation address');
+  });
+
+  it('computes Gas Station fee breakdown with configurable surcharge (default 10% and 0%)', () => {
+    const baseFee = 1_000_000n; // 1.00 USDC (6 decimals)
+
+    const with10Pct = computeGasServiceFeeBreakdown(baseFee, 1000, 6);
+    expect(with10Pct.surchargeRaw).toBe(100_000n);
+    expect(with10Pct.totalGasFeeRaw).toBe(1_100_000n);
+    expect(with10Pct.surchargePercent).toBe(10);
+    expect(with10Pct.baseGasFeeFormatted).toBe('1');
+    expect(with10Pct.surchargeFormatted).toBe('0.1');
+    expect(with10Pct.totalGasFeeFormatted).toBe('1.1');
+
+    const with0Pct = computeGasServiceFeeBreakdown(baseFee, 0, 6);
+    expect(with0Pct.surchargeRaw).toBe(0n);
+    expect(with0Pct.totalGasFeeRaw).toBe(1_000_000n);
+    expect(with0Pct.surchargePercent).toBe(0);
+    expect(with0Pct.totalGasFeeFormatted).toBe('1');
+
+    const with5Pct = computeGasServiceFeeBreakdown(baseFee, 500, 6);
+    expect(with5Pct.surchargeRaw).toBe(50_000n);
+    expect(with5Pct.totalGasFeeRaw).toBe(1_050_000n);
+    expect(with5Pct.surchargePercent).toBe(5);
   });
 });

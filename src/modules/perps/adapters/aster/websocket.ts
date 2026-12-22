@@ -3,7 +3,7 @@ import { usePositionStore } from '../../core/stores/positionStore';
 import { useTickerStore } from '../../core/stores/tickerStore';
 import { tradeStore } from '../../core/stores/tradeStore';
 import { OrderbookEngine } from './OrderbookEngine';
-import { getRecentTrades } from './api/trades';
+import { getAggTrades, getRecentTrades } from './api/trades';
 import { ASTER_WS_STREAMS, getAsterWsUrl } from './constants';
 import { AsterMapper } from './mapper';
 
@@ -336,36 +336,50 @@ export class AsterWebSocket {
     }
   }
 
-  private async resyncTrades(asterSym: string): Promise<void> {
+  private async fetchAndApplyTradesSnapshot(asterSym: string, attempt = 0): Promise<void> {
+    if ((this.tradeSubscribers.get(asterSym) || 0) <= 0) return;
+
+    const asterSymbol = asterSym.toUpperCase();
+    const uiSymbol = asterSymbol.replace(/USDT$/, '-USDT');
+
     try {
-      const asterSymbol = asterSym.toUpperCase();
-      const uiSymbol = asterSymbol.replace(/USDT$/, '-USDT');
+      // Use aggTrades so snapshot IDs match live @aggTrade WebSocket IDs for exact deduplication
+      let rawTrades: unknown[];
+      try {
+        rawTrades = await getAggTrades(asterSymbol, 100);
+      } catch (aggErr) {
+        console.warn(
+          `[AsterWebSocket] getAggTrades failed for ${asterSymbol}, falling back to getRecentTrades:`,
+          aggErr
+        );
+        rawTrades = await getRecentTrades(asterSymbol, 100);
+      }
 
-      tradeStore.startSync(uiSymbol);
-      tradeStore.startSync(asterSymbol);
+      // Guard against unsubscribing/switching symbols while the request was in flight
+      if ((this.tradeSubscribers.get(asterSym) || 0) <= 0) return;
 
-      const trades = await getRecentTrades(asterSymbol, 100);
-      const mappedTrades = trades.map(AsterMapper.mapTrade).map(t => {
+      if (!Array.isArray(rawTrades) || rawTrades.length === 0) return;
+
+      const mappedTrades = rawTrades.map(AsterMapper.mapTrade).map(t => {
         t.symbol = uiSymbol;
         return t;
       });
 
-      const latestTimestamp = mappedTrades.reduce(
-        (max, t) => (t.timestamp > max ? t.timestamp : max),
-        0
-      );
-
-      tradeStore.applySnapshot(uiSymbol, mappedTrades);
-      tradeStore.applySnapshot(asterSymbol, mappedTrades);
-
-      tradeStore.reconcileAndFlush(uiSymbol, latestTimestamp);
-      tradeStore.reconcileAndFlush(asterSymbol, latestTimestamp);
-    } catch {
-      const asterSymbol = asterSym.toUpperCase();
-      const uiSymbol = asterSymbol.replace(/USDT$/, '-USDT');
-      tradeStore.reconcileAndFlush(uiSymbol, 0);
-      tradeStore.reconcileAndFlush(asterSymbol, 0);
+      // Merge snapshot with any live WS trades that arrived concurrently (deduped & sorted newest-first)
+      tradeStore.addTrades(uiSymbol, mappedTrades);
+      tradeStore.addTrades(asterSymbol, mappedTrades);
+    } catch (err) {
+      console.warn(`[AsterWebSocket] Failed to load trades snapshot for ${asterSymbol}:`, err);
+      if (attempt < 1 && (this.tradeSubscribers.get(asterSym) || 0) > 0) {
+        setTimeout(() => {
+          this.fetchAndApplyTradesSnapshot(asterSym, attempt + 1);
+        }, 2000);
+      }
     }
+  }
+
+  private async resyncTrades(asterSym: string): Promise<void> {
+    await this.fetchAndApplyTradesSnapshot(asterSym);
   }
 
   private handleMessage(event: MessageEvent): void {
@@ -577,35 +591,10 @@ export class AsterWebSocket {
     this.tradeSubscribers.set(asterSym, count);
 
     if (count === 1) {
-      const asterSymbol = asterSym.toUpperCase();
-      const uiSymbol = asterSymbol.replace(/USDT$/, '-USDT');
-
-      tradeStore.startSync(uiSymbol);
-      tradeStore.startSync(asterSymbol);
-
+      // Subscribe to live WS stream immediately and load historical aggTrades snapshot in parallel
+      // so live trades are never blocked and snapshot merges seamlessly with exact ID deduplication.
       this.subscribe(`${asterSym}@aggTrade`, this._noop);
-
-      try {
-        const trades = await getRecentTrades(asterSymbol, 100);
-        const mappedTrades = trades.map(AsterMapper.mapTrade).map(t => {
-          t.symbol = uiSymbol;
-          return t;
-        });
-
-        const latestTimestamp = mappedTrades.reduce(
-          (max, t) => (t.timestamp > max ? t.timestamp : max),
-          0
-        );
-
-        tradeStore.applySnapshot(uiSymbol, mappedTrades);
-        tradeStore.applySnapshot(asterSymbol, mappedTrades);
-
-        tradeStore.reconcileAndFlush(uiSymbol, latestTimestamp);
-        tradeStore.reconcileAndFlush(asterSymbol, latestTimestamp);
-      } catch {
-        tradeStore.reconcileAndFlush(uiSymbol, 0);
-        tradeStore.reconcileAndFlush(asterSymbol, 0);
-      }
+      void this.fetchAndApplyTradesSnapshot(asterSym);
     }
   }
 

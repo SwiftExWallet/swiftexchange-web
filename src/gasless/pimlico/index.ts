@@ -4,6 +4,8 @@ export {
   Pimlico7702Provider,
   buildErc20ApproveCall,
   buildErc20TransferCall,
+  computeGasServiceFeeBreakdown,
   getPimlicoProxyUrl,
   isAllowed7702Delegation,
 } from './Pimlico7702Provider';
+export type { GasServiceFeeBreakdown } from './Pimlico7702Provider';
