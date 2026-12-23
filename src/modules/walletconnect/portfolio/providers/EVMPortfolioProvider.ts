@@ -8,11 +8,13 @@ import {
   getChainLogoUrl,
   getChainName,
   getChainNativeSymbol,
+  getGlobalAssetMetadata,
 } from '../../../evm/utils/Chainregistry';
 import {
   AGGREGATOR_NATIVE_ADDRESS,
   NATIVE_ADDRESS,
 } from '../../../evm/utils/assetmanagement/constants';
+import { findEvmRwaAsset } from '../../../rwa/data/assets';
 import { type Asset } from '../../store/portfolioStore';
 import { type IPortfolioProvider, type PortfolioFetchParams } from '../types';
 
@@ -320,12 +322,14 @@ export class EVMPortfolioProvider implements IPortfolioProvider {
 
         const name = rawName ?? (isNative ? getChainName(chainId) : symbol);
 
+        const rwaAsset = !isNative ? findEvmRwaAsset(chainId, assetAddress) : null;
         const logo =
-          token.logo ??
-          token.tokenMetadata?.logo ??
-          registryAsset?.logoURI ??
-          getChainLogoUrl(chainId) ??
-          '';
+          token.logo ||
+          token.tokenMetadata?.logo ||
+          registryAsset?.logoURI ||
+          rwaAsset?.logo ||
+          getGlobalAssetMetadata(symbol)?.logoURI ||
+          (isNative ? (getChainLogoUrl(chainId) ?? '') : '');
 
         parsedAssets.push({
           id: `evm-${chainId}-${assetAddress}`,

@@ -194,11 +194,14 @@ const MobileActionSheet = ({
         <div className="flex items-center gap-3 px-6 py-4">
           <div className="relative">
             <img
-              src={asset.image}
-              className="w-11 h-11 rounded-full shadow-sm"
+              src={
+                asset.image ||
+                `https://ui-avatars.com/api/?name=${encodeURIComponent(asset.symbol)}&background=random`
+              }
+              className="w-11 h-11 rounded-full shadow-sm object-cover"
               alt={asset.symbol}
               onError={e => {
-                e.currentTarget.src = `https://ui-avatars.com/api/?name=${asset.symbol}&background=random`;
+                e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(asset.symbol)}&background=random`;
               }}
             />
             <div className="absolute -bottom-1 -right-1 w-[20px] h-[20px] rounded-full bg-secondary border border-color flex items-center justify-center shadow-sm">
@@ -381,11 +384,14 @@ const AssetRow = memo(
             {/* Token icon */}
             <div className="relative shrink-0">
               <img
-                src={asset.image}
-                className="w-9 h-9 rounded-full bg-[var(--color-bg-tertiary)] group-hover:scale-105 transition-transform"
+                src={
+                  asset.image ||
+                  `https://ui-avatars.com/api/?name=${encodeURIComponent(asset.symbol)}&background=random`
+                }
+                className="w-9 h-9 rounded-full bg-[var(--color-bg-tertiary)] object-cover group-hover:scale-105 transition-transform"
                 alt={asset.symbol}
                 onError={e => {
-                  e.currentTarget.src = `https://ui-avatars.com/api/?name=${asset.symbol}&background=random`;
+                  e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(asset.symbol)}&background=random`;
                 }}
               />
               <div className="absolute -bottom-1 -right-1 w-[18px] h-[18px] rounded-full bg-[var(--color-bg-secondary)] border border-[var(--color-border)] flex items-center justify-center">

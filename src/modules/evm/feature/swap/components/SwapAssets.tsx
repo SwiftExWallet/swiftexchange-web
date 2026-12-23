@@ -37,6 +37,7 @@ import { WalletType } from '../../../../walletconnect/constants/Wallet';
 import { useStellarAccountStatus } from '../../../../walletconnect/hooks/useStellarAccountStatus';
 import { useWalletConnect } from '../../../../walletconnect/hooks/useWalletConnect';
 import { useGlobalTxStore } from '../../../../walletconnect/store/globalTxStore';
+import { usePortfolioStore } from '../../../../walletconnect/store/portfolioStore';
 import { useWalletStore } from '../../../../walletconnect/store/walletConnectStore';
 import { portfolioUtils } from '../../../../walletconnect/utils/portfolioUtils';
 import { getTokensForChain } from '../../../service/tokenListService';
@@ -147,6 +148,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const [isGasStationEstimating, setIsGasStationEstimating] = useState(false);
   const [isGasStationInfoOpen, setIsGasStationInfoOpen] = useState(false);
   const [swapTab, setSwapTab] = useState<'swap' | 'cctp'>('swap');
+  const [maxGasNotice, setMaxGasNotice] = useState<string | null>(null);
 
   const rwa = useRwaSwapIntegration({
     fromChainId,
@@ -341,12 +343,22 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
       const rwaFallback = findEvmRwaAsset(fromChainId, sellAssetAddress);
       if (rwaFallback) {
+        const storeMatch = usePortfolioStore
+          .getState()
+          .assets.find(
+            a =>
+              String(a.chainId) === String(fromChainId) &&
+              matchesAddress(a, rwaFallback.address || sellAssetAddress)
+          );
         return {
           id: `rwa-${rwaFallback.id}`,
           symbol: rwaFallback.symbol,
           name: rwaFallback.name,
           logoURI: rwaFallback.logo || undefined,
-          balance: '0',
+          balance:
+            storeMatch && storeMatch.balance !== null && storeMatch.balance !== undefined
+              ? toPlainString(storeMatch.balance)
+              : '0',
           decimals: rwaFallback.decimals,
           isNative: false,
           address: rwaFallback.address || '',
@@ -463,12 +475,22 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     if (buyAssetSymbol) {
       const rwaFallback = findEvmRwaAsset(toChainId, buyAssetAddress);
       if (rwaFallback) {
+        const storeMatch = usePortfolioStore
+          .getState()
+          .assets.find(
+            a =>
+              String(a.chainId) === String(toChainId) &&
+              matchesAddress(a, rwaFallback.address || buyAssetAddress)
+          );
         return {
           id: `rwa-${rwaFallback.id}`,
           symbol: rwaFallback.symbol,
           name: rwaFallback.name,
           logoURI: rwaFallback.logo || undefined,
-          balance: '0',
+          balance:
+            storeMatch && storeMatch.balance !== null && storeMatch.balance !== undefined
+              ? toPlainString(storeMatch.balance)
+              : '0',
           decimals: rwaFallback.decimals,
           isNative: false,
           address: rwaFallback.address || '',
@@ -632,6 +654,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     useSwapStore.getState().clearPendingTx();
     setCurrentQuote({ source: null, data: null, error: null, loading: false });
     setCrossChainWarning(null);
+    setMaxGasNotice(null);
     setSellAmount('');
     setShowFusionScreen(false);
   }, [resetSwap, setCurrentQuote, setSellAmount]);
@@ -832,6 +855,8 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     }
   }, [fromChainId, fetchTokenList]);
 
+  const hasSwapAssets = swapAssets.length > 0;
+
   useEffect(() => {
     if (isConnected && !isChainSwitching) {
       if (isStellar(fromChainId)) {
@@ -848,7 +873,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     stellarAddress,
     isChainSwitching,
     updateTokenBalances,
-    swapAssets.length,
+    hasSwapAssets,
     actionType,
     fromChainId,
   ]);
@@ -989,6 +1014,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const handleMaxAmount = useCallback(() => {
     if (!selectedSellAsset || selectedSellAsset.balance === undefined) return;
 
+    const rawBal = Number(selectedSellAsset.balance || 0);
     const maxAmt = calculateMaxSwapAmount({
       balance: selectedSellAsset.balance,
       decimals: selectedSellAsset.decimals || 18,
@@ -1001,9 +1027,18 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
       bridgeNativeFee: currentQuote.data?.fee?.native?.amount || null,
     });
 
+    if (rawBal > 0 && selectedSellAsset.isNative && maxAmt === '0') {
+      setMaxGasNotice(
+        `Your ${sellAssetSymbol} balance is too low to cover the network gas fee reserve.`
+      );
+      return;
+    }
+
+    setMaxGasNotice(null);
     setSellAmount(maxAmt);
   }, [
     selectedSellAsset,
+    sellAssetSymbol,
     fromChainId,
     isGasless,
     currentQuote.source,
@@ -1471,8 +1506,17 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                       const effAddress = isNat
                         ? 'native'
                         : a.contract || a.address || a.issuer || '';
+                      const didChange =
+                        String(fromChainId) !== String(targetChainId) ||
+                        sellAssetSymbol.toUpperCase() !== String(a.symbol || '').toUpperCase() ||
+                        (sellAssetAddress || '').toLowerCase() !== effAddress.toLowerCase();
                       setSellAssetSymbol(a.symbol);
                       setSellAssetAddress(effAddress);
+                      if (didChange) {
+                        setSellAmount('');
+                        setMaxGasNotice(null);
+                        setCurrentQuote({ source: null, data: null, error: null, loading: false });
+                      }
                       if (
                         a.isRwa &&
                         a.rwaAsset &&
@@ -1499,7 +1543,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                   })
                 }
                 className="flex items-center gap-2 bg-secondary rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 hover:bg-hover active:scale-[0.98] transition-all relative group flex-[0_0_auto] min-w-0"
-                style={{ width: 'clamp(120px, 32vw, 160px)' }}
+                style={{ width: 'clamp(132px, 34vw, 172px)' }}
               >
                 <div className="relative min-w-[36px] sm:min-w-[40px]">
                   <img
@@ -1562,6 +1606,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                         val = parts[0] + '.' + parts[1].slice(0, decimals);
                       }
                     }
+                    setMaxGasNotice(null);
                     setSellAmount(val);
                   }}
                 />
@@ -1608,6 +1653,12 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                 </span>
               )}
             </div>
+            {maxGasNotice && (
+              <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-400">
+                <AlertCircle size={13} className="shrink-0" />
+                <span>{maxGasNotice}</span>
+              </div>
+            )}
           </div>
 
           {/* Swap Middle Button */}
@@ -1654,8 +1705,17 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                       const effAddress = isNat
                         ? 'native'
                         : a.contract || a.address || a.issuer || '';
+                      const didChange =
+                        String(toChainId) !== String(targetChainId) ||
+                        buyAssetSymbol.toUpperCase() !== String(a.symbol || '').toUpperCase() ||
+                        (buyAssetAddress || '').toLowerCase() !== effAddress.toLowerCase();
                       setBuyAssetSymbol(a.symbol);
                       setBuyAssetAddress(effAddress);
+                      if (didChange) {
+                        setSellAmount('');
+                        setMaxGasNotice(null);
+                        setCurrentQuote({ source: null, data: null, error: null, loading: false });
+                      }
                       if (
                         a.isRwa &&
                         a.rwaAsset &&
@@ -1688,7 +1748,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                   })
                 }
                 className="flex items-center gap-2 bg-secondary rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 hover:bg-hover active:scale-[0.98] transition-all relative group flex-[0_0_auto] min-w-0"
-                style={{ width: 'clamp(120px, 32vw, 160px)' }}
+                style={{ width: 'clamp(132px, 34vw, 172px)' }}
               >
                 <div className="relative min-w-[36px] sm:min-w-[40px]">
                   <img
