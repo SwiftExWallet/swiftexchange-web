@@ -37,7 +37,6 @@ const NetworkSwitch: React.FC = () => {
       await setNetwork(newNetwork);
     } catch (error) {
       console.error('[NetworkSwitch] Error switching network:', error);
-      alert('Failed to switch network. Please try again.');
     }
   };
 

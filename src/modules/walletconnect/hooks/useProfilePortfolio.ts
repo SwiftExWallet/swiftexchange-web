@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { type Asset } from '../store/portfolioStore';
+import { selectIsAnyWalletConnected, useWalletStore } from '../store/walletConnectStore';
 import { portfolioUtils } from '../utils/portfolioUtils';
 import { useWalletAssets } from './useWalletAssets';
-import { useWalletConnect, useWalletNetwork } from './useWalletConnect';
 
 export type PortfolioTab = 'total' | 'evm' | 'stellar';
 
@@ -13,8 +13,9 @@ export interface ChainFilter {
 }
 
 export function useProfilePortfolio() {
-  const { connectedWallets, isAnyWalletConnected } = useWalletConnect();
-  const { network } = useWalletNetwork();
+  const connectedWallets = useWalletStore(state => state.connectedWallets);
+  const isAnyWalletConnected = useWalletStore(selectIsAnyWalletConnected);
+  const network = useWalletStore(state => state.network);
   const { assets, loading, isRefreshing, refetch, hasError } = useWalletAssets(network);
 
   // Group assets by chain type

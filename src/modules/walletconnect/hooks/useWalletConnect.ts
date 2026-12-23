@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import {
   formatWalletDeepLink,
@@ -17,39 +18,75 @@ import {
 } from '../store/walletConnectStore';
 
 export const useWalletConnect = () => {
-  const connectedWallets = useWalletStore(state => state.connectedWallets);
-  const connectionStatus = useWalletStore(state => state.connectionStatus);
-  const isModalOpen = useWalletStore(state => state.isModalOpen);
-  const network = useWalletStore(state => state.network);
-  const isRestoringSession = useWalletStore(state => state.isRestoringSession);
-  const hasRestoredSessions = useWalletStore(state => state.hasRestoredSessions);
-  const session = useWalletStore(state => state.session);
-  const pairingUri = useWalletStore(state => state.pairingUri);
-  const connectingWalletId = useWalletStore(state => state.connectingWalletId);
-  const setPairingUri = useWalletStore(state => state.setPairingUri);
-  const setConnectingWalletId = useWalletStore(state => state.setConnectingWalletId);
-
-  const isAuthenticated = useWalletStore(state => state.isAuthenticated);
-  const isAuthenticating = useWalletStore(state => state.isAuthenticating);
-  const authError = useWalletStore(state => state.authError);
-  const authenticatedChain = useWalletStore(state => state.authenticatedChain);
-  const linkedChains = useWalletStore(state => state.linkedChains);
-  const tradingAuthEnabled = useWalletStore(state => state.tradingAuthEnabled);
-  const setTradingAuthEnabled = useWalletStore(state => state.setTradingAuthEnabled);
-  const authenticateEvm = useWalletStore(state => state.authenticateEvm);
-  const authenticateStellar = useWalletStore(state => state.authenticateStellar);
-  const logoutAuth = useWalletStore(state => state.logoutAuth);
-
-  const connectWallet = useWalletStore(state => state.connectWallet);
-  const connectUnified = useWalletStore(state => state.connectUnified);
-  const disconnect = useWalletStore(state => state.disconnect);
-  const restoreSessions = useWalletStore(state => state.restoreSessions);
-  const setNetwork = useWalletStore(state => state.setNetwork);
-  const openModal = useWalletStore(state => state.openModal);
-  const closeModal = useWalletStore(state => state.closeModal);
-  const isConnected = useWalletStore(state => state.isConnected);
-  const isConnecting = useWalletStore(state => state.isConnecting);
-  const checkSessionHealth = useWalletStore(state => state.checkSessionHealth);
+  const {
+    connectedWallets,
+    connectionStatus,
+    isModalOpen,
+    network,
+    isRestoringSession,
+    hasRestoredSessions,
+    session,
+    pairingUri,
+    connectingWalletId,
+    setPairingUri,
+    setConnectingWalletId,
+    isAuthenticated,
+    isAuthenticating,
+    authError,
+    authenticatedChain,
+    linkedChains,
+    tradingAuthEnabled,
+    setTradingAuthEnabled,
+    authenticateEvm,
+    authenticateStellar,
+    logoutAuth,
+    connectWallet,
+    connectUnified,
+    disconnect,
+    disconnectAll,
+    restoreSessions,
+    setNetwork,
+    openModal,
+    closeModal,
+    isConnected,
+    isConnecting,
+    checkSessionHealth,
+  } = useWalletStore(
+    useShallow(state => ({
+      connectedWallets: state.connectedWallets,
+      connectionStatus: state.connectionStatus,
+      isModalOpen: state.isModalOpen,
+      network: state.network,
+      isRestoringSession: state.isRestoringSession,
+      hasRestoredSessions: state.hasRestoredSessions,
+      session: state.session,
+      pairingUri: state.pairingUri,
+      connectingWalletId: state.connectingWalletId,
+      setPairingUri: state.setPairingUri,
+      setConnectingWalletId: state.setConnectingWalletId,
+      isAuthenticated: state.isAuthenticated,
+      isAuthenticating: state.isAuthenticating,
+      authError: state.authError,
+      authenticatedChain: state.authenticatedChain,
+      linkedChains: state.linkedChains,
+      tradingAuthEnabled: state.tradingAuthEnabled,
+      setTradingAuthEnabled: state.setTradingAuthEnabled,
+      authenticateEvm: state.authenticateEvm,
+      authenticateStellar: state.authenticateStellar,
+      logoutAuth: state.logoutAuth,
+      connectWallet: state.connectWallet,
+      connectUnified: state.connectUnified,
+      disconnect: state.disconnect,
+      disconnectAll: state.disconnectAll,
+      restoreSessions: state.restoreSessions,
+      setNetwork: state.setNetwork,
+      openModal: state.openModal,
+      closeModal: state.closeModal,
+      isConnected: state.isConnected,
+      isConnecting: state.isConnecting,
+      checkSessionHealth: state.checkSessionHealth,
+    }))
+  );
 
   useEffect(() => {
     if (!hasRestoredSessions && !isRestoringSession) {
@@ -57,17 +94,13 @@ export const useWalletConnect = () => {
     }
   }, [hasRestoredSessions, isRestoringSession, restoreSessions]);
 
-  const isAnyWalletConnected = useMemo(
-    () => Object.keys(connectedWallets).length > 0,
-    [connectedWallets]
-  );
-
-  const connectedCount = useMemo(() => Object.keys(connectedWallets).length, [connectedWallets]);
-
   const activeSessions = useMemo(
     () => Object.keys(connectedWallets) as WalletType[],
     [connectedWallets]
   );
+
+  const connectedCount = activeSessions.length;
+  const isAnyWalletConnected = connectedCount > 0;
 
   const getProvider = useCallback(
     (type: WalletType) => {
@@ -89,56 +122,96 @@ export const useWalletConnect = () => {
 
   const getInstalledWallets = useCallback(() => walletService.getInstalledWallets(), []);
 
-  const disconnectAll = useWalletStore(state => state.disconnectAll);
+  return useMemo(
+    () => ({
+      connectedWallets,
+      connectionStatus,
+      network,
+      isRestoringSession,
+      session,
 
-  return {
-    connectedWallets,
-    connectionStatus,
-    network,
-    isRestoringSession,
-    session,
+      isAuthenticated,
+      isAuthenticating,
+      authError,
+      authenticatedChain,
+      linkedChains,
+      tradingAuthEnabled,
+      setTradingAuthEnabled,
+      authenticateEvm,
+      authenticateStellar,
+      logoutAuth,
 
-    isAuthenticated,
-    isAuthenticating,
-    authError,
-    authenticatedChain,
-    linkedChains,
-    tradingAuthEnabled,
-    setTradingAuthEnabled,
-    authenticateEvm,
-    authenticateStellar,
-    logoutAuth,
+      isAnyWalletConnected,
+      connectedCount,
+      activeSessions,
 
-    isAnyWalletConnected,
-    connectedCount,
-    activeSessions,
+      isModalOpen,
+      connectWallet,
+      connectUnified,
+      disconnect,
+      disconnectAll,
+      restoreSessions,
+      checkSessionHealth,
 
-    isModalOpen,
-    connectWallet,
-    connectUnified,
-    disconnect,
-    disconnectAll,
-    restoreSessions,
-    checkSessionHealth,
+      setNetwork,
 
-    setNetwork,
+      openModal,
+      closeModal,
 
-    openModal,
-    closeModal,
+      isConnected,
+      isConnecting,
 
-    isConnected,
-    isConnecting,
+      pairingUri,
+      connectingWalletId,
+      setPairingUri,
+      setConnectingWalletId,
 
-    pairingUri,
-    connectingWalletId,
-    setPairingUri,
-    setConnectingWalletId,
-
-    getProvider,
-    getWalletInfo,
-    getConnectionStatus,
-    getInstalledWallets,
-  };
+      getProvider,
+      getWalletInfo,
+      getConnectionStatus,
+      getInstalledWallets,
+    }),
+    [
+      connectedWallets,
+      connectionStatus,
+      network,
+      isRestoringSession,
+      session,
+      isAuthenticated,
+      isAuthenticating,
+      authError,
+      authenticatedChain,
+      linkedChains,
+      tradingAuthEnabled,
+      setTradingAuthEnabled,
+      authenticateEvm,
+      authenticateStellar,
+      logoutAuth,
+      isAnyWalletConnected,
+      connectedCount,
+      activeSessions,
+      isModalOpen,
+      connectWallet,
+      connectUnified,
+      disconnect,
+      disconnectAll,
+      restoreSessions,
+      checkSessionHealth,
+      setNetwork,
+      openModal,
+      closeModal,
+      isConnected,
+      isConnecting,
+      pairingUri,
+      connectingWalletId,
+      setPairingUri,
+      setConnectingWalletId,
+      getProvider,
+      getWalletInfo,
+      getConnectionStatus,
+      getInstalledWallets,
+    ]
+  );
 };
 
 export const useEVMWallet = () => {
@@ -342,6 +415,13 @@ export const useExtensionDetector = () => {
 export const useWalletDeepLink = (walletId?: string | null) => {
   const pairingUri = useWalletStore(state => state.pairingUri);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const urls = useMemo(() => {
     if (!walletId || !pairingUri) return null;
@@ -363,22 +443,29 @@ export const useWalletDeepLink = (walletId?: string | null) => {
     try {
       await navigator.clipboard.writeText(pairingUri);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
       return true;
     } catch {
       return false;
     }
   }, [pairingUri]);
 
-  return {
-    pairingUri,
-    deepLink,
-    nativeUrl: urls?.native,
-    universalUrl: urls?.universal,
-    isUriReady: !!pairingUri,
-    isGenerating: !pairingUri,
-    copied,
-    openApp,
-    copyUri,
-  };
+  return useMemo(
+    () => ({
+      pairingUri,
+      deepLink,
+      nativeUrl: urls?.native,
+      universalUrl: urls?.universal,
+      isUriReady: !!pairingUri,
+      isGenerating: !pairingUri,
+      copied,
+      openApp,
+      copyUri,
+    }),
+    [pairingUri, deepLink, urls, copied, openApp, copyUri]
+  );
 };

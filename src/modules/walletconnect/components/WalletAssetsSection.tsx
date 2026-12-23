@@ -14,12 +14,12 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
 import { FixedSizeList } from 'react-window';
+import { useShallow } from 'zustand/react/shallow';
 
 import { ROUTES } from '../../../constants/routes';
 import { getChainLogoUrl } from '../../evm/utils/Chainregistry';
 import { useIsMobile } from '../../perps/components/chart/hooks/useIsMobile';
 import { useWalletAssets } from '../hooks/useWalletAssets';
-import { useWalletConnect } from '../hooks/useWalletConnect';
 import { type Asset } from '../store/portfolioStore';
 import type { ProviderStatus } from '../store/portfolioStore';
 import { useWalletStore } from '../store/walletConnectStore';
@@ -143,9 +143,11 @@ const MobileActionSheet = ({
   const canTrade = canTradeAsset(asset);
 
   useEffect(() => {
-    document.body.style.overflow = isOpen ? 'hidden' : '';
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = '';
+      document.body.style.overflow = prevOverflow;
     };
   }, [isOpen]);
 
@@ -684,8 +686,13 @@ const WalletAssetsSection = () => {
   const { t } = useTranslation('trading');
   const navigate = useNavigate();
   const isMobile = useIsMobile();
-  const network = useWalletStore(s => s.network);
-  const { connectedWallets, openModal } = useWalletConnect();
+  const { network, connectedWallets, openModal } = useWalletStore(
+    useShallow(s => ({
+      network: s.network,
+      connectedWallets: s.connectedWallets,
+      openModal: s.openModal,
+    }))
+  );
   const { assets, loading, isRefreshing, hasError, errorMessage, providerStatus, refetch } =
     useWalletAssets(network);
 
@@ -724,7 +731,7 @@ const WalletAssetsSection = () => {
     (asset: Asset) => {
       navigate(ROUTES.TRADING_EVM_SWAP, { state: { selectedAsset: asset } });
     },
-    [navigate, ROUTES.TRADING_EVM_SWAP]
+    [navigate]
   );
 
   const handleSend = useCallback(

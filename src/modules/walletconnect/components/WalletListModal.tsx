@@ -17,12 +17,17 @@ const WALLETCONNECT_ICON =
   'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRWu9CeO85RIMN2ixs9U_6YhnatWBxtCzn6L_e7QRO_CiEV1SB0LGbSXJijfHYt0N46slY&usqp=CAU';
 
 export const WalletListModal: React.FC = () => {
+  const isModalOpen = useWalletStore(s => s.isModalOpen);
+  if (!isModalOpen) return null;
+  return <WalletListModalContent />;
+};
+
+const WalletListModalContent: React.FC = () => {
   const { t } = useTranslation('trading');
   const {
     connectedWallets,
     isModalOpen,
     closeModal,
-    cancelConnection,
     connectWallet,
     connectUnified,
     disconnect,
@@ -38,7 +43,6 @@ export const WalletListModal: React.FC = () => {
       connectedWallets: s.connectedWallets,
       isModalOpen: s.isModalOpen,
       closeModal: s.closeModal,
-      cancelConnection: s.cancelConnection,
       connectWallet: s.connectWallet,
       connectUnified: s.connectUnified,
       disconnect: s.disconnect,
@@ -59,7 +63,12 @@ export const WalletListModal: React.FC = () => {
 
   const [connectingWallet, setConnectingWallet] = useState<string | null>(null);
   const [disconnectingType, setDisconnectingType] = useState<WalletType | null>(null);
-  const [viewMode, setViewMode] = useState<'onboarding' | 'wallets'>('wallets');
+  const [viewMode, setViewMode] = useState<'onboarding' | 'wallets'>(() => {
+    const state = useWalletStore.getState();
+    const hasEvm = Boolean(state.connectedWallets.evm?.address);
+    const hasStellar = Boolean(state.connectedWallets.stellar?.address);
+    return (hasEvm || hasStellar) && !state.isAuthenticated ? 'onboarding' : 'wallets';
+  });
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -181,27 +190,12 @@ export const WalletListModal: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (isModalOpen) {
-      document.body.style.overflow = 'hidden';
-      setError(null);
-      setConnectingWallet(null);
-      const hasEvm = Boolean(useWalletStore.getState().connectedWallets.evm?.address);
-      const hasStellar = Boolean(useWalletStore.getState().connectedWallets.stellar?.address);
-      if ((hasEvm || hasStellar) && !useWalletStore.getState().isAuthenticated) {
-        setViewMode('onboarding');
-      } else {
-        setViewMode('wallets');
-      }
-    } else {
-      document.body.style.overflow = 'unset';
-      setConnectingWallet(null);
-      setError(null);
-      setViewMode('wallets');
-    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = 'unset';
+      document.body.style.overflow = prevOverflow;
     };
-  }, [isModalOpen]);
+  }, []);
 
   useEffect(() => {
     if (!isModalOpen || viewMode !== 'onboarding' || !isSetupDone) return;
@@ -232,22 +226,25 @@ export const WalletListModal: React.FC = () => {
     }
   }, []);
 
-  const startConnectTimeout = () => {
+  const startConnectTimeout = useCallback(() => {
     clearConnectTimeout();
     connectTimeoutRef.current = window.setTimeout(() => {
       setConnectingWallet(null);
       setError('Connection timed out. Please try again.');
     }, 125_000);
-  };
+  }, [clearConnectTimeout]);
 
-  const showError = (message: string) => {
-    clearErrorTimeout();
-    setError(message);
-    errorTimeoutRef.current = window.setTimeout(() => {
-      setError(null);
-      errorTimeoutRef.current = null;
-    }, 5000);
-  };
+  const showError = useCallback(
+    (message: string) => {
+      clearErrorTimeout();
+      setError(message);
+      errorTimeoutRef.current = window.setTimeout(() => {
+        setError(null);
+        errorTimeoutRef.current = null;
+      }, 5000);
+    },
+    [clearErrorTimeout]
+  );
 
   const handleUnifiedConnect = useCallback(async () => {
     if (connectingWallet || disconnectingType) return;
@@ -281,7 +278,15 @@ export const WalletListModal: React.FC = () => {
         showError(msg || 'Connection failed. Please try again.');
       }
     }
-  }, [connectUnified, connectingWallet, disconnectingType, handleComplete, clearConnectTimeout]);
+  }, [
+    connectUnified,
+    connectingWallet,
+    disconnectingType,
+    handleComplete,
+    clearConnectTimeout,
+    startConnectTimeout,
+    showError,
+  ]);
 
   const handleSwiftExUnifiedConnect = useCallback(async () => {
     if (connectingWallet || disconnectingType) return;
@@ -315,7 +320,15 @@ export const WalletListModal: React.FC = () => {
         showError(msg || 'Connection failed. Please try again.');
       }
     }
-  }, [connectUnified, connectingWallet, disconnectingType, handleComplete, clearConnectTimeout]);
+  }, [
+    connectUnified,
+    connectingWallet,
+    disconnectingType,
+    handleComplete,
+    clearConnectTimeout,
+    startConnectTimeout,
+    showError,
+  ]);
 
   const handleWalletClick = useCallback(
     async (wallet: WalletConfig) => {
@@ -363,7 +376,15 @@ export const WalletListModal: React.FC = () => {
         }
       }
     },
-    [connectWallet, connectingWallet, disconnectingType, handleComplete, clearConnectTimeout]
+    [
+      connectWallet,
+      connectingWallet,
+      disconnectingType,
+      handleComplete,
+      clearConnectTimeout,
+      startConnectTimeout,
+      showError,
+    ]
   );
 
   const handleDisconnect = useCallback(
@@ -379,7 +400,7 @@ export const WalletListModal: React.FC = () => {
         showError(err?.message || 'Failed to disconnect. Please try again.');
       }
     },
-    [disconnect, disconnectingType, connectingWallet]
+    [disconnect, disconnectingType, connectingWallet, showError]
   );
 
   const handleModalClose = useCallback(() => {
@@ -394,11 +415,9 @@ export const WalletListModal: React.FC = () => {
     setConnectingWallet(null);
     setError(null);
     setViewMode('wallets');
-    cancelConnection();
     closeModal();
   }, [
     activeAgent.deriveState,
-    cancelConnection,
     clearConnectTimeout,
     clearErrorTimeout,
     closeModal,
