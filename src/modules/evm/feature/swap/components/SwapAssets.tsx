@@ -1466,11 +1466,11 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
             )}
 
           {/* Pay Card */}
-          <div className="bg-tertiary rounded-2xl p-4 py-6 lg:p-6 shadow-sm relative overflow-hidden flex flex-col border border-divider/50 w-full max-w-full">
-            <div
-              className={`absolute left-0 top-0 bottom-0 w-1 bg-brand transition-all duration-300 ${isInputFocused ? 'opacity-100 scale-y-100' : 'opacity-0 scale-y-50'}`}
-            />
-
+          <div
+            className={`bg-tertiary rounded-2xl p-4 py-6 lg:p-6 relative overflow-hidden flex flex-col border transition-colors w-full max-w-full ${
+              isInputFocused ? 'border-[var(--color-border-dark)]' : 'border-divider/50'
+            }`}
+          >
             <div className="flex justify-between items-center mb-4 sm:mb-6">
               <label className="text-xs font-black uppercase tracking-[0.15em] text-muted opacity-90">
                 {t('swap.youPay')}

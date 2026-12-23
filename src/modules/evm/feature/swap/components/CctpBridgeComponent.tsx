@@ -684,22 +684,20 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
       ) : !transfer ? (
         <div className="space-y-0 relative">
           {/* Pay Card - Monolithic Native Swap Style */}
-          <div className="bg-tertiary rounded-2xl p-4 py-6 lg:p-6 shadow-sm relative overflow-hidden flex flex-col border border-divider/50 w-full max-w-full">
-            <div
-              className={`absolute left-0 top-0 bottom-0 w-1 bg-brand transition-all duration-300 ${
-                isInputFocused ? 'opacity-100 scale-y-100' : 'opacity-0 scale-y-50'
-              }`}
-            />
-
-            <div className="flex justify-between items-center mb-4 sm:mb-6">
-              <label className="text-xs font-black uppercase tracking-[0.15em] text-muted opacity-90">
+          <div
+            className={`bg-tertiary rounded-2xl p-4 py-5 lg:p-6 relative overflow-hidden flex flex-col border transition-colors w-full max-w-full ${
+              isInputFocused ? 'border-[var(--color-border-dark)]' : 'border-divider/50'
+            }`}
+          >
+            <div className="flex justify-between items-center mb-4 sm:mb-5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted opacity-90">
                 You Pay
               </label>
               {sourceUsdcBalance !== null && sourceUsdcBalance > 0 && (
                 <button
                   type="button"
                   onClick={handleMaxAmount}
-                  className="text-[10px] font-black text-brand hover:scale-110 active:scale-95 transition-all px-3 py-1 bg-brand/10 border border-brand/20 rounded-full"
+                  className="text-[10px] font-bold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] px-2.5 py-1 bg-[var(--color-bg-secondary)] hover:bg-[var(--color-bg-hover)] border border-[var(--color-border)]/70 rounded-full transition-colors cursor-pointer"
                 >
                   MAX
                 </button>
@@ -712,56 +710,52 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                   type="button"
                   onClick={openEvmChainSelector}
                   disabled={Boolean(transfer)}
-                  className="flex items-center gap-2 bg-secondary rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 hover:bg-hover active:scale-[0.98] transition-all relative group flex-[0_0_auto] min-w-0 disabled:opacity-60 disabled:cursor-not-allowed"
-                  style={{ width: 'clamp(120px, 32vw, 160px)' }}
+                  className="flex items-center gap-2.5 bg-secondary rounded-2xl px-3 sm:px-3.5 py-2.5 hover:bg-hover active:scale-[0.98] transition-all relative group shrink-0 min-w-[138px] max-w-[175px] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  <div className="relative min-w-[36px] sm:min-w-[40px]">
+                  <div className="relative shrink-0 w-9 h-9">
                     <img
                       src={USDC_LOGO}
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-tertiary object-cover shadow-sm"
+                      className="w-9 h-9 rounded-full bg-tertiary object-cover"
                       alt="USDC"
                     />
                     <img
                       src={selectedEvmChain.logo}
-                      className="absolute -bottom-1 -right-1 w-4 h-4 sm:w-4.5 sm:h-4.5 rounded-full border-2 border-secondary bg-secondary object-contain"
+                      className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border-2 border-secondary bg-secondary object-contain"
                       alt={selectedChainDisplayName}
                     />
                   </div>
-                  <div className="flex flex-col items-start pr-1 min-w-0 overflow-hidden">
-                    <span className="font-bold text-[13px] sm:text-[15px] leading-tight truncate w-full text-primary">
+                  <div className="flex flex-col items-start min-w-0">
+                    <span className="font-bold text-[13.5px] leading-tight whitespace-nowrap text-primary">
                       USDC
                     </span>
-                    <span className="text-[8px] sm:text-[9px] text-muted font-bold tracking-tight truncate w-full uppercase">
+                    <span className="text-[9.5px] text-muted font-medium tracking-tight truncate max-w-[78px] uppercase">
                       {selectedChainDisplayName}
                     </span>
                   </div>
                   <ChevronDown
                     size={13}
-                    className="text-muted group-hover:text-primary transition-all ml-auto flex-shrink-0"
+                    className="text-muted group-hover:text-primary transition-all ml-auto shrink-0"
                   />
                 </button>
               ) : (
-                <div
-                  className="flex items-center gap-2 bg-secondary rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 relative group flex-[0_0_auto] min-w-0"
-                  style={{ width: 'clamp(120px, 32vw, 160px)' }}
-                >
-                  <div className="relative min-w-[36px] sm:min-w-[40px]">
+                <div className="flex items-center gap-2.5 bg-secondary rounded-2xl px-3 sm:px-3.5 py-2.5 relative shrink-0 min-w-[126px]">
+                  <div className="relative shrink-0 w-9 h-9">
                     <img
                       src={USDC_LOGO}
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-tertiary object-cover shadow-sm"
+                      className="w-9 h-9 rounded-full bg-tertiary object-cover"
                       alt="USDC"
                     />
                     <img
                       src={STELLAR_LOGO}
-                      className="absolute -bottom-1 -right-1 w-4 h-4 sm:w-4.5 sm:h-4.5 rounded-full border-2 border-secondary bg-secondary object-contain"
+                      className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border-2 border-secondary bg-secondary object-contain"
                       alt="Stellar"
                     />
                   </div>
-                  <div className="flex flex-col items-start pr-1 min-w-0 overflow-hidden">
-                    <span className="font-bold text-[13px] sm:text-[15px] leading-tight truncate w-full text-primary">
+                  <div className="flex flex-col items-start min-w-0">
+                    <span className="font-bold text-[13.5px] leading-tight whitespace-nowrap text-primary">
                       USDC
                     </span>
-                    <span className="text-[8px] sm:text-[9px] text-muted font-bold tracking-tight truncate w-full uppercase">
+                    <span className="text-[9.5px] text-muted font-medium tracking-tight uppercase">
                       STELLAR
                     </span>
                   </div>

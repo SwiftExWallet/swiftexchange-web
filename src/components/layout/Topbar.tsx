@@ -82,7 +82,7 @@ const Topbar: React.FC = () => {
               { label: t('nav.perps'), href: ROUTES.TRADING_PERPS, isHot: true },
               { label: t('nav.swap'), href: ROUTES.TRADING_EVM_SWAP },
               { label: t('nav.markets'), href: ROUTES.MARKETS },
-              { label: t('nav.earn'), href: ROUTES.EARN, emoji: '💵' },
+              { label: t('nav.earn'), href: ROUTES.EARN },
             ].map(tab => {
               const isActive = loc.pathname === tab.href;
               return (
@@ -97,14 +97,7 @@ const Topbar: React.FC = () => {
                 >
                   <span>{tab.label}</span>
                   {tab.isHot ? (
-                    <Flame
-                      size={13}
-                      className="text-orange-500 fill-orange-500 drop-shadow-[0_0_6px_rgba(249,115,22,0.8)] animate-pulse shrink-0"
-                    />
-                  ) : (tab as any).emoji ? (
-                    <span className="text-[11px] leading-none select-none">
-                      {(tab as any).emoji}
-                    </span>
+                    <Flame size={12} className="text-orange-400 fill-orange-400 shrink-0" />
                   ) : null}
                 </button>
               );

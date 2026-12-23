@@ -40,16 +40,35 @@ const TransactionDetailsSheet: React.FC<TransactionDetailsSheetProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end md:justify-center md:items-center">
-      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity" onClick={onClose} />
-      <div className="relative w-full h-[85vh] md:max-w-lg bg-secondary rounded-t-2xl shadow-xl flex flex-col animate-in slide-in-from-bottom duration-300 md:hidden">
-        <div className="flex items-center justify-between p-4 border-b border-color shrink-0">
-          <h2 className="text-lg font-bold text-primary">Transaction Details</h2>
-          <button onClick={onClose} className="p-2 hover:bg-tertiary rounded-full transition-colors text-muted hover:text-primary">
-            <X size={20} />
+    <div className="fixed inset-0 z-50 flex flex-col justify-end md:hidden">
+      <div
+        className="fixed inset-0 bg-black/65 backdrop-blur-[2px] transition-opacity"
+        onClick={onClose}
+      />
+      <div
+        style={{ paddingBottom: 'env(safe-area-inset-bottom, 12px)' }}
+        className="relative w-full max-h-[86dvh] bg-[var(--color-bg-secondary)] border-t border-[var(--color-border)]/70 rounded-t-3xl flex flex-col overflow-hidden"
+      >
+        {/* Drag handle */}
+        <div className="flex justify-center pt-2.5 pb-1 shrink-0">
+          <div className="w-10 h-1 rounded-full bg-[var(--color-border-dark)]" />
+        </div>
+
+        <div className="flex items-center justify-between px-5 py-2.5 border-b border-[var(--color-border)]/50 shrink-0">
+          <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)] tracking-tight">
+            Transaction Details
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close details"
+            className="w-8 h-8 flex items-center justify-center rounded-full bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] transition-colors cursor-pointer"
+          >
+            <X size={16} />
           </button>
         </div>
-        <div className="flex-1 overflow-hidden p-4 bg-primary">
+
+        <div className="flex-1 overflow-y-auto">
           <TransactionDetailsView
             transaction={transaction}
             chainId={chainId}
@@ -57,6 +76,7 @@ const TransactionDetailsSheet: React.FC<TransactionDetailsSheetProps> = ({
             isSelf={isSelf}
             onRefresh={onRefresh}
             backendStatus={backendStatus}
+            embedded
           />
         </div>
       </div>

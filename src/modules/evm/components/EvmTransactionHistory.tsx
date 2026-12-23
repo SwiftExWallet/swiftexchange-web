@@ -691,13 +691,7 @@ const EvmTransactionHistory: React.FC = () => {
     }
   }, [selectedView, setSearchParams, searchParams]);
 
-  useEffect(() => {
-    if (walletAddress && typeof selectedView === 'number') {
-      fetchHistory();
-    }
-  }, [walletAddress, selectedView]);
-
-  const fetchHistory = async () => {
+  const fetchHistory = useCallback(async () => {
     if (!walletAddress || typeof selectedView !== 'number') return;
     setLoading(true);
     setError(null);
@@ -716,7 +710,13 @@ const EvmTransactionHistory: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [walletAddress, selectedView, currentNetwork]);
+
+  useEffect(() => {
+    if (walletAddress && typeof selectedView === 'number') {
+      void fetchHistory();
+    }
+  }, [walletAddress, selectedView, fetchHistory]);
 
   const loadMoreHistory = async () => {
     if (!walletAddress || typeof selectedView !== 'number' || !hasNextPage || loadingMore) return;
@@ -848,7 +848,7 @@ const EvmTransactionHistory: React.FC = () => {
           }
         };
         checkLocalStatus();
-      } else if (!isBypassed) {
+      } else if (!isBypassed && tx.status === 'pending') {
         getTransactionStatus({
           walletType: tx.fromChainSymbol || 'ETH',
           txHash: tx.hash,
@@ -886,43 +886,58 @@ const EvmTransactionHistory: React.FC = () => {
   }
 
   const HeaderActions = (
-    <div className="flex bg-tertiary rounded-lg p-1 gap-1 overflow-x-auto">
+    <div className="flex w-full md:w-auto max-w-full bg-[var(--color-bg-tertiary)] border border-[var(--color-border)]/60 rounded-xl p-1 gap-1 overflow-x-auto hide-scrollbar">
       {hasEvm && (
         <>
           <button
+            type="button"
             onClick={() => switchView('recent')}
-            className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 ${selectedView === 'recent' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'}`}
+            className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+              selectedView === 'recent'
+                ? 'bg-[var(--color-brand-primary)] text-white shadow-xs'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'
+            }`}
           >
             {t('transactions.recent')}
-            {hasPending && <span className="w-2 h-2 bg-yellow-500 rounded-full animate-pulse" />}
+            {hasPending && <span className="w-2 h-2 bg-yellow-400 rounded-full animate-pulse" />}
           </button>
           {availableChains.map(chain => (
             <button
               key={chain.chainId}
+              type="button"
               onClick={() => switchView(chain.chainId as ViewType)}
-              className={`px-3 py-1.5 flex items-center gap-1.5 rounded-md text-xs font-semibold transition-all ${selectedView === chain.chainId ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'}`}
+              className={`shrink-0 whitespace-nowrap px-2.5 py-1.5 flex items-center gap-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                selectedView === chain.chainId
+                  ? 'bg-[var(--color-brand-primary)] text-white shadow-xs'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'
+              }`}
             >
               <img
                 src={chain.imageUrl}
-                alt={chain.nativeCurrency.symbol}
-                className="w-4 h-4 rounded-full bg-secondary"
+                alt={chain.name}
+                className="w-4 h-4 rounded-full bg-secondary shrink-0"
               />
-              {chain.nativeCurrency.symbol}
+              <span>{chain.name.replace(/\s+One$/i, '')}</span>
             </button>
           ))}
         </>
       )}
       {hasStellar && (
         <button
+          type="button"
           onClick={() => switchView('stellar')}
-          className={`px-3 py-1.5 flex items-center gap-1.5 rounded-md text-xs font-semibold transition-all ${selectedView === 'stellar' ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-primary'}`}
+          className={`shrink-0 whitespace-nowrap px-2.5 py-1.5 flex items-center gap-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+            selectedView === 'stellar'
+              ? 'bg-[var(--color-brand-primary)] text-white shadow-xs'
+              : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'
+          }`}
         >
           <img
             src="https://coin-images.coingecko.com/coins/images/100/large/Stellar_symbol_black_RGB.png"
-            className="w-4 h-4 rounded-full bg-secondary"
+            className="w-4 h-4 rounded-full bg-secondary shrink-0"
             alt="Stellar"
           />
-          Stellar
+          <span>Stellar</span>
         </button>
       )}
     </div>
@@ -1176,78 +1191,55 @@ const EvmTransactionHistory: React.FC = () => {
               </div>
 
               <div className="flex-1 min-w-0">
-                {/* Label row */}
-                <div className="flex items-center gap-1.5 mb-1">
-                  <span className="text-xs font-semibold text-primary truncate leading-tight">
-                    {cleanLabel}
-                  </span>
-                  <span
-                    className={`inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 tracking-wide ${statusStyle}`}
-                  >
-                    {statusLabel}
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[13px] font-semibold text-[var(--color-text-primary)] truncate leading-tight">
+                    {showDualIcon
+                      ? fromAssetSymbol &&
+                        toAssetSymbol &&
+                        fromAssetSymbol.toUpperCase() !== toAssetSymbol.toUpperCase()
+                        ? `${fromAssetSymbol} → ${toAssetSymbol}`
+                        : `${cleanLabel} ${fromAssetSymbol || ''}`.trim()
+                      : `${cleanLabel}${fromAssetSymbol ? ` ${fromAssetSymbol}` : ''}`}
                   </span>
                   {isPending && (
-                    <Loader2 size={9} className="animate-spin text-yellow-500 shrink-0" />
-                  )}
-                  {isPending && isAllbridge && (
-                    <span className="text-[10px] text-muted ml-auto mr-1 font-medium flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-yellow-500/70 animate-pulse"></span>
-                      ~2m (<ElapsedTime startTime={tx.timestamp} />)
-                    </span>
+                    <Loader2 size={11} className="animate-spin text-yellow-400 shrink-0" />
                   )}
                 </div>
 
-                {showDualIcon ? (
-                  <div className="flex items-start gap-2">
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-[8px] text-muted uppercase tracking-wider font-semibold leading-none mb-0.5">
-                        {t('transactions.from')}
-                      </span>
-                      <span className="text-[9px] font-bold text-primary truncate leading-tight">
-                        {fromAssetSymbol || '—'}
-                      </span>
-                      <span className="text-[8px] text-muted truncate leading-tight">
-                        {fromChainName}
-                      </span>
-                    </div>
-
-                    <span className="text-muted text-[9px] mt-2 shrink-0">›</span>
-
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-[8px] text-muted uppercase tracking-wider font-semibold leading-none mb-0.5">
-                        {t('transactions.to')}
-                      </span>
-                      <span className="text-[9px] font-bold text-primary truncate leading-tight">
-                        {toAssetSymbol || '—'}
-                      </span>
-                      <span className="text-[8px] text-muted truncate leading-tight">
-                        {toChainName || fromChainName}
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-col min-w-0">
-                    <span className="text-[9px] font-bold text-primary truncate leading-tight">
-                      {fromAssetSymbol || '—'}
-                    </span>
-                    <span className="text-[8px] text-muted truncate leading-tight">
-                      {fromChainName}
-                    </span>
-                  </div>
-                )}
+                <div className="flex items-center gap-1.5 text-[11px] text-[var(--color-text-muted)] mt-0.5 truncate">
+                  <span className="truncate">
+                    {showDualIcon && toChainName && toChainName !== fromChainName
+                      ? `${fromChainName} → ${toChainName}`
+                      : fromChainName}
+                  </span>
+                  <span className="opacity-50 shrink-0">·</span>
+                  <span className="shrink-0">
+                    {isPending && isAllbridge ? (
+                      <>
+                        ~2m (<ElapsedTime startTime={tx.timestamp} />)
+                      </>
+                    ) : (
+                      formatRecentTime(tx.timestamp)
+                    )}
+                  </span>
+                </div>
               </div>
 
-              {/* Right: amount + explorer */}
-              <div className="flex flex-col items-end justify-center gap-1 shrink-0 ml-1">
-                {topAmount && bottomToken && (
-                  <div className="flex items-baseline gap-0.5">
-                    <span className="font-bold font-mono text-md text-primary">{topAmount}</span>
-                    <span className="text-sm text-muted font-medium">{bottomToken}</span>
+              {/* Right: amount + status pill + explorer */}
+              <div className="flex flex-col items-end justify-center gap-1 shrink-0 ml-1 tabular-nums">
+                {topAmount && bottomToken ? (
+                  <div className="text-[13px] font-semibold text-[var(--color-text-primary)] leading-tight whitespace-nowrap">
+                    {topAmount}{' '}
+                    <span className="text-[11.5px] font-medium text-[var(--color-text-muted)]">
+                      {bottomToken}
+                    </span>
                   </div>
-                )}
-                <div className="flex items-center gap-1">
-                  <span className="text-sm text-muted font-mono opacity-70">
-                    {formatRecentTime(tx.timestamp)}
+                ) : null}
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded-full leading-none shrink-0 ${statusStyle}`}
+                  >
+                    {statusLabel}
                   </span>
                   {tx.status === 'pending' && (
                     <button
@@ -1269,7 +1261,7 @@ const EvmTransactionHistory: React.FC = () => {
                       className="p-0.5 rounded bg-tertiary hover:bg-tertiary/80 text-muted hover:text-primary transition-colors flex items-center justify-center"
                       title="Refresh Status"
                     >
-                      <RefreshCw size={12} className={ordersLoading ? 'animate-spin' : ''} />
+                      <RefreshCw size={11} className={ordersLoading ? 'animate-spin' : ''} />
                     </button>
                   )}
                   {!isFusion && (
@@ -1288,10 +1280,10 @@ const EvmTransactionHistory: React.FC = () => {
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={e => e.stopPropagation()}
-                      className="p-0.5 rounded bg-tertiary hover:bg-tertiary/80 text-muted hover:text-primary transition-colors flex items-center justify-center"
+                      className="p-0.5 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors flex items-center justify-center"
                       title={isNearIntent ? 'View on NEAR Intents Explorer' : 'View on Explorer'}
                     >
-                      <ExternalLink size={12} />
+                      <ExternalLink size={11} />
                     </a>
                   )}
                 </div>

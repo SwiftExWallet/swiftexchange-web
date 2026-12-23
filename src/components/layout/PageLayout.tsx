@@ -39,74 +39,76 @@ const PageLayout: React.FC<PageLayoutProps> = ({
   };
 
   const minHeightClasses = {
-    sm: 'min-h-[380px]',
-    md: 'min-h-[440px]',
-    lg: 'min-h-[480px]',
-    xl: 'min-h-[520px]',
-    '2xl': 'min-h-[560px]',
-    '7xl': 'min-h-[580px] lg:h-[calc(100dvh-5rem)]',
-    full: 'min-h-[580px] h-full',
+    sm: 'sm:min-h-[380px]',
+    md: 'sm:min-h-[440px]',
+    lg: 'sm:min-h-[480px]',
+    xl: 'sm:min-h-[520px]',
+    '2xl': 'sm:min-h-[560px]',
+    '7xl': 'sm:min-h-[580px] lg:h-[calc(100dvh-5.5rem)]',
+    full: 'sm:min-h-[580px] h-full',
   };
 
-  return (
-    <div className="relative flex flex-col items-center justify-center min-h-[calc(100dvh-5rem)] p-3 sm:p-6 lg:p-8 bg-[var(--color-bg-primary)] overflow-hidden transition-colors">
-      {/* Broad Ambient Atmosphere Glow (Top Light Source) */}
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] max-w-[90vw] h-[350px] bg-gradient-to-b from-[var(--color-brand-primary)]/10 via-[var(--color-brand-accent)]/5 to-transparent blur-[120px] rounded-full pointer-events-none -z-10" />
+  const isWide = maxWidth === '7xl' || maxWidth === 'full';
 
-      {/* Main Crypto Card Container */}
+  return (
+    <div
+      className={`relative flex flex-col items-center justify-start min-h-[calc(100dvh-3.5rem)] sm:min-h-[calc(100dvh-5rem)] p-0 sm:px-5 lg:px-8 ${
+        isWide ? 'sm:py-4' : 'sm:py-6 lg:py-8'
+      } pb-12 sm:pb-10 bg-[var(--color-bg-primary)] overflow-x-clip transition-colors`}
+    >
+      {/* Main Clean Container — flush full-width on mobile, crisp framed card on desktop */}
       <div
         className={`
           w-full ${maxWidthClasses[maxWidth]} ${minHeightClasses[maxWidth]}
           relative
-          bg-[var(--color-bg-secondary)]
-          border border-[var(--color-border)]/80
-          shadow-2xl shadow-black/60
-          rounded-2xl
+          bg-[var(--color-bg-primary)] sm:bg-[var(--color-bg-secondary)]
+          sm:border sm:border-[var(--color-border)]/70
+          sm:rounded-2xl
           flex flex-col
-          overflow-hidden
-          transition-all duration-200 ease-out
+          sm:overflow-hidden
+          transition-colors duration-200
           ${className}
         `}
       >
-        {/* Subtle Top-Edge Highlight Line */}
-        <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-white/15 to-transparent pointer-events-none" />
-
-        {/* Card Header */}
-        <div className="shrink-0 overflow-x-auto max-w-screen p-4 sm:p-6 pb-3 sm:pb-4 border-b border-[var(--color-border)]/60">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 flex-1 min-w-0">
+        {/* Header */}
+        <div className="shrink-0 px-4 pt-4 pb-3 sm:px-6 sm:pt-5 sm:pb-4 border-b border-[var(--color-border)]/50">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 md:gap-4">
+            <div className="flex items-center gap-3 min-w-0">
               {showBackButton && onBack && (
                 <button
+                  type="button"
                   onClick={onBack}
-                  className="shrink-0 w-8 h-8 rounded-lg border border-[var(--color-border)] hover:border-[var(--color-brand-primary)] flex items-center justify-center text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)] transition-all duration-150 cursor-pointer"
+                  className="shrink-0 w-8 h-8 rounded-lg border border-[var(--color-border)]/70 bg-[var(--color-bg-secondary)] sm:bg-[var(--color-bg-tertiary)]/60 hover:border-[var(--color-border-dark)] flex items-center justify-center text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] transition-colors cursor-pointer"
                   aria-label="Go back"
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
               )}
               <div className="flex-1 min-w-0">
-                <h1 className="text-xl font-bold tracking-tight text-[var(--color-text-primary)] truncate">
+                <h1 className="text-lg sm:text-xl font-bold tracking-tight text-[var(--color-text-primary)] truncate leading-tight">
                   {title}
                 </h1>
                 {subtitle && (
-                  <p className="text-xs text-[var(--color-text-secondary)] mt-0.5 truncate">
+                  <p className="text-xs text-[var(--color-text-muted)] mt-0.5 truncate">
                     {subtitle}
                   </p>
                 )}
               </div>
             </div>
-            {headerActions && <div className="shrink-0">{headerActions}</div>}
+            {headerActions && (
+              <div className="w-full md:w-auto min-w-0 max-w-full">{headerActions}</div>
+            )}
           </div>
         </div>
 
-        {/* Scrollable Content Area */}
-        <div className="flex-1 overflow-y-auto scrollbar-thin p-3 lg:p-4 max-w-[100vw] min-h-[280px]">
+        {/* Content Area — natural scroll on mobile, clean internal scroll on wide desktop views */}
+        <div className="flex-1 sm:overflow-y-auto scrollbar-thin px-3.5 py-3.5 sm:p-5 max-w-full min-h-[240px]">
           {children}
         </div>
 
-        {/* Card Footer Area */}
+        {/* Footer Area */}
         {hasFooter && footerContent && (
-          <div className="shrink-0 p-3 sm:p-4 border-t border-[var(--color-border)]/60 bg-[var(--color-bg-tertiary)]/20">
+          <div className="shrink-0 px-4 py-3 sm:p-4 border-t border-[var(--color-border)]/50 bg-[var(--color-bg-secondary)] sm:bg-[var(--color-bg-tertiary)]/30">
             {footerContent}
           </div>
         )}
