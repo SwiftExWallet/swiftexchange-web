@@ -277,10 +277,93 @@ export class OneInchFusionProvider implements GaslessProvider {
     };
   }
 
+  /**
+   * Step 2 after a sponsored on-chain token approval confirms:
+   * builds the real 1inch Fusion typed-data order (only after allowance is live).
+   */
+  async buildOrderAfterApproval(
+    approvalSigningRequest: GaslessSigningRequest,
+    walletAddress: `0x${string}`
+  ): Promise<GaslessSigningRequest> {
+    const meta = approvalSigningRequest.metadata;
+    const chainId = approvalSigningRequest.chainId;
+    const quoteRaw = meta.quoteRaw as Record<string, unknown>;
+    const sellFormatted = String(meta.sellFormatted || '');
+    const buyFormatted = String(meta.buyFormatted || '');
+    const sellSymbol = String(meta.sellSymbol || '');
+    const buySymbol = String(meta.buySymbol || '');
+    const feeDisplay = String(meta.feeDisplay || '0 (Resolver-paid)');
+    const routeSummary = String(meta.routeSummary || '1inch Fusion Intent (Off-chain EIP-712)');
+
+    const res = await fetchApiResponseFromProxy<Record<string, unknown>>(
+      '/swap/1inch/buildFusionOrder',
+      'POST',
+      {
+        quote: quoteRaw,
+        tokenIn: meta.tokenIn,
+        tokenOut: meta.tokenOut,
+        amount: meta.amount,
+        walletAddress,
+        chain: meta.chain,
+        usePermit2: true,
+      }
+    );
+
+    const data = ((res.data as Record<string, unknown>)?.data || res.data) as Record<
+      string,
+      unknown
+    >;
+    const typedData = data?.typedData as GaslessSigningRequest['typedData'] | undefined;
+    const orderHash = String(data?.orderHash || '');
+
+    if (!typedData || !orderHash) {
+      throw new Error('Failed to build 1inch Fusion typed data order after approval.');
+    }
+
+    if (typedData.domain?.chainId !== undefined && Number(typedData.domain.chainId) !== chainId) {
+      throw new Error(
+        `Order domain chainId (${String(typedData.domain.chainId)}) does not match selected chain (${chainId}).`
+      );
+    }
+
+    return {
+      providerId: this.id,
+      chainId,
+      noticeTitle: 'Step 2 of 2: Sign gasless swap order',
+      noticeDescription:
+        'Approval confirmed! Sign this order off-chain (0 gas). A 1inch resolver will fill your swap.',
+      noticeType: 'order',
+      readablePreview: [
+        { label: 'Sell', value: `${sellFormatted} ${sellSymbol}` },
+        { label: 'Est. Receive', value: `${buyFormatted} ${buySymbol}` },
+        { label: 'Route', value: routeSummary },
+        { label: 'Network Fee', value: feeDisplay },
+        {
+          label: 'Chain',
+          value: `${get1InchChainSymbol(chainId)} (${toHexChainId(chainId)})`,
+        },
+      ],
+      typedData,
+      metadata: {
+        orderHash,
+        quoteId: data.quoteId || quoteRaw.quoteId,
+        extension: data.extension || '0x',
+        order: typedData.message,
+        chain: meta.chain,
+        needsOnChainApproval: false,
+        canPermit: false,
+        usePermit2: true,
+        permitStep: false,
+        approveStep: false,
+      },
+    };
+  }
+
   async buildSigningRequest(
     quote: GaslessQuote,
     walletAddress: `0x${string}`,
-    provider: Eip1193Provider
+    provider: Eip1193Provider,
+    walletCaps?: WalletCapabilities
   ): Promise<GaslessSigningRequest> {
     if (Date.now() > quote.expiresAt) {
       throw new Error('Quote expired. Please refresh and try again.');
@@ -382,6 +465,56 @@ export class OneInchFusionProvider implements GaslessProvider {
           canPermit = await supportsEip2612Permit(quote.sellToken.address, walletAddress, provider);
         }
       }
+    }
+
+    if (needsOnChainApproval && !canPermit) {
+      const canSponsorApprove = Boolean(
+        walletCaps?.supportsPaymasterService || walletCaps?.supportsEip7702
+      );
+      if (!canSponsorApprove) {
+        throw Object.assign(
+          new Error(
+            `${quote.sellToken.symbol} requires a 1st-time on-chain approval (permit is not supported), and this wallet does not support EIP-7702 or ERC-7677 paymasterService. Use Standard Swap to approve once, then future swaps can be 0-gas.`
+          ),
+          { fallbackToNormal: true }
+        );
+      }
+
+      // Skip /buildFusionOrder until the sponsored approval confirms on-chain.
+      return {
+        providerId: this.id,
+        chainId: quote.fromChainId,
+        noticeTitle: 'Step 1 of 2: Approve token (Gasless)',
+        noticeDescription: `${quote.sellToken.symbol} does not support off-chain permit. Sponsor the 1st-time approval first, then sign the 1inch Fusion swap order.`,
+        noticeType: 'order',
+        readablePreview: [
+          { label: 'Sell', value: `${sellFormatted} ${quote.sellToken.symbol}` },
+          { label: 'Est. Receive', value: `${buyFormatted} ${quote.buyToken.symbol}` },
+          { label: 'Approval', value: '1st-time On-chain (Sponsored)' },
+          { label: 'Network Fee', value: quote.feeDisplay },
+          {
+            label: 'Chain',
+            value: `${get1InchChainSymbol(quote.fromChainId)} (${toHexChainId(quote.fromChainId)})`,
+          },
+        ],
+        metadata: {
+          approveStep: true,
+          needsOnChainApproval: true,
+          canPermit: false,
+          quoteRaw: quote.raw,
+          tokenIn: quote.raw.tokenIn,
+          tokenOut: quote.raw.tokenOut,
+          amount: quote.sellAmountRaw,
+          chain: quote.raw.chainSymbol,
+          sellFormatted,
+          buyFormatted,
+          sellSymbol: quote.sellToken.symbol,
+          buySymbol: quote.buyToken.symbol,
+          feeDisplay: quote.feeDisplay,
+          routeSummary: quote.routeSummary,
+          ...(permit2ApproveTx ? { approveTx: permit2ApproveTx } : {}),
+        },
+      };
     }
 
     const res = await fetchApiResponseFromProxy<Record<string, unknown>>(

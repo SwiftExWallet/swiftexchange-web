@@ -734,6 +734,18 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     }
   }, [fromChainId, toChainId, isSameChainEvm, isGasless, setIsGasless, gasless.isEnabled]);
 
+  const hasPositiveSellAmount = parseFloat(sellAmount || '0') > 0;
+  const gasSellAssetAddress = (selectedSellAsset as { address?: string } | null)?.address || '';
+  const gasSellAssetDecimals = (selectedSellAsset as { decimals?: number } | null)?.decimals ?? 18;
+  const gasSellAssetIsNative = Boolean(
+    (selectedSellAsset as { isNative?: boolean } | null)?.isNative
+  );
+  const gasBuyAssetAddress = (selectedBuyAsset as { address?: string } | null)?.address || '';
+  const gasBuyAssetDecimals = (selectedBuyAsset as { decimals?: number } | null)?.decimals ?? 18;
+  const gasBuyAssetIsNative = Boolean(
+    (selectedBuyAsset as { isNative?: boolean } | null)?.isNative
+  );
+
   useEffect(() => {
     const active =
       gasless.isEnabled &&
@@ -741,9 +753,9 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
       gaslessRoute === 'pimlico_uniswap' &&
       isSameChainEvm &&
       Boolean(evmAddress) &&
-      Boolean(selectedSellAsset) &&
-      Boolean(selectedBuyAsset) &&
-      parseFloat(sellAmount || '0') > 0;
+      Boolean(sellAssetSymbol) &&
+      Boolean(buyAssetSymbol) &&
+      hasPositiveSellAmount;
 
     if (!active) {
       setGasStationEstimate(null);
@@ -760,18 +772,18 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
         Number(fromChainId),
         evmAddress as `0x${string}`,
         {
-          address: (selectedSellAsset as any).address || '',
+          address: gasSellAssetAddress,
           symbol: sellAssetSymbol,
-          decimals: (selectedSellAsset as any).decimals ?? 18,
+          decimals: gasSellAssetDecimals,
           chainId: Number(fromChainId),
-          isNative: Boolean((selectedSellAsset as any).isNative),
+          isNative: gasSellAssetIsNative,
         },
         {
-          address: (selectedBuyAsset as any).address || '',
+          address: gasBuyAssetAddress,
           symbol: buyAssetSymbol,
-          decimals: (selectedBuyAsset as any).decimals ?? 18,
+          decimals: gasBuyAssetDecimals,
           chainId: Number(toChainId),
-          isNative: Boolean((selectedBuyAsset as any).isNative),
+          isNative: gasBuyAssetIsNative,
         }
       )
       .then(result => {
@@ -801,11 +813,15 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     evmAddress,
     fromChainId,
     toChainId,
-    selectedSellAsset,
-    selectedBuyAsset,
+    gasSellAssetAddress,
+    gasSellAssetDecimals,
+    gasSellAssetIsNative,
+    gasBuyAssetAddress,
+    gasBuyAssetDecimals,
+    gasBuyAssetIsNative,
     sellAssetSymbol,
     buyAssetSymbol,
-    sellAmount,
+    hasPositiveSellAmount,
   ]);
 
   const {

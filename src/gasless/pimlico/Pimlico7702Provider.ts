@@ -71,6 +71,27 @@ const gasPriceCache = new Map<
   number,
   CacheEntry<{ fast: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } }>
 >();
+const serviceUnavailableUntil = new Map<number, number>();
+
+function isChainInCooldown(chainId: number): boolean {
+  const until = serviceUnavailableUntil.get(chainId);
+  return Boolean(until && until > Date.now());
+}
+
+function isServiceUnavailableError(err: unknown): boolean {
+  const e = err as { status?: number; message?: string; shortMessage?: string; details?: string };
+  if (e?.status === 503) return true;
+  const msg = `${e?.message ?? ''} ${e?.shortMessage ?? ''} ${e?.details ?? ''}`.toLowerCase();
+  return (
+    msg.includes('503') || msg.includes('not configured') || msg.includes('service unavailable')
+  );
+}
+
+function markChainCooldown(chainId: number, err: unknown): void {
+  if (isServiceUnavailableError(err)) {
+    serviceUnavailableUntil.set(chainId, Date.now() + GASLESS_CONFIG.errorCooldownMs);
+  }
+}
 
 const SIMPLE_7702_EXECUTE_ABI = parseAbi([
   'function executeBatch((address target,uint256 value,bytes data)[] calls)',
@@ -189,7 +210,7 @@ export class Pimlico7702Provider implements GaslessProvider {
    */
   async getSupportedGasTokenQuote(chainId: number, tokenAddress: string): Promise<TokenQuoteInfo> {
     const chain = VIEM_CHAINS[chainId];
-    if (!chain || !tokenAddress) return { supported: false };
+    if (!chain || !tokenAddress || isChainInCooldown(chainId)) return { supported: false };
 
     const cacheKey = `${chainId}:${tokenAddress.toLowerCase()}`;
     const cached = tokenQuoteCache.get(cacheKey);
@@ -200,7 +221,7 @@ export class Pimlico7702Provider implements GaslessProvider {
     try {
       const pimlicoClient = createPimlicoClient({
         chain,
-        transport: http(getPimlicoProxyUrl(chainId)),
+        transport: http(getPimlicoProxyUrl(chainId), { retryCount: 0 }),
       });
       const quotes = await pimlicoClient.getTokenQuotes({
         tokens: [getAddress(tokenAddress)],
@@ -219,7 +240,12 @@ export class Pimlico7702Provider implements GaslessProvider {
         expiresAt: Date.now() + GASLESS_CONFIG.tokenQuotesCacheTtlMs,
       });
       return result;
-    } catch {
+    } catch (err) {
+      markChainCooldown(chainId, err);
+      tokenQuoteCache.set(cacheKey, {
+        value: { supported: false },
+        expiresAt: Date.now() + GASLESS_CONFIG.errorCooldownMs,
+      });
       return { supported: false };
     }
   }
@@ -282,17 +308,18 @@ export class Pimlico7702Provider implements GaslessProvider {
     balance?: bigint;
   } | null> {
     const chain = VIEM_CHAINS[chainId];
-    if (!chain || !senderAddress) return null;
+    if (!chain || !senderAddress || isChainInCooldown(chainId)) return null;
 
     const pimlicoClient = createPimlicoClient({
       chain,
-      transport: http(getPimlicoProxyUrl(chainId)),
+      transport: http(getPimlicoProxyUrl(chainId), { retryCount: 0 }),
     });
     const publicClient = createPublicClient({ chain, transport: http() });
 
     // 1. Prefer sellToken if non-native and supported
     if (!sellToken.isNative && sellToken.address) {
       const q = await this.getSupportedGasTokenQuote(chainId, sellToken.address);
+      if (isChainInCooldown(chainId)) return null;
       if (q.supported && q.paymaster) {
         const balance = await publicClient
           .readContract({
@@ -356,8 +383,13 @@ export class Pimlico7702Provider implements GaslessProvider {
           // Skip token if balance check fails
         }
       }
-    } catch {
-      // Fallback if pimlico_getSupportedTokens is unavailable
+    } catch (err) {
+      // Cache empty result briefly so we don't spam failing endpoints
+      markChainCooldown(chainId, err);
+      supportedTokensCache.set(chainId, {
+        value: [],
+        expiresAt: Date.now() + GASLESS_CONFIG.errorCooldownMs,
+      });
     }
 
     return null;

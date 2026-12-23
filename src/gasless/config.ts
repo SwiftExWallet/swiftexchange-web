@@ -35,6 +35,7 @@ export const GASLESS_CONFIG = {
   supportedTokensCacheTtlMs: envPositiveInt('VITE_GASLESS_SUPPORTED_TOKENS_TTL_MS', 15 * 60_000),
   tokenQuotesCacheTtlMs: envPositiveInt('VITE_GASLESS_TOKEN_QUOTES_TTL_MS', 45_000),
   gasPriceCacheTtlMs: envPositiveInt('VITE_GASLESS_GAS_PRICE_TTL_MS', 12_000),
+  errorCooldownMs: envPositiveInt('VITE_GASLESS_ERROR_COOLDOWN_MS', 60_000),
   receiptPollIntervalMs: envPositiveInt('VITE_GASLESS_POLL_INTERVAL_MS', 3_500),
   receiptPollMaxAttempts: envPositiveInt('VITE_GASLESS_POLL_MAX_ATTEMPTS', 20),
   // Extra fee in bps. Default 0 because Pimlico's exchangeRate already includes their 10% fee.

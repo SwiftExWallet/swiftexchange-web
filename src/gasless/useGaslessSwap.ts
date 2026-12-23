@@ -482,10 +482,25 @@ export function useGaslessSwap() {
           }
         }
 
-        // If Fusion returned an EIP-2612 or Permit2 off-chain permit step, sign permit first,
-        // build the real Fusion order with the permit attached, then sign the order (0 gas total!).
+        // If Fusion returned an approveStep (no buildFusionOrder called yet), build the real
+        // order now that the sponsored approval is confirmed on-chain.
         let finalSigningRequest = signingRequest;
         let permitSignature: string | undefined;
+        if (signingRequest.metadata.approveStep && activeProvider.id === 'oneinch_fusion') {
+          finalSigningRequest = await (
+            activeProvider as OneInchFusionProvider
+          ).buildOrderAfterApproval(signingRequest, senderAddress);
+
+          if (!mountedRef.current) return;
+          setState(prev => ({
+            ...prev,
+            signingRequest: finalSigningRequest,
+            phase: 'waiting_for_signature',
+          }));
+        }
+
+        // If Fusion returned an EIP-2612 or Permit2 off-chain permit step, sign permit first,
+        // build the real Fusion order with the permit attached, then sign the order (0 gas total!).
         if (signingRequest.metadata.permitStep && activeProvider.id === 'oneinch_fusion') {
           const permitSignResult = await executeWalletSign(
             walletProvider,
