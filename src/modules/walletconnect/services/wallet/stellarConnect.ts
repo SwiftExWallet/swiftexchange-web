@@ -4,22 +4,16 @@ import { WalletConnectModal } from '@walletconnect/modal';
 import { sendCustomNotification } from '../../../../service/notificationService';
 import { isMobileDevice } from '../../../../utils/walletConnectUtils';
 import { WALLETCONNECT_PROJECT_ID, getStellarConfig } from '../../config/chains';
-import { WALLET_METADATA_MAP } from '../../constants/Wallet';
 import { isUserRejection } from '../../utils/walletErrorHandler';
 import { setupWalletConnectListeners } from './eventListeners';
-import { discoverStellarExtensions, getOrCreateProvider } from './providerRegistry';
+import {
+  discoverStellarExtensions,
+  getOrCreateProvider,
+  getSessionMetadata,
+} from './providerRegistry';
 import type { WalletServiceContext, WalletSession } from './types';
 
 const CONNECTION_TIMEOUT_MS = 120_000;
-
-function getSessionMetadata(walletId: string, peerMetadata?: any) {
-  const fallback = WALLET_METADATA_MAP[walletId] || WALLET_METADATA_MAP['walletconnect'];
-  return {
-    peerName: peerMetadata?.name || fallback?.name || walletId,
-    peerIcon: peerMetadata?.icons?.[0] || fallback?.icon || '',
-    peerRedirect: peerMetadata?.redirect || undefined,
-  };
-}
 
 export async function connectStellar(
   ctx: WalletServiceContext,

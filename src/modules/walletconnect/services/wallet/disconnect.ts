@@ -14,6 +14,10 @@ export async function disconnect(ctx: WalletServiceContext, type: WalletType): P
   const provider = ctx.providers.get(type);
   const sharedTypes: WalletType[] = [type];
 
+  const isUnifiedProvider =
+    Boolean(provider) &&
+    ((provider as any)?.__providerKey === 'unified' || ctx.providers.get('unified') === provider);
+
   if (provider) {
     for (const [key, p] of Array.from(ctx.providers.entries())) {
       const k = key as WalletType;
@@ -70,6 +74,10 @@ export async function disconnect(ctx: WalletServiceContext, type: WalletType): P
     ctx.modals.delete(t);
     ctx.disconnecting.delete(t);
   }
+  if (isUnifiedProvider) {
+    ctx.modals.get('unified')?.closeModal();
+    ctx.modals.delete('unified');
+  }
 
   saveSession(ctx);
 
@@ -90,6 +98,7 @@ export async function disconnectAll(ctx: WalletServiceContext): Promise<void> {
   const networkTag = (ctx.currentNetwork || 'mainnet').toUpperCase();
   console.info(`[WalletConnect:${networkTag}] Disconnecting all connected wallets`);
 
+  const hadTypes: WalletType[] = Array.from(ctx.sessions.keys());
   const providers = new Set(ctx.providers.values());
   for (const provider of providers) {
     removeEVMListeners(provider);
@@ -111,12 +120,23 @@ export async function disconnectAll(ctx: WalletServiceContext): Promise<void> {
   ctx.providers.clear();
   ctx.isSignRequestInFlight.clear();
   ctx.sessions.clear();
+  for (const modal of ctx.modals.values()) {
+    try {
+      modal?.closeModal?.();
+    } catch {
+      // ignore
+    }
+  }
   ctx.modals.clear();
   ctx.lastPingAt.clear();
   ctx.disconnecting.clear();
   ctx.registeredProviders.clear();
 
   await clearAppData();
+
+  for (const t of hadTypes) {
+    ctx.emitState(t, 'disconnected');
+  }
 }
 
 // ---------------------------------------------------------------------------
