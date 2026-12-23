@@ -77,27 +77,34 @@ export class OneInchFusionPlusProvider implements GaslessProvider {
     const srcChain = get1InchChainSymbol(request.fromChainId);
     const dstChain = get1InchChainSymbol(request.toChainId);
 
-    const rawData =
-      request.rawQuote ||
-      (await (async () => {
-        const res = await fetchApiResponseFromProxy<Record<string, unknown>>(
-          '/swap/1inch/fusion-plus/getSwapQuote',
-          'POST',
-          {
-            srcChain,
-            dstChain,
-            srcTokenAddress: tokenIn,
-            dstTokenAddress: tokenOut,
-            walletAddress: request.senderAddress,
-            amount: request.amount,
+    const hasValidFusionPlusQuote =
+      request.rawQuote &&
+      typeof request.rawQuote === 'object' &&
+      ('quoteId' in request.rawQuote ||
+        'presets' in request.rawQuote ||
+        'recommended_preset' in request.rawQuote);
+
+    const rawData = hasValidFusionPlusQuote
+      ? request.rawQuote!
+      : await (async () => {
+          const res = await fetchApiResponseFromProxy<Record<string, unknown>>(
+            '/swap/1inch/fusion-plus/getSwapQuote',
+            'POST',
+            {
+              srcChain,
+              dstChain,
+              srcTokenAddress: tokenIn,
+              dstTokenAddress: tokenOut,
+              walletAddress: request.senderAddress,
+              amount: request.amount,
+            }
+          );
+          const data = (res.data as Record<string, unknown>)?.data || res.data;
+          if (!data || typeof data !== 'object') {
+            throw new Error('No 1inch Fusion+ quote received');
           }
-        );
-        const data = (res.data as Record<string, unknown>)?.data || res.data;
-        if (!data || typeof data !== 'object') {
-          throw new Error('No 1inch Fusion+ quote received');
-        }
-        return data as Record<string, unknown>;
-      })());
+          return data as Record<string, unknown>;
+        })();
 
     const presetKey = request.preset || (rawData.recommended_preset as string) || 'fast';
     const presets = rawData.presets as Record<string, Record<string, unknown>> | undefined;

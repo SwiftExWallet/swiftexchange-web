@@ -179,17 +179,39 @@ export function useGaslessSwap() {
         return { provider: fusionPlus, capabilities };
       }
 
-      // 3. Same-chain EVM -> if wallet supports Pimlico and caller prefers Pimlico/Uniswap (or native sell / non-Fusion chain),
-      //    prefer Pimlico7702Provider; otherwise prefer 1inch Fusion, then Pimlico7702 fallback.
+      // 3. Same-chain EVM -> NEVER silently switch between Uniswap (Gas Station / Pimlico) and 1inch Fusion.
       const walletSupportsPimlico =
         capabilities.supportsPaymasterService || capabilities.supportsEip7702;
 
+      if (request.preferPimlicoUniswap || request.calls?.length) {
+        if (!isPimlico7702ChainSupported(request.fromChainId)) {
+          throw Object.assign(
+            new Error(
+              `Gas Station is not supported on chain ${request.fromChainId}. Please use Normal Swap or 1inch Fusion.`
+            ),
+            { fallbackToNormal: true }
+          );
+        }
+        const pimlico = new Pimlico7702Provider();
+        const check = await pimlico.isSupported(
+          request.fromChainId,
+          request.sellToken,
+          capabilities
+        );
+        if (!check.supported) {
+          throw Object.assign(
+            new Error(
+              'Your wallet does not support Gas Station (requires EIP-5792 paymasterService or EIP-7702). Use Normal Swap or check 1inch Fusion for gasless permit.'
+            ),
+            { fallbackToNormal: true }
+          );
+        }
+        return { provider: pimlico, capabilities };
+      }
+
       if (
         walletSupportsPimlico &&
-        (request.preferPimlicoUniswap ||
-          request.calls?.length ||
-          request.sellToken.isNative ||
-          !isFusionChainSupported(request.fromChainId)) &&
+        (request.sellToken.isNative || !isFusionChainSupported(request.fromChainId)) &&
         isPimlico7702ChainSupported(request.fromChainId)
       ) {
         const pimlico = new Pimlico7702Provider();
