@@ -347,7 +347,7 @@ export class EVMPortfolioProvider implements IPortfolioProvider {
       return parsedAssets;
     } catch (error) {
       console.error('[EVMPortfolioProvider] Failed to fetch EVM portfolio from backend:', error);
-      return [];
+      throw error;
     }
   }
 }
