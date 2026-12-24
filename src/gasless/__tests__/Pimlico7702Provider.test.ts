@@ -113,51 +113,63 @@ describe('Pimlico7702Provider', () => {
   });
 
   it('quotes and builds a signing request for batched approve + swap calls on Sepolia', async () => {
-    const pimlico = new Pimlico7702Provider();
-    const mockWallet: Eip1193Provider = {
-      request: vi.fn().mockResolvedValue('bundle-123'),
-    };
-
-    const approveCall = buildErc20ApproveCall(
-      TEST_TOKEN.address as `0x${string}`,
-      '0x111111125421ca6dc452d289314280a0f8842a65',
-      1000000n
-    );
-
-    const quote = await pimlico.quote({
-      fromChainId: 11155111,
-      toChainId: 11155111,
-      sellToken: TEST_TOKEN,
-      buyToken: TEST_TOKEN,
-      amount: '1000000',
-      humanAmount: '1',
-      senderAddress: '0x1111111111111111111111111111111111111111',
-      calls: [approveCall],
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const result = body.method === 'pimlico_getSupportedTokens' ? [] : { quotes: [] };
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id ?? 1, result }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
     });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const pimlico = new Pimlico7702Provider();
+      const mockWallet: Eip1193Provider = {
+        request: vi.fn().mockResolvedValue('bundle-123'),
+      };
 
-    expect(quote.feeDisplay).toContain('$0.00');
+      const approveCall = buildErc20ApproveCall(
+        TEST_TOKEN.address as `0x${string}`,
+        '0x111111125421ca6dc452d289314280a0f8842a65',
+        1000000n
+      );
 
-    const signingReq = await pimlico.buildSigningRequest(
-      quote,
-      '0x1111111111111111111111111111111111111111',
-      mockWallet,
-      SUPPORTED_CAPS
-    );
+      const quote = await pimlico.quote({
+        fromChainId: 11155111,
+        toChainId: 11155111,
+        sellToken: TEST_TOKEN,
+        buyToken: TEST_TOKEN,
+        amount: '1000000',
+        humanAmount: '1',
+        senderAddress: '0x1111111111111111111111111111111111111111',
+        calls: [approveCall],
+      });
 
-    expect(signingReq.noticeType).toBe('authorization');
-    expect(signingReq.delegationAddress).toBe(PIMLICO_SIMPLE_7702_ACCOUNT);
+      expect(quote.feeDisplay).toContain('$0.00');
 
-    const submitted = await pimlico.submit(
-      {
-        providerId: 'pimlico_7702',
-        signingRequest: signingReq,
-        signature: '0x',
-        bundleId: 'bundle-123',
-      },
-      mockWallet,
-      SUPPORTED_CAPS
-    );
-    expect(submitted.id).toBe('bundle-123');
+      const signingReq = await pimlico.buildSigningRequest(
+        quote,
+        '0x1111111111111111111111111111111111111111',
+        mockWallet,
+        SUPPORTED_CAPS
+      );
+
+      expect(signingReq.noticeType).toBe('authorization');
+      expect(signingReq.delegationAddress).toBe(PIMLICO_SIMPLE_7702_ACCOUNT);
+
+      const submitted = await pimlico.submit(
+        {
+          providerId: 'pimlico_7702',
+          signingRequest: signingReq,
+          signature: '0x',
+          bundleId: 'bundle-123',
+        },
+        mockWallet,
+        SUPPORTED_CAPS
+      );
+      expect(submitted.id).toBe('bundle-123');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('gives the wallet a deployed https paymaster url when the override is set', () => {
@@ -171,12 +183,13 @@ describe('Pimlico7702Provider', () => {
   });
 
   it('asks for the token quote of EntryPoint v0.8, so the approval goes to the paymaster that charges', async () => {
-    const fetchMock = vi.fn<typeof fetch>(
-      async () =>
-        new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { quotes: [] } }), {
-          headers: { 'Content-Type': 'application/json' },
-        })
-    );
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const result = body.method === 'pimlico_getSupportedTokens' ? [] : { quotes: [] };
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id ?? 1, result }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
     vi.stubGlobal('fetch', fetchMock);
     try {
       await new Pimlico7702Provider().getSupportedGasTokenQuote(
