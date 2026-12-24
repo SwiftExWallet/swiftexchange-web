@@ -52,6 +52,13 @@ export function parseChainId(raw: unknown): number | null {
   return null;
 }
 
+// A phone wallet answers through the WalletConnect relay after checking its chains, which can take several seconds.
+const CAPABILITIES_TIMEOUT_MS = 15_000;
+const CAPABILITIES_TIMEOUT_MESSAGE = 'wallet_getCapabilities timed out';
+
+// Codes that mean the wallet really has no wallet_getCapabilities (or the user refused it).
+const NOT_SUPPORTED_CODES = new Set([-32601, 4200, 4001]);
+
 /**
  * Queries EIP-5792 `wallet_getCapabilities` on the connected EIP-1193 provider
  * (extension or WalletConnect v2) to detect:
@@ -116,8 +123,8 @@ export async function detectWalletCapabilities(
   try {
     const caps = (await withTimeout(
       provider.request(capReq),
-      6000,
-      'wallet_getCapabilities timed out'
+      CAPABILITIES_TIMEOUT_MS,
+      CAPABILITIES_TIMEOUT_MESSAGE
     )) as Record<string, Record<string, unknown>> | null;
 
     console.info('[Gasless][RPC <- Wallet] wallet_getCapabilities response:', caps);
@@ -177,7 +184,12 @@ export async function detectWalletCapabilities(
       supportsGetCapabilities: false,
       supportsPaymasterService: false,
       supportsEip7702: false,
-      reason: 'Wallet does not support EIP-5792 wallet_getCapabilities.',
+      reason:
+        e?.code === undefined && e?.message === CAPABILITIES_TIMEOUT_MESSAGE
+          ? 'Your wallet did not answer in time. Keep the wallet app open and try again.'
+          : e?.code !== undefined && !NOT_SUPPORTED_CODES.has(e.code) && e.message
+            ? `Could not check your wallet: ${e.message}`
+            : 'Wallet does not support EIP-5792 wallet_getCapabilities.',
     };
   }
 }

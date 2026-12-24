@@ -18,7 +18,7 @@ import { GASLESS_CONFIG } from './config';
 import {
   Pimlico7702Provider,
   buildErc20ApproveCall,
-  getPimlicoProxyUrl,
+  getWalletPaymasterUrl,
   isAllowed7702Delegation,
 } from './pimlico';
 import { OneInchFusionPlusProvider } from './providers/OneInchFusionPlusProvider';
@@ -201,7 +201,8 @@ export function useGaslessSwap() {
         if (!check.supported) {
           throw Object.assign(
             new Error(
-              'Your wallet does not support Gas Station (requires EIP-5792 paymasterService or EIP-7702). Use Normal Swap or check 1inch Fusion for gasless permit.'
+              check.reason ||
+                'Your wallet does not support Gas Station (requires EIP-5792 paymasterService or EIP-7702). Use Normal Swap or check 1inch Fusion for gasless permit.'
             ),
             { fallbackToNormal: true }
           );
@@ -745,7 +746,7 @@ export function buildWalletSendCallsRequest(
     url: string;
     context?: { token: `0x${string}` };
   } = {
-    url: getPimlicoProxyUrl(signingRequest.chainId),
+    url: getWalletPaymasterUrl(signingRequest.chainId),
     ...(gasTokenAddress ? { context: { token: getAddress(gasTokenAddress) } } : {}),
   };
 

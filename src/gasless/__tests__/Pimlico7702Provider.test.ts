@@ -6,6 +6,8 @@ import {
   Pimlico7702Provider,
   buildErc20ApproveCall,
   computeGasServiceFeeBreakdown,
+  getPimlicoProxyUrl,
+  getWalletPaymasterUrl,
   isAllowed7702Delegation,
 } from '../pimlico';
 import type { Eip1193Provider, GaslessQuote, GaslessTokenInfo, WalletCapabilities } from '../types';
@@ -156,6 +158,37 @@ describe('Pimlico7702Provider', () => {
       SUPPORTED_CAPS
     );
     expect(submitted.id).toBe('bundle-123');
+  });
+
+  it('gives the wallet a deployed https paymaster url when the override is set', () => {
+    vi.stubEnv('VITE_GASLESS_PAYMASTER_ORIGIN', 'https://site.example/');
+    expect(getWalletPaymasterUrl(8453)).toBe(
+      'https://site.example/api/gasless/pimlico?chainId=8453'
+    );
+    vi.stubEnv('VITE_GASLESS_PAYMASTER_ORIGIN', '');
+    expect(getWalletPaymasterUrl(8453)).toBe(getPimlicoProxyUrl(8453));
+    vi.unstubAllEnvs();
+  });
+
+  it('asks for the token quote of EntryPoint v0.8, so the approval goes to the paymaster that charges', async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { quotes: [] } }), {
+          headers: { 'Content-Type': 'application/json' },
+        })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await new Pimlico7702Provider().getSupportedGasTokenQuote(
+        8453,
+        '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
+      );
+      const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+      expect(body.method).toBe('pimlico_getTokenQuotes');
+      expect(body.params[1]).toBe('0x4337084D9E255Ff0702461CF8895CE9E3b5Ff108');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('blocks untrusted 7702 delegation addresses on submit', async () => {

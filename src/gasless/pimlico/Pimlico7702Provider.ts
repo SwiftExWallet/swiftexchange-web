@@ -50,6 +50,8 @@ export const ALLOWED_7702_DELEGATIONS = new Set<string>([
 
 const ENTRY_POINT_V08 = '0x4337084D9E255Ff0702461CF8895CE9E3b5Ff108' as const;
 
+const PIMLICO_ENTRY_POINT = { address: ENTRY_POINT_V08, version: '0.8' } as const;
+
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
@@ -114,6 +116,18 @@ export function getPimlicoProxyUrl(chainId: number): string {
   const origin =
     typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
   return `${origin}/api/gasless/pimlico?chainId=${chainId}`;
+}
+
+/**
+ * Paymaster URL handed to the wallet, which calls it from the user's phone and accepts only https.
+ * For local development set VITE_GASLESS_PAYMASTER_ORIGIN to a deployed site, since a phone cannot
+ * open this machine's http://localhost.
+ */
+export function getWalletPaymasterUrl(chainId: number): string {
+  const origin = (import.meta.env.VITE_GASLESS_PAYMASTER_ORIGIN as string | undefined)
+    ?.trim()
+    .replace(/\/+$/, '');
+  return origin ? `${origin}/api/gasless/pimlico?chainId=${chainId}` : getPimlicoProxyUrl(chainId);
 }
 
 export function isAllowed7702Delegation(address: string | undefined | null): boolean {
@@ -241,6 +255,7 @@ export class Pimlico7702Provider implements GaslessProvider {
     try {
       const pimlicoClient = createPimlicoClient({
         chain,
+        entryPoint: PIMLICO_ENTRY_POINT,
         transport: http(getPimlicoProxyUrl(chainId), { retryCount: 0 }),
       });
       const quotes = await pimlicoClient.getTokenQuotes({
@@ -332,6 +347,7 @@ export class Pimlico7702Provider implements GaslessProvider {
 
     const pimlicoClient = createPimlicoClient({
       chain,
+      entryPoint: PIMLICO_ENTRY_POINT,
       transport: http(getPimlicoProxyUrl(chainId), { retryCount: 0 }),
     });
     const publicClient = createPublicClient({ chain, transport: http() });
@@ -468,6 +484,7 @@ export class Pimlico7702Provider implements GaslessProvider {
         if (chain) {
           const pimlicoClient = createPimlicoClient({
             chain,
+            entryPoint: PIMLICO_ENTRY_POINT,
             transport: http(getPimlicoProxyUrl(request.fromChainId)),
           });
           const gasPrices = await this.getCachedGasPrice(request.fromChainId, pimlicoClient);
@@ -606,6 +623,7 @@ export class Pimlico7702Provider implements GaslessProvider {
     try {
       const pimlicoClient = createPimlicoClient({
         chain,
+        entryPoint: PIMLICO_ENTRY_POINT,
         transport: http(getPimlicoProxyUrl(chainId)),
       });
       const gasPrices = await this.getCachedGasPrice(chainId, pimlicoClient);
@@ -754,7 +772,7 @@ export class Pimlico7702Provider implements GaslessProvider {
       metadata: {
         methodMode,
         eip7702SignMethod: walletCaps.eip7702SignMethod || 'wallet_signAuthorization',
-        paymasterUrl: getPimlicoProxyUrl(quote.fromChainId),
+        paymasterUrl: getWalletPaymasterUrl(quote.fromChainId),
         gasTokenAddress,
         gasTokenSymbol,
         gasTokenPaymaster,
@@ -799,6 +817,7 @@ export class Pimlico7702Provider implements GaslessProvider {
     const proxyUrl = getPimlicoProxyUrl(chainId);
     const pimlicoClient = createPimlicoClient({
       chain,
+      entryPoint: PIMLICO_ENTRY_POINT,
       transport: http(proxyUrl),
     });
 
@@ -895,6 +914,7 @@ export class Pimlico7702Provider implements GaslessProvider {
 
     const pimlicoClient = createPimlicoClient({
       chain,
+      entryPoint: PIMLICO_ENTRY_POINT,
       transport: http(getPimlicoProxyUrl(chainId)),
     });
 

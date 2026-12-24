@@ -51,6 +51,34 @@ describe('gasless capabilities & chain validation', () => {
     expect(caps.reason).toContain('wallet_getCapabilities');
   });
 
+  it('waits for a slow phone wallet and does not call a timeout "unsupported"', async () => {
+    vi.useFakeTimers();
+    try {
+      const slow: Eip1193Provider = {
+        request: () =>
+          new Promise(resolve =>
+            setTimeout(
+              () => resolve({ '0x2105': { paymasterService: { supported: true } } }),
+              9_000
+            )
+          ),
+      };
+      const answered = detectWalletCapabilities(slow, TEST_ADDRESS, 8453);
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect((await answered).supportsPaymasterService).toBe(true);
+
+      const silent = detectWalletCapabilities(
+        { request: () => new Promise(() => {}) },
+        TEST_ADDRESS,
+        8453
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect((await silent).reason).toContain('did not answer in time');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('validates Pimlico 7702 testnet and mainnet chain support', () => {
     expect(isPimlico7702ChainSupported(11155111)).toBe(true); // Sepolia
     expect(isPimlico7702ChainSupported(84532)).toBe(true); // Base Sepolia
