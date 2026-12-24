@@ -9,10 +9,10 @@ Isolated, feature-flagged gasless execution layer for **Swap**, **Send**, and fu
 
 ## 1. Environment Variables
 
-| Variable               | Scope                                      | Description                                                                                                                  |
-| :--------------------- | :----------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
-| `VITE_GASLESS_ENABLED` | Frontend (`VITE_*`)                        | Set to `true` to enable the isolated gasless flow. When `false` or unset, the swap behaves identically to the original flow. |
-| `PIMLICO_API_KEY`      | **Server-only** (`api/gasless/pimlico.ts`) | Pimlico API key used by the Vercel serverless proxy. Never expose this in `VITE_*` variables.                                |
+| Variable               | Scope                                  | Description                                                                                                                  |
+| :--------------------- | :------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| `VITE_GASLESS_ENABLED` | Frontend (`VITE_*`)                    | Set to `true` to enable the isolated gasless flow. When `false` or unset, the swap behaves identically to the original flow. |
+| `PIMLICO_API_KEY`      | **Backend only** (proxy server `.env`) | Used by the backend route `POST /api/v1/gasless/rpc/:chainId`. The website does not need it.                                 |
 
 > **Note on 1inch:** `OneInchFusionProvider` and `OneInchFusionPlusProvider` reuse your existing backend proxy (`VITE_BASE_SERVER_URL_*` `/swap/1inch/*`), so `ONEINCH_API_KEY` remains on your existing backend.
 
@@ -21,8 +21,8 @@ Isolated, feature-flagged gasless execution layer for **Swap**, **Send**, and fu
 ## 2. How to Enable
 
 1. Set `VITE_GASLESS_ENABLED=true` in `.env.local` (or Vercel environment variables).
-2. Set `PIMLICO_API_KEY=<your-key>` in your Vercel server environment variables.
-3. Deploy (or run `vercel dev` locally so `/api/gasless/pimlico` is active).
+2. Set `PIMLICO_API_KEY=<your-key>` on the backend (`VITE_BASE_SERVER_URL_*`), not on the website.
+3. Deploy the backend first, then the website.
 
 ---
 
@@ -57,7 +57,7 @@ Because our wallet is a seed-phrase EOA wallet and the user's address must **nev
       "calls": [{ "to": "0x...", "data": "0x...", "value": "0x0" }],
       "capabilities": {
         "paymasterService": {
-          "url": "https://<your-site>/api/gasless/pimlico?chainId=8453",
+          "url": "https://<your-backend>/api/v1/gasless/rpc/8453",
           "context": { "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" }
         }
       }
@@ -112,6 +112,6 @@ await gasless.executeSponsoredCalls({
 
 ## 5. How to Fully Remove the Feature
 
-1. Delete `src/gasless/` and `api/gasless/`.
+1. Delete `src/gasless/`.
 2. Remove the `useGaslessSwap` import, hook call, and `<GaslessSwapModal />` block in `src/modules/evm/feature/swap/components/SwapAssets.tsx`.
 3. Optionally remove `viem` and `permissionless` from `package.json` and the `api/` exclusion in `vercel.json`.
