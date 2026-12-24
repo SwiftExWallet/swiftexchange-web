@@ -18,7 +18,7 @@ import { GASLESS_CONFIG } from './config';
 import {
   Pimlico7702Provider,
   buildErc20ApproveCall,
-  getWalletPaymasterUrl,
+  getPimlicoProxyUrl,
   isAllowed7702Delegation,
 } from './pimlico';
 import { OneInchFusionPlusProvider } from './providers/OneInchFusionPlusProvider';
@@ -746,7 +746,7 @@ export function buildWalletSendCallsRequest(
     url: string;
     context?: { token: `0x${string}` };
   } = {
-    url: getWalletPaymasterUrl(signingRequest.chainId),
+    url: getPimlicoProxyUrl(signingRequest.chainId),
     ...(gasTokenAddress ? { context: { token: getAddress(gasTokenAddress) } } : {}),
   };
 
