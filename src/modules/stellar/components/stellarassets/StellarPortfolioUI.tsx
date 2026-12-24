@@ -15,13 +15,14 @@ import {
   Share2,
   X,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
 import { FixedSizeList as List } from 'react-window';
 
 import { Tooltip } from '@/components/common/Tooltip';
+import { ErrorBoundary } from '@/components/core/ErrorBoundary';
 import { StellarCostBasisModal } from '@/components/modals/StellarCostBasisModal';
 import { ExportProgressModal } from '@/pages/profile/components/ExportProgressModal';
 import { type StellarPnlMethod, fetchStellarPnl } from '@/service/apiService';
@@ -33,9 +34,10 @@ import { WalletType } from '../../../walletconnect/constants/Wallet';
 import { useProfilePortfolio } from '../../../walletconnect/hooks/useProfilePortfolio';
 import { useWalletConnect } from '../../../walletconnect/hooks/useWalletConnect';
 import { CustomDatePicker } from '../CustomDatePicker';
-import StellarPnlChart from './StellarPnlChart';
 import { StellarSharePnlModal } from './StellarSharePnlModal';
 import UnifiedAssets from './UnifiedAssets';
+
+const StellarPnlChart = lazy(() => import('./StellarPnlChart'));
 
 type TimeframeOption = '1w' | '1m' | '2m' | '3m' | 'custom';
 
@@ -54,18 +56,18 @@ const TIMEFRAME_BUTTONS = [
 ] as const;
 
 const KNOWN_STELLAR_ICONS: Record<string, string> = {
-  XLM: '[https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/stellar/info/logo.png](https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/stellar/info/logo.png)',
+  XLM: 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/stellar/info/logo.png',
   AQUA: '/aqua-logo.png',
-  USDT: '[https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xdAC17F958D2ee523a2206206994597C13D831ec7/logo.png](https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xdAC17F958D2ee523a2206206994597C13D831ec7/logo.png)',
+  USDT: 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xdAC17F958D2ee523a2206206994597C13D831ec7/logo.png',
   USDT0:
-    '[https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xdAC17F958D2ee523a2206206994597C13D831ec7/logo.png](https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xdAC17F958D2ee523a2206206994597C13D831ec7/logo.png)',
-  USDC: '[https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png](https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png)',
-  EURC: '[https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0x1aBaEA1f7C250DC88698707C3971a823ac29E309/logo.png](https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0x1aBaEA1f7C250DC88698707C3971a823ac29E309/logo.png)',
-  BTC: '[https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/bitcoin/info/logo.png](https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/bitcoin/info/logo.png)',
-  WBTC: '[https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/bitcoin/info/logo.png](https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/bitcoin/info/logo.png)',
-  ETH: '[https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/info/logo.png](https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/info/logo.png)',
-  WETH: '[https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/info/logo.png](https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/info/logo.png)',
-  XTAR: '[https://dogstarcoin.com/logo.png](https://dogstarcoin.com/logo.png)',
+    'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xdAC17F958D2ee523a2206206994597C13D831ec7/logo.png',
+  USDC: 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png',
+  EURC: 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0x1aBaEA1f7C250DC88698707C3971a823ac29E309/logo.png',
+  BTC: 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/bitcoin/info/logo.png',
+  WBTC: 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/bitcoin/info/logo.png',
+  ETH: 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/info/logo.png',
+  WETH: 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/info/logo.png',
+  XTAR: 'https://dogstarcoin.com/logo.png',
 };
 
 const formatDateToDDMMYY = (date: Date): string => {
@@ -697,7 +699,7 @@ const StellarPortfolioUI: React.FC = () => {
         <div className="relative w-full max-w-[580px] rounded-2xl overflow-hidden bg-[var(--color-bg-secondary)] border border-[var(--color-border)] p-8 sm:p-10 text-center">
           <div className="absolute top-0 left-0 right-0 h-44 w-full overflow-hidden z-0 pointer-events-none">
             <img
-              src="/5ed91b71e3c44c41b4e5274b67ba6ba6.png"
+              src="/stellar-portfolio-banner.jpg"
               alt="Stellar Portfolio"
               className="w-full h-full object-cover object-center opacity-55"
             />
@@ -1015,12 +1017,16 @@ const StellarPortfolioUI: React.FC = () => {
 
   const chartSection = (
     <div className="flex flex-col gap-4 sm:gap-5">
-      <StellarPnlChart
-        chart={safePnlData.chart}
-        disposals={reversedDisposals}
-        totalUnrealized={safePnlData.totalUnrealized}
-        totalRealized={safePnlData.totalRealized}
-      />
+      <ErrorBoundary widgetName="PnL Chart">
+        <Suspense fallback={null}>
+          <StellarPnlChart
+            chart={safePnlData.chart}
+            disposals={reversedDisposals}
+            totalUnrealized={safePnlData.totalUnrealized}
+            totalRealized={safePnlData.totalRealized}
+          />
+        </Suspense>
+      </ErrorBoundary>
     </div>
   );
 

@@ -12,6 +12,9 @@ export interface UseStellarAccountStatusReturn {
   checkStatus: (isManual?: boolean) => Promise<boolean>;
 }
 
+// Deduplicate concurrent Horizon account checks across Banner, Modal, and Guard.
+const inFlightAccountChecks = new Map<string, Promise<boolean>>();
+
 export function useStellarAccountStatus(customAddress?: string): UseStellarAccountStatusReturn {
   const currentNetwork = useWalletStore(state => state.network);
   const connectedAddress = useWalletStore(state => state.connectedWallets.stellar?.address);
@@ -45,19 +48,26 @@ export function useStellarAccountStatus(customAddress?: string): UseStellarAccou
       setError(null);
 
       try {
-        const config = getStellarConfig(currentNetwork);
-        const horizon = new Horizon.Server(config.horizonUrl);
-        const account = await horizon.loadAccount(address);
-        const hasBalance = account.balances.some(b => parseFloat(b.balance) > 0);
-
-        if (hasBalance) {
-          localStorage.setItem(cacheKey, 'true');
-          setIsActive(true);
-          return true;
-        } else {
-          setIsActive(false);
-          return false;
+        let req = !isManual ? inFlightAccountChecks.get(cacheKey) : undefined;
+        if (!req) {
+          req = (async () => {
+            const config = getStellarConfig(currentNetwork);
+            const horizon = new Horizon.Server(config.horizonUrl);
+            const account = await horizon.loadAccount(address);
+            const hasBalance = account.balances.some(b => parseFloat(b.balance) > 0);
+            if (hasBalance) {
+              localStorage.setItem(cacheKey, 'true');
+            }
+            return hasBalance;
+          })().finally(() => {
+            inFlightAccountChecks.delete(cacheKey);
+          });
+          inFlightAccountChecks.set(cacheKey, req);
         }
+
+        const hasBalance = await req;
+        setIsActive(hasBalance);
+        return hasBalance;
       } catch (err: any) {
         if (err?.response?.status === 404 || err?.status === 404) {
           setIsActive(false);

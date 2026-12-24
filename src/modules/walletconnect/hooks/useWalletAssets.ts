@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { getEffectiveAuthToken } from '../../../service/apiService';
 import { type Asset, type ProviderStatus, usePortfolioStore } from '../store/portfolioStore';
@@ -16,17 +17,69 @@ interface UseWalletAssetsReturn {
   refetch: () => Promise<void>;
 }
 
-export function useWalletAssets(network: string): UseWalletAssetsReturn {
-  const { connectedWallets, isAuthenticated } = useWalletStore();
+const POLL_INTERVAL_MS = 30_000;
+let pollSubscriberCount = 0;
+let sharedPollInterval: ReturnType<typeof setInterval> | null = null;
+let activePollNetwork = '';
 
-  const storeAssets = usePortfolioStore(state => state.assets);
-  const isLoading = usePortfolioStore(state => state.isLoading);
-  const isFetching = usePortfolioStore(state => state.isFetching);
-  const hasError = usePortfolioStore(state => state.hasError);
-  const errorMessage = usePortfolioStore(state => state.errorMessage || '');
-  const providerStatus = usePortfolioStore(state => state.providerStatus);
-  const fetchAssets = usePortfolioStore(state => state.fetchAssets);
-  const refreshAssets = usePortfolioStore(state => state.refreshAssets);
+function subscribeAssetsPoller(network: string): () => void {
+  activePollNetwork = network;
+  pollSubscriberCount += 1;
+
+  if (!sharedPollInterval) {
+    sharedPollInterval = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const currentWallets = useWalletStore.getState().connectedWallets;
+      const hasIntervalAuth =
+        useWalletStore.getState().isAuthenticated || Boolean(getEffectiveAuthToken());
+      const canIntervalEvm = hasIntervalAuth && Boolean(currentWallets.evm?.address);
+      const canIntervalStellar = Boolean(currentWallets.stellar?.address);
+
+      if (canIntervalEvm || canIntervalStellar) {
+        const walletsToFetch = {
+          ...(canIntervalEvm ? { evm: currentWallets.evm } : {}),
+          ...(canIntervalStellar ? { stellar: currentWallets.stellar } : {}),
+        };
+        void usePortfolioStore.getState().fetchAssets(walletsToFetch, activePollNetwork);
+      }
+    }, POLL_INTERVAL_MS);
+  }
+
+  return () => {
+    pollSubscriberCount = Math.max(0, pollSubscriberCount - 1);
+    if (pollSubscriberCount === 0 && sharedPollInterval) {
+      clearInterval(sharedPollInterval);
+      sharedPollInterval = null;
+    }
+  };
+}
+
+export function useWalletAssets(network: string): UseWalletAssetsReturn {
+  const { connectedWallets, isAuthenticated } = useWalletStore(
+    useShallow(s => ({ connectedWallets: s.connectedWallets, isAuthenticated: s.isAuthenticated }))
+  );
+
+  const {
+    storeAssets,
+    isLoading,
+    isFetching,
+    hasError,
+    errorMessage,
+    providerStatus,
+    fetchAssets,
+    refreshAssets,
+  } = usePortfolioStore(
+    useShallow(state => ({
+      storeAssets: state.assets,
+      isLoading: state.isLoading,
+      isFetching: state.isFetching,
+      hasError: state.hasError,
+      errorMessage: state.errorMessage || '',
+      providerStatus: state.providerStatus,
+      fetchAssets: state.fetchAssets,
+      refreshAssets: state.refreshAssets,
+    }))
+  );
 
   useEffect(() => {
     const hasAuth = isAuthenticated || Boolean(getEffectiveAuthToken());
@@ -38,26 +91,10 @@ export function useWalletAssets(network: string): UseWalletAssetsReturn {
         ...(canFetchEvm ? { evm: connectedWallets.evm } : {}),
         ...(canFetchStellar ? { stellar: connectedWallets.stellar } : {}),
       };
-      fetchAssets(walletsToFetch, network);
+      void fetchAssets(walletsToFetch, network);
     }
 
-    const interval = setInterval(() => {
-      const currentWallets = useWalletStore.getState().connectedWallets;
-      const hasIntervalAuth =
-        useWalletStore.getState().isAuthenticated || Boolean(getEffectiveAuthToken());
-      const canIntervalEvm = hasIntervalAuth && Boolean(currentWallets.evm?.address);
-      const canIntervalStellar = Boolean(currentWallets.stellar?.address);
-
-      if (document.visibilityState === 'visible' && (canIntervalEvm || canIntervalStellar)) {
-        const walletsToFetch = {
-          ...(canIntervalEvm ? { evm: currentWallets.evm } : {}),
-          ...(canIntervalStellar ? { stellar: currentWallets.stellar } : {}),
-        };
-        fetchAssets(walletsToFetch, network);
-      }
-    }, 30000);
-
-    return () => clearInterval(interval);
+    return subscribeAssetsPoller(network);
   }, [connectedWallets, isAuthenticated, network, fetchAssets]);
 
   const assets = useMemo(() => {

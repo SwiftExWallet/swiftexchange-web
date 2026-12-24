@@ -12,10 +12,11 @@ interface AlertSettingsState {
 }
 
 const STORAGE_PREFIX = 'perps_alerts_settings_';
+const DEFAULT_SETTINGS: AlertSettings = { enabled: true, mutedKeys: [] };
 
 function loadStoredSettings(wallet: string): AlertSettings {
   if (typeof window === 'undefined' || !wallet) {
-    return { enabled: true, mutedKeys: [] };
+    return DEFAULT_SETTINGS;
   }
   try {
     const raw = localStorage.getItem(`${STORAGE_PREFIX}${wallet.toLowerCase()}`);
@@ -29,7 +30,7 @@ function loadStoredSettings(wallet: string): AlertSettings {
   } catch (err) {
     void err;
   }
-  return { enabled: true, mutedKeys: [] };
+  return DEFAULT_SETTINGS;
 }
 
 function persistSettings(wallet: string, settings: AlertSettings): void {
@@ -45,18 +46,11 @@ export const useAlertSettingsStore = create<AlertSettingsState>((set, get) => ({
   settingsByWallet: {},
 
   getSettings: (wallet?: string | null) => {
-    if (!wallet) return { enabled: true, mutedKeys: [] };
+    if (!wallet) return DEFAULT_SETTINGS;
     const norm = wallet.toLowerCase();
     const existing = get().settingsByWallet[norm];
     if (existing) return existing;
-    const loaded = loadStoredSettings(norm);
-    set(state => ({
-      settingsByWallet: {
-        ...state.settingsByWallet,
-        [norm]: loaded,
-      },
-    }));
-    return loaded;
+    return loadStoredSettings(norm);
   },
 
   setEnabled: (wallet: string, enabled: boolean) => {

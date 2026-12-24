@@ -101,7 +101,9 @@ export function setupWalletConnectListeners(
   // UniversalProvider emits 'chainChanged' directly (not via 'session_event')
   // when setDefaultChain() or local wallet_switchEthereumChain runs.
   provider.on('chainChanged', (chainId: string | number) => {
-    handleChainChanged(ctx, 'evm', chainId);
+    if (getBoundTypes().includes('evm')) {
+      handleChainChanged(ctx, 'evm', chainId);
+    }
   });
 
   provider.on('session_update', ({ params }: { topic: string; params: any }) => {

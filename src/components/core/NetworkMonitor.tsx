@@ -23,6 +23,26 @@ const truncateAddress = (addr?: string) => {
   return `${addr.slice(0, 4)}...${addr.slice(-4)}`;
 };
 
+const UtcClock: React.FC = () => {
+  const [utcTime, setUtcTime] = useState<string>('');
+
+  useEffect(() => {
+    const updateTime = () => {
+      const now = new Date();
+      setUtcTime(now.toISOString().substring(11, 19) + ' UTC');
+    };
+    updateTime();
+    const timer = setInterval(updateTime, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <span className="text-[var(--color-text-muted)] shrink-0 hidden sm:inline">
+      {utcTime || '--:--:-- UTC'}
+    </span>
+  );
+};
+
 export const NetworkMonitor: React.FC = () => {
   const network = useWalletStore(state => state.network);
   const connectedWallets = useWalletStore(state => state.connectedWallets);
@@ -40,21 +60,9 @@ export const NetworkMonitor: React.FC = () => {
     isChecking: false,
   });
 
-  const [utcTime, setUtcTime] = useState<string>('');
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const isMountedRef = useRef(true);
-
-  // Live UTC Clock
-  useEffect(() => {
-    const updateTime = () => {
-      const now = new Date();
-      setUtcTime(now.toISOString().substring(11, 19) + ' UTC');
-    };
-    updateTime();
-    const timer = setInterval(updateTime, 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   const getQuality = (rtt: number | null, isOnline: boolean): ConnectionQuality => {
     if (!isOnline || rtt === null) return 'offline';
@@ -206,7 +214,7 @@ export const NetworkMonitor: React.FC = () => {
   return (
     <div
       ref={dropdownRef}
-      className="fixed bottom-0 lg:left-16 left-0 right-0 z-30 h-6 bg-[var(--color-bg-primary)] border-t border-[var(--color-border)]/40 text-[10px] sm:text-[10.5px] font-mono text-[var(--color-text-muted)] select-none px-2 sm:px-3 flex items-center justify-between"
+      className="fixed bottom-0 lg:left-[74px] left-0 right-0 z-30 h-6 bg-[var(--color-bg-primary)] border-t border-[var(--color-border)]/40 text-[10px] sm:text-[10.5px] font-mono text-[var(--color-text-muted)] select-none px-2 sm:px-3 flex items-center justify-between"
     >
       {/* Left side: System status & Social links & UTC clock & Wallet info */}
       <div className="flex items-center gap-2 sm:gap-2.5 truncate min-w-0">
@@ -266,9 +274,7 @@ export const NetworkMonitor: React.FC = () => {
 
         <span className="text-[var(--color-border)] opacity-40 hidden sm:inline">/</span>
 
-        <span className="text-[var(--color-text-muted)] shrink-0 hidden sm:inline">
-          {utcTime || '--:--:-- UTC'}
-        </span>
+        <UtcClock />
 
         {/* Connected Wallet info (tablet/desktop) */}
         {isAnyConnected && (

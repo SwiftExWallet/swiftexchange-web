@@ -1,5 +1,5 @@
 import { ChevronDown, RefreshCw, TrendingUp, Wallet, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import PageLayout from '../../components/layout/PageLayout';
@@ -76,10 +76,19 @@ const CryptoMarket = () => {
     };
   }, [selectedCrypto]);
 
+  const closeSheetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeSheetTimerRef.current) clearTimeout(closeSheetTimerRef.current);
+    };
+  }, []);
+
   const closeSheet = () => {
     setIsSheetOpen(false);
     document.body.style.overflow = '';
-    setTimeout(() => setSelectedCrypto(null), 300);
+    if (closeSheetTimerRef.current) clearTimeout(closeSheetTimerRef.current);
+    closeSheetTimerRef.current = setTimeout(() => setSelectedCrypto(null), 300);
   };
 
   useEffect(() => {

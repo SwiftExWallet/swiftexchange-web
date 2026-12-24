@@ -27,6 +27,9 @@ interface StellarOrderbookState {
   reset: () => void;
 }
 
+let pendingOrderbook: OrderbookData | null = null;
+let orderbookRafId: number | null = null;
+
 export const useStellarOrderbookStore = create<StellarOrderbookState>(set => ({
   orderbook: null,
   isStreaming: false,
@@ -34,12 +37,26 @@ export const useStellarOrderbookStore = create<StellarOrderbookState>(set => ({
   error: null,
   streamCloseFunction: null,
 
-  setOrderbook: data =>
-    set({
-      orderbook: data,
-      lastUpdate: Date.now(),
-      error: null,
-    }),
+  setOrderbook: data => {
+    if (typeof requestAnimationFrame === 'undefined') {
+      set({ orderbook: data, lastUpdate: Date.now(), error: null });
+      return;
+    }
+
+    if (orderbookRafId === null) {
+      set({ orderbook: data, lastUpdate: Date.now(), error: null });
+      orderbookRafId = requestAnimationFrame(() => {
+        orderbookRafId = null;
+        if (pendingOrderbook !== null) {
+          const next = pendingOrderbook;
+          pendingOrderbook = null;
+          set({ orderbook: next, lastUpdate: Date.now(), error: null });
+        }
+      });
+    } else {
+      pendingOrderbook = data;
+    }
+  },
 
   setStreaming: isStreaming => set({ isStreaming }),
 
@@ -47,12 +64,18 @@ export const useStellarOrderbookStore = create<StellarOrderbookState>(set => ({
 
   setStreamCloseFunction: fn => set({ streamCloseFunction: fn }),
 
-  reset: () =>
+  reset: () => {
+    if (orderbookRafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(orderbookRafId);
+    }
+    orderbookRafId = null;
+    pendingOrderbook = null;
     set({
       orderbook: null,
       isStreaming: false,
       lastUpdate: null,
       error: null,
       streamCloseFunction: null,
-    }),
+    });
+  },
 }));

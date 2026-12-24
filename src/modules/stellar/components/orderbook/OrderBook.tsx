@@ -91,11 +91,20 @@ const OrderBook: React.FC<OrderBookProps> = ({
     }
   }, [orderBook]);
 
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
   const handlePriceClick = useCallback(
     (price: string) => {
       setPrice(price);
       setHighlightedPrice(price);
-      setTimeout(() => setHighlightedPrice(null), 400);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = setTimeout(() => setHighlightedPrice(null), 400);
     },
     [setPrice]
   );

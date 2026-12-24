@@ -1,4 +1,4 @@
-import { Infinity as InfinityIcon, Settings, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 
 import { useSwapStore } from '../../../../../store/swapStore';
@@ -10,6 +10,9 @@ interface SlippageSettingsModalProps {
   setUserSlippageTolerance: (val: number) => void;
   recommendedSlippage?: string | null;
   isStellar?: boolean;
+  showSameChainProvider?: boolean;
+  sameChainProvider?: 'fusion' | 'pimlico_uniswap';
+  setSameChainProvider?: (provider: 'fusion' | 'pimlico_uniswap') => void;
 }
 
 const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
@@ -19,6 +22,9 @@ const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
   setUserSlippageTolerance,
   recommendedSlippage,
   isStellar,
+  showSameChainProvider,
+  sameChainProvider = 'pimlico_uniswap',
+  setSameChainProvider,
 }) => {
   const [inputValue, setInputValue] = useState(userSlippageTolerance.toString());
 
@@ -48,28 +54,37 @@ const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-tertiary border border-white/10 rounded-3xl p-5 shadow-2xl w-full max-w-sm relative animate-in zoom-in-95 duration-200">
-        <button
-          onClick={onClose}
-          className="absolute right-4 top-4 p-2 rounded-full hover:bg-white/10 text-muted hover:text-primary transition-all"
-        >
-          <X size={16} />
-        </button>
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:max-w-sm bg-[var(--color-bg-secondary)] border border-[var(--color-border)] text-[var(--color-text-primary)] rounded-t-2xl sm:rounded-2xl p-5 pb-6 sm:pb-5 shadow-2xl max-h-[90vh] overflow-y-auto"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--color-border-dark)] sm:hidden" />
 
-        <div className="flex items-center gap-2 mb-6">
-          <Settings size={18} className="text-brand" />
-          <h2 className="text-lg font-black text-primary tracking-tight">Swap Settings</h2>
+        <div className="flex items-center justify-between mb-5">
+          <h2 className="text-base font-bold tracking-tight">Swap Settings</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] transition-colors"
+            aria-label="Close settings"
+          >
+            <X size={16} />
+          </button>
         </div>
 
-        {/* ── Slippage section ── */}
-        <div className="space-y-4">
+        {/* Slippage */}
+        <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-widest text-muted">
-              Tolerance level
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+              Max Slippage
             </span>
             {recommendedSlippage && (
               <button
+                type="button"
                 onClick={() => {
                   const val = parseFloat(recommendedSlippage);
                   if (!isNaN(val)) {
@@ -78,41 +93,42 @@ const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
                     setUserSlippageTolerance(val);
                   }
                 }}
-                className="text-[10px] font-black text bg-blue-600/10 hover:bg-blue-600/20 px-2 py-1 rounded-full transition-all active:scale-95 cursor-pointer flex items-center gap-1"
+                className="text-[11px] font-semibold text-[var(--color-brand-primary)] hover:underline"
               >
-                Set Recommended: {recommendedSlippage}%
+                Use {recommendedSlippage}%
               </button>
             )}
           </div>
 
-          <div className="grid grid-cols-5 gap-1.5">
+          <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[var(--color-bg-primary)] border border-[var(--color-border)]">
             <button
+              type="button"
               onClick={() => {
                 setIsDynamicSlippage(true);
                 setUserSlippageTolerance(0.5);
                 setInputValue('0.5');
               }}
-              className={`py-2 rounded-xl text-xs font-bold transition-all flex flex-col items-center justify-center ${
+              className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
                 isDynamicSlippage
-                  ? 'bg-brand text-text-inverse ring-2 ring-brand/30'
-                  : 'bg-secondary text-muted hover:text-primary hover:bg-white/5'
+                  ? 'bg-[var(--color-bg-secondary)] text-[var(--color-text-primary)] shadow-sm border border-[var(--color-border-dark)]'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] border border-transparent'
               }`}
             >
-              <span>Auto</span>
-              <span className="text-[9px] opacity-75">Dynamic</span>
+              Auto
             </button>
             {[0.5, 1, 1.5, 2].map(val => (
               <button
                 key={val}
+                type="button"
                 onClick={() => {
                   setIsDynamicSlippage(false);
                   setUserSlippageTolerance(val);
                   setInputValue(val.toString());
                 }}
-                className={`py-2 rounded-xl text-sm font-bold transition-all ${
+                className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
                   !isDynamicSlippage && userSlippageTolerance === val
-                    ? 'bg-primary text-background ring-2 ring-primary/30'
-                    : 'bg-secondary text-muted hover:text-primary hover:bg-white/5'
+                    ? 'bg-[var(--color-bg-secondary)] text-[var(--color-text-primary)] shadow-sm border border-[var(--color-border-dark)]'
+                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] border border-transparent'
                 }`}
               >
                 {val}%
@@ -120,110 +136,104 @@ const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
             ))}
           </div>
 
-          <div className="relative mt-2 flex items-center bg-secondary/60 rounded-xl border border-white/10 px-3.5 py-2.5 focus-within:border-brand/50 focus-within:bg-secondary transition-all">
-            <span className="text-[11px] font-bold text-muted uppercase tracking-wider shrink-0">
+          <div className="flex items-center rounded-xl bg-[var(--color-bg-primary)] border border-[var(--color-border)] px-3.5 py-2.5 focus-within:border-[var(--color-border-dark)] transition-colors">
+            <span className="text-xs font-medium text-[var(--color-text-muted)] shrink-0">
               Custom
             </span>
             <input
               type="text"
+              inputMode="decimal"
               value={inputValue}
               onChange={handleInputChange}
-              className="w-full bg-transparent text-right font-bold text-sm text-primary outline-none px-2 placeholder-white/20"
-              placeholder="0.0"
+              className="w-full bg-transparent text-right font-semibold text-sm text-[var(--color-text-primary)] outline-none px-2 placeholder:text-[var(--color-text-muted)]"
+              placeholder="0.5"
             />
-            <span className="text-xs font-bold text-muted shrink-0">%</span>
+            <span className="text-xs font-semibold text-[var(--color-text-muted)] shrink-0">%</span>
           </div>
 
-          {isDynamicSlippage ? (
-            <div className="flex items-center gap-2 p-3 bg-brand/10 border border-brand/20 rounded-xl">
-              <ShieldCheck className="w-4 h-4 text-brand shrink-0" />
-              <p className="text-xs text-brand leading-tight">
-                Dynamic slippage enabled: optimizes slippage automatically for market conditions.
-              </p>
-            </div>
-          ) : (
-            <div className="mt-4 bg-primary rounded-xl p-4">
-              <p className="text-xs leading-relaxed">
-                Slippage is the difference between the expected price and the execution price.
-                Setting this too low may cause your transaction to fail.
-              </p>
-            </div>
-          )}
+          <p className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
+            {isDynamicSlippage
+              ? 'Auto adjusts slippage based on current market conditions.'
+              : 'Trades revert if price moves against you by more than this percentage.'}
+          </p>
         </div>
 
-        {/* ── Approval section (Only for EVM chains, hidden for Stellar) ── */}
-        {!isStellar && (
-          <div className="mt-6 pt-5 border-t border-white/8">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <InfinityIcon
-                  size={15}
-                  className={useUnlimitedApproval ? 'text-orange-400' : 'text-muted'}
-                />
-                <span className="text-xs font-bold uppercase tracking-widest text-muted">
-                  Token Approval
-                </span>
-              </div>
+        {/* Same-chain provider (resets to Uniswap on reload) */}
+        {!isStellar && showSameChainProvider && setSameChainProvider && (
+          <div className="mt-5 pt-5 border-t border-[var(--color-border)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)] block mb-3">
+              Swap Provider
+            </span>
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--color-bg-primary)] border border-[var(--color-border)]">
+              <button
+                type="button"
+                onClick={() => setSameChainProvider('pimlico_uniswap')}
+                className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
+                  sameChainProvider === 'pimlico_uniswap'
+                    ? 'bg-[var(--color-bg-secondary)] text-[var(--color-text-primary)] shadow-sm border border-[var(--color-border-dark)]'
+                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] border border-transparent'
+                }`}
+              >
+                Uniswap
+              </button>
+              <button
+                type="button"
+                onClick={() => setSameChainProvider('fusion')}
+                className={`py-2 rounded-lg text-xs font-semibold transition-colors ${
+                  sameChainProvider === 'fusion'
+                    ? 'bg-[var(--color-bg-secondary)] text-[var(--color-text-primary)] shadow-sm border border-[var(--color-border-dark)]'
+                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] border border-transparent'
+                }`}
+              >
+                1inch Fusion
+              </button>
+            </div>
+          </div>
+        )}
 
-              {/* Toggle */}
+        {/* Token Approval (EVM only) */}
+        {!isStellar && (
+          <div className="mt-5 pt-5 border-t border-[var(--color-border)]">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-[var(--color-text-primary)]">
+                  Unlimited Approval
+                </p>
+                <p className="text-[11px] text-[var(--color-text-secondary)] mt-0.5">
+                  {useUnlimitedApproval
+                    ? 'Approve once for future swaps.'
+                    : 'Approve exact amount each swap.'}
+                </p>
+              </div>
               <button
                 id="unlimited-approval-toggle"
+                type="button"
                 role="switch"
                 aria-checked={useUnlimitedApproval}
                 onClick={() => setUseUnlimitedApproval(!useUnlimitedApproval)}
-                className={`relative inline-flex h-[22px] w-[42px] shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
-                  useUnlimitedApproval ? 'bg-orange-500' : 'bg-white/15'
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
+                  useUnlimitedApproval
+                    ? 'bg-[var(--color-text-primary)]'
+                    : 'bg-[var(--color-bg-tertiary)] border border-[var(--color-border-dark)]'
                 }`}
               >
                 <span
                   aria-hidden="true"
-                  className={`pointer-events-none inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                    useUnlimitedApproval ? 'translate-x-5' : 'translate-x-0'
+                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full transition-transform my-auto ${
+                    useUnlimitedApproval
+                      ? 'translate-x-6 bg-[var(--color-bg-secondary)]'
+                      : 'translate-x-1 bg-[var(--color-text-muted)]'
                   }`}
                 />
               </button>
             </div>
-
-            {/* Approval mode pill */}
-            <div
-              className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-[11px] font-bold transition-all duration-200 ${
-                useUnlimitedApproval
-                  ? 'bg-orange-500/10 border-orange-500/30 text-orange-400'
-                  : 'bg-green-500/10 border-green-500/20 text-green-400'
-              }`}
-            >
-              {useUnlimitedApproval ? (
-                <ShieldAlert size={13} className="shrink-0" />
-              ) : (
-                <ShieldCheck size={13} className="shrink-0" />
-              )}
-              <span>
-                {useUnlimitedApproval
-                  ? 'Unlimited — approve once, swap multiple times'
-                  : 'Exact — approve only the amount needed per swap'}
-              </span>
-            </div>
-
-            {/* Warning when unlimited is on */}
-            {useUnlimitedApproval && (
-              <p className="mt-2 text-[10px] font-medium text-muted/70 leading-relaxed">
-                You won't need to approve this token again for future swaps until the allowance is
-                revoked.
-              </p>
-            )}
-
-            {!useUnlimitedApproval && (
-              <p className="mt-2 text-[10px] font-medium text-muted/70 leading-relaxed">
-                A fresh approval is requested for each swap — one extra wallet confirmation per
-                swap.
-              </p>
-            )}
           </div>
         )}
 
         <button
+          type="button"
           onClick={onClose}
-          className="w-full mt-6 bg-primary text-background font-black py-3 rounded-xl hover:opacity-90 active:scale-[0.98] transition-all"
+          className="w-full mt-6 bg-[var(--color-text-primary)] text-[var(--color-bg-secondary)] text-sm font-bold py-2.5 rounded-xl hover:opacity-90 active:scale-[0.99] transition-all"
         >
           Done
         </button>

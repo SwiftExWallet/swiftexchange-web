@@ -27,46 +27,48 @@ import { MarginModeModal } from '../trade/MarginModeModal';
 import { OrderForm } from '../trade/OrderForm';
 
 const useLiveTotalPnl = (positions: Record<string, any>) => {
-  const assetCtxByMarket = useTickerStore(state => state.assetCtxByMarket);
-
-  return Object.values(positions).reduce((acc, p) => {
-    const isLong = parseFloat(p.size) > 0;
-    const markPrice =
-      assetCtxByMarket[p.symbol]?.markPx ||
-      assetCtxByMarket[p.symbol.replace('-', '')]?.markPx ||
-      assetCtxByMarket[p.symbol.replace('USDT', '-USDT')]?.markPx ||
-      p.markPrice ||
-      '0';
-    const entryVal = parseFloat(p.entryPrice);
-    const markVal = parseFloat(markPrice);
-    const absSize = Math.abs(parseFloat(p.size));
-    const pnlVal = isLong ? (markVal - entryVal) * absSize : (entryVal - markVal) * absSize;
-    return acc + pnlVal;
-  }, 0);
+  return useTickerStore(state => {
+    const assetCtxByMarket = state.assetCtxByMarket;
+    return Object.values(positions).reduce((acc, p) => {
+      const isLong = parseFloat(p.size) > 0;
+      const markPrice =
+        assetCtxByMarket[p.symbol]?.markPx ||
+        assetCtxByMarket[p.symbol.replace('-', '')]?.markPx ||
+        assetCtxByMarket[p.symbol.replace('USDT', '-USDT')]?.markPx ||
+        p.markPrice ||
+        '0';
+      const entryVal = parseFloat(p.entryPrice);
+      const markVal = parseFloat(markPrice);
+      const absSize = Math.abs(parseFloat(p.size));
+      const pnlVal = isLong ? (markVal - entryVal) * absSize : (entryVal - markVal) * absSize;
+      return acc + pnlVal;
+    }, 0);
+  });
 };
 
 const useTotalWalletBalance = (balances: Record<string, any>) => {
-  const assetCtxByMarket = useTickerStore(state => state.assetCtxByMarket);
-
-  return Object.values(balances).reduce((acc, b) => {
-    if (b.usdValue && !isNaN(parseFloat(b.usdValue))) {
-      return acc + parseFloat(b.usdValue);
-    }
-    let price = 1;
-    if (b.asset !== 'USDT' && b.asset !== 'USDC') {
-      const symbol = `${b.asset}USDT`;
-      const markPrice =
-        assetCtxByMarket[symbol]?.markPx || assetCtxByMarket[`${b.asset}-USDT`]?.markPx;
-      if (markPrice) {
-        price = parseFloat(markPrice);
-      } else if (b.asset === 'ASTER') {
-        price = 0.7483;
-      } else {
-        price = 0;
+  return useTickerStore(state => {
+    const assetCtxByMarket = state.assetCtxByMarket;
+    return Object.values(balances).reduce((acc, b) => {
+      if (b.usdValue && !isNaN(parseFloat(b.usdValue))) {
+        return acc + parseFloat(b.usdValue);
       }
-    }
-    return acc + parseFloat(b.total) * price;
-  }, 0);
+      let price = 1;
+      if (b.asset !== 'USDT' && b.asset !== 'USDC') {
+        const symbol = `${b.asset}USDT`;
+        const markPrice =
+          assetCtxByMarket[symbol]?.markPx || assetCtxByMarket[`${b.asset}-USDT`]?.markPx;
+        if (markPrice) {
+          price = parseFloat(markPrice);
+        } else if (b.asset === 'ASTER') {
+          price = 0.7483;
+        } else {
+          price = 0;
+        }
+      }
+      return acc + parseFloat(b.total) * price;
+    }, 0);
+  });
 };
 
 export const ExchangeOrderFormPanel: React.FC = () => {

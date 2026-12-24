@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { AutoSizer } from 'react-virtualized-auto-sizer';
+import { FixedSizeList, type ListChildComponentProps } from 'react-window';
 
 import { useExchangeManager } from '../../core/ExchangeManager';
 import type { Market } from '../../core/models';
@@ -172,20 +174,36 @@ export const MarketSelectorModal: React.FC<MarketSelectorModalProps> = ({ isOpen
           </div>
 
           {/* Market List */}
-          <div className="flex-1 overflow-y-auto max-h-[400px]">
+          <div className="flex-1 overflow-hidden h-[400px] max-h-[400px]">
             {filteredMarkets.length === 0 ? (
               <div className="p-8 text-center text-muted text-sm">
                 {markets.length === 0 ? t('perps.fetchingMarkets') : t('perps.noMarketsMatch')}
               </div>
             ) : (
-              filteredMarkets.map(market => (
-                <MarketRow
-                  key={market.symbol}
-                  market={market}
-                  assetCtx={assetCtxByMarket[market.symbol]}
-                  onSelect={handleSelect}
-                />
-              ))
+              <AutoSizer
+                renderProp={({ height, width }) => (
+                  <FixedSizeList
+                    height={height || 400}
+                    width={width || 300}
+                    itemCount={filteredMarkets.length}
+                    itemSize={56}
+                    itemData={{ filteredMarkets, assetCtxByMarket, handleSelect }}
+                  >
+                    {({ index, style, data }: ListChildComponentProps) => {
+                      const market = data.filteredMarkets[index];
+                      return (
+                        <MarketRow
+                          key={market.symbol}
+                          market={market}
+                          assetCtx={data.assetCtxByMarket[market.symbol]}
+                          onSelect={data.handleSelect}
+                          style={style}
+                        />
+                      );
+                    }}
+                  </FixedSizeList>
+                )}
+              />
             )}
           </div>
 
@@ -215,10 +233,12 @@ const MarketRow = React.memo(function MarketRow({
   market,
   assetCtx,
   onSelect,
+  style,
 }: {
   market: Market;
   assetCtx: ReturnType<typeof useTickerStore.getState>['assetCtxByMarket'][string] | undefined;
   onSelect: (symbol: string) => void;
+  style?: React.CSSProperties;
 }) {
   const markPx = parseFloat(assetCtx?.markPx || '0');
   const prevDayPx = parseFloat(assetCtx?.prevDayPx || '0');
@@ -244,6 +264,7 @@ const MarketRow = React.memo(function MarketRow({
 
   return (
     <div
+      style={style}
       onClick={() => onSelect(market.symbol)}
       className="flex sm:grid sm:grid-cols-5 justify-between px-3 sm:px-4 py-3 items-center hover:bg-hover active:bg-tertiary/40 cursor-pointer border-b border-color/40 transition-colors"
     >

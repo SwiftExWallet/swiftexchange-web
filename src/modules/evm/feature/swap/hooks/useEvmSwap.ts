@@ -47,7 +47,7 @@ interface UseEvmSwapState {
 
 interface UseEvmSwapActions {
   fetchTokenList: () => void;
-  updateTokenBalances: (sellToken?: TokenInfo) => Promise<void>;
+  updateTokenBalances: (sellToken?: TokenInfo, buyToken?: TokenInfo) => Promise<void>;
 
   performSwap: (
     quote: any,
@@ -181,44 +181,81 @@ export const useEvmSwap = ({
   }, [chainId, fetchTokenList]);
 
   const updateTokenBalances = useCallback(
-    async (sellToken?: TokenInfo) => {
+    async (sellToken?: TokenInfo, buyToken?: TokenInfo) => {
       if (!senderAddress || !chainId) return;
 
-      const tokensToFetch = [sellToken].filter((t): t is TokenInfo => !!t);
+      const rawTokens = [sellToken, buyToken].filter(
+        (t): t is TokenInfo => !!t && (!t.chainId || String(t.chainId) === String(chainId))
+      );
+      const seen = new Set<string>();
+      const tokensToFetch = rawTokens.filter(t => {
+        const key = (t.isNative ? 'native' : t.address || '').toLowerCase();
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
       if (tokensToFetch.length === 0) return;
 
       try {
-        const storeAssets = usePortfolioStore.getState().assets;
+        const portfolioState = usePortfolioStore.getState();
+        const storeAssets = portfolioState.assets || [];
         let provider: any;
         try {
           provider = getProvider(WalletType.EVM);
-        } catch (error) {
-          console.log('No provider', error);
+        } catch {
+          provider = undefined;
         }
+
+        let ethersProvider: ethers.BrowserProvider | null = null;
+        let providerMatchesChain = false;
+        if (provider) {
+          try {
+            ethersProvider = new ethers.BrowserProvider(provider);
+            const network = await ethersProvider.getNetwork();
+            providerMatchesChain = Number(network.chainId) === Number(chainId);
+          } catch {
+            ethersProvider = null;
+            providerMatchesChain = false;
+          }
+        }
+
+        const syncPortfolioBalance = (
+          token: TokenInfo,
+          bal: string,
+          existing?: (typeof storeAssets)[number]
+        ) => {
+          if (typeof portfolioState.updateAsset !== 'function') return;
+          const numericBal = parseFloat(bal);
+          if (!Number.isFinite(numericBal)) return;
+          const numChainId = Number(chainId);
+          if (existing) {
+            if (existing.balance !== numericBal) {
+              portfolioState.updateAsset({ ...existing, balance: numericBal });
+            }
+            return;
+          }
+          if (numericBal > 0) {
+            const config = getEVMNetworkConfig(chainId);
+            portfolioState.updateAsset({
+              id: `evm-${numChainId}-${token.address}`,
+              symbol: token.symbol,
+              name: token.name,
+              image: token.logoURI || '',
+              balance: numericBal,
+              current_price: 0,
+              price_change_percentage_24h: 0,
+              chainId: numChainId,
+              chainName: config.name,
+              chainType: 'evm',
+              address: token.address,
+              decimals: token.decimals,
+              isNative: token.isNative,
+            });
+          }
+        };
 
         const updates = await Promise.all(
           tokensToFetch.map(async token => {
-            let bal = '0';
-
-            if (provider) {
-              try {
-                const ethersProvider = new ethers.BrowserProvider(provider);
-                const network = await ethersProvider.getNetwork();
-                if (Number(network.chainId) === Number(chainId)) {
-                  bal = await fetchSingleTokenBalance(
-                    senderAddress,
-                    ethersProvider,
-                    token.address,
-                    !!token.isNative,
-                    token.decimals
-                  );
-                  if (bal !== '0') return { address: token.address, balance: bal };
-                }
-              } catch (err) {
-                console.warn(`Provider balance fetch failed for ${token.symbol}:`, err);
-              }
-            }
-
             const storeAsset = storeAssets.find(
               a =>
                 String(a.chainId) === String(chainId) &&
@@ -226,47 +263,51 @@ export const useEvmSwap = ({
                 (token.isNative ? a.isNative : matchesAddress(a, token.address))
             );
 
+            if (ethersProvider && providerMatchesChain) {
+              try {
+                const liveBal = await fetchSingleTokenBalance(
+                  senderAddress,
+                  ethersProvider,
+                  token.address,
+                  !!token.isNative,
+                  token.decimals
+                );
+                syncPortfolioBalance(token, liveBal, storeAsset);
+                return { token, address: token.address, balance: liveBal };
+              } catch (err) {
+                console.warn(`Provider balance fetch failed for ${token.symbol}:`, err);
+              }
+            }
+
             if (storeAsset && storeAsset.balance !== null && storeAsset.balance !== undefined) {
-              bal = toPlainString(storeAsset.balance);
-              if (bal !== '0') return { address: token.address, balance: bal };
+              const storeBal = toPlainString(storeAsset.balance);
+              if (storeBal !== '0') {
+                return { token, address: token.address, balance: storeBal };
+              }
             }
 
             try {
               const config = getEVMNetworkConfig(chainId);
-              bal = await rpcManager.fetchWithFallback(chainId, config.rpcUrls, async rpcProvider =>
-                fetchSingleTokenBalance(
-                  senderAddress,
-                  rpcProvider,
-                  token.address,
-                  !!token.isNative,
-                  token.decimals
-                )
+              const rpcBal = await rpcManager.fetchWithFallback(
+                chainId,
+                config.rpcUrls,
+                async rpcProvider =>
+                  fetchSingleTokenBalance(
+                    senderAddress,
+                    rpcProvider,
+                    token.address,
+                    !!token.isNative,
+                    token.decimals
+                  )
               );
 
-              if (bal && bal !== '0') {
-                // Keep portfolioStore in sync with newly fetched RPC balance
-                const numChainId = Number(chainId);
-                usePortfolioStore.getState().updateAsset({
-                  id: `evm-${numChainId}-${token.address}`,
-                  symbol: token.symbol,
-                  name: token.name,
-                  image: token.logoURI || '',
-                  balance: parseFloat(bal),
-                  current_price: 0,
-                  price_change_percentage_24h: 0,
-                  chainId: numChainId,
-                  chainName: config.name,
-                  chainType: 'evm',
-                  address: token.address,
-                  decimals: token.decimals,
-                  isNative: token.isNative,
-                });
-              }
+              syncPortfolioBalance(token, rpcBal, storeAsset);
+              return { token, address: token.address, balance: rpcBal };
             } catch (err) {
               console.error(`Final RPC fallback failed for ${token.symbol}:`, err);
             }
 
-            return { address: token.address, balance: bal };
+            return { token, address: token.address, balance: '0' };
           })
         );
 
@@ -276,14 +317,19 @@ export const useEvmSwap = ({
           const newAssets = [...prev.assets];
           let hasChanges = false;
 
-          updates.forEach(({ address, balance }) => {
+          updates.forEach(({ token, address, balance }) => {
             const index = newAssets.findIndex(
               a =>
                 matchesAddress(a, address) ||
                 (a.address && a.address.toLowerCase() === address.toLowerCase())
             );
-            if (index !== -1 && newAssets[index].balance !== balance) {
-              newAssets[index] = { ...newAssets[index], balance };
+            if (index !== -1) {
+              if (newAssets[index].balance !== balance) {
+                newAssets[index] = { ...newAssets[index], balance };
+                hasChanges = true;
+              }
+            } else if (address) {
+              newAssets.push({ ...token, balance });
               hasChanges = true;
             }
           });
@@ -372,15 +418,12 @@ export const useEvmSwap = ({
           updateState({ txHash: hash, loading: false });
         }
 
-        // Cancel any previously pending balance-update before scheduling a new one.
-        // Without this, a rapid second swap (or strict-mode double-mount) can fire
-        // the old callback with the wrong sellAsset reference.
         if (balanceUpdateTimeoutRef.current) clearTimeout(balanceUpdateTimeoutRef.current);
         balanceUpdateTimeoutRef.current = setTimeout(() => {
           if (isMounted.current) {
-            updateTokenBalances(sellAsset);
+            updateTokenBalances(sellAsset, buyAsset);
           }
-        }, 8000);
+        }, 5000);
 
         return hash;
       } catch (err: any) {
@@ -494,11 +537,10 @@ export const useEvmSwap = ({
           updateState({ txHash: hash, loading: false });
         }
 
-        // Cancel any previously pending balance-update before scheduling a new one.
         if (balanceUpdateTimeoutRef.current) clearTimeout(balanceUpdateTimeoutRef.current);
         balanceUpdateTimeoutRef.current = setTimeout(() => {
           if (isMounted.current) {
-            updateTokenBalances(sellAsset);
+            updateTokenBalances(sellAsset, buyAsset);
           }
         }, 8000);
 

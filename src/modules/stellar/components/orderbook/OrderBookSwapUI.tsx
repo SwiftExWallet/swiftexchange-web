@@ -11,6 +11,8 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
+import { ErrorBoundary } from '@/components/core/ErrorBoundary';
+
 import { useTransactionModalStore } from '../../../../store/transactionModalStore';
 import { storeSwapOrder } from '../../../evm/service/evmTransactionStatusService';
 import { getTokenIcon } from '../../../evm/utils/ChainUrlHelpers';
@@ -102,8 +104,8 @@ const OrderBookSwapUI = () => {
     }
   };
 
-  const { addTransaction } = useLargeOrderStore();
-  const { setSelectedChartPair } = useAmmSwapStore();
+  const addTransaction = useLargeOrderStore(s => s.addTransaction);
+  const setSelectedChartPair = useAmmSwapStore(s => s.setSelectedChartPair);
   const isMainnet = currentNetwork === 'mainnet';
   const stellarChainId = isMainnet ? 'pubnet' : 'testnet';
   const chainConfig = getChainById(stellarChainId);
@@ -764,15 +766,17 @@ const OrderBookSwapUI = () => {
             <>
               {/* Chart View on Mobile */}
               <div className="bg-[var(--color-bg-secondary)] rounded-2xl border border-[var(--color-border)]/60 overflow-hidden shadow-sm h-[380px]">
-                <Suspense
-                  fallback={
-                    <div className="w-full h-full flex items-center justify-center bg-secondary">
-                      <div className="w-6 h-6 border-2 border-brand border-t-transparent rounded-full animate-spin" />
-                    </div>
-                  }
-                >
-                  <StellarTradingChart />
-                </Suspense>
+                <ErrorBoundary widgetName="Trading Chart">
+                  <Suspense
+                    fallback={
+                      <div className="w-full h-full flex items-center justify-center bg-secondary">
+                        <div className="w-6 h-6 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+                      </div>
+                    }
+                  >
+                    <StellarTradingChart />
+                  </Suspense>
+                </ErrorBoundary>
               </div>
 
               {/* Recent Market Trades on Mobile */}
@@ -806,15 +810,17 @@ const OrderBookSwapUI = () => {
             <div className="grid grid-cols-1 md:grid-cols-[1fr_290px] xl:grid-cols-[1fr_310px] 2xl:grid-cols-[1fr_330px] gap-2 items-stretch">
               {/* Candlestick Chart */}
               <div className="bg-[var(--color-bg-secondary)] rounded-2xl border border-[var(--color-border)]/60 overflow-hidden shadow-sm h-[460px] lg:h-[520px]">
-                <Suspense
-                  fallback={
-                    <div className="w-full h-full flex items-center justify-center bg-secondary">
-                      <div className="w-6 h-6 border-2 border-brand border-t-transparent rounded-full animate-spin" />
-                    </div>
-                  }
-                >
-                  <StellarTradingChart />
-                </Suspense>
+                <ErrorBoundary widgetName="Trading Chart">
+                  <Suspense
+                    fallback={
+                      <div className="w-full h-full flex items-center justify-center bg-secondary">
+                        <div className="w-6 h-6 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+                      </div>
+                    }
+                  >
+                    <StellarTradingChart />
+                  </Suspense>
+                </ErrorBoundary>
               </div>
 
               {/* Tabbed Order Book & Recent Trades */}

@@ -22,8 +22,8 @@ const DEFI_ITEMS_META = [
     subtitleKey: 'dashboard.defi.earnSubtitle',
     ctaKey: 'dashboard.defi.earnCta',
     to: ROUTES.EARN,
-    icon: <Coins size={16} />,
-    iconClass: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+    icon: <Coins size={15} />,
+    iconClass: 'bg-emerald-500/10 text-emerald-400',
   },
   {
     id: 'perps',
@@ -31,8 +31,8 @@ const DEFI_ITEMS_META = [
     subtitleKey: 'dashboard.defi.perpsSubtitle',
     ctaKey: 'dashboard.defi.perpsCta',
     to: ROUTES.TRADING_PERPS,
-    icon: <CandlestickChart size={16} />,
-    iconClass: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
+    icon: <CandlestickChart size={15} />,
+    iconClass: 'bg-blue-500/10 text-blue-400',
   },
   {
     id: 'rwa',
@@ -40,8 +40,8 @@ const DEFI_ITEMS_META = [
     subtitleKey: 'dashboard.defi.rwaSubtitle',
     ctaKey: 'dashboard.defi.rwaCta',
     to: ROUTES.TRADING_EVM_SWAP,
-    icon: <Layers size={16} />,
-    iconClass: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
+    icon: <Layers size={15} />,
+    iconClass: 'bg-violet-500/10 text-violet-400',
   },
   {
     id: 'pnl',
@@ -49,12 +49,16 @@ const DEFI_ITEMS_META = [
     subtitleKey: 'dashboard.defi.pnlSubtitle',
     ctaKey: 'dashboard.defi.pnlCta',
     to: ROUTES.PORTFOLIO,
-    icon: <TrendingUp size={16} />,
-    iconClass: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+    icon: <TrendingUp size={15} />,
+    iconClass: 'bg-amber-500/10 text-amber-400',
   },
 ] as const;
 
-export const DefiQuickLinks: React.FC = () => {
+interface DefiQuickLinksProps {
+  variant?: 'grid' | 'strip';
+}
+
+export const DefiQuickLinks: React.FC<DefiQuickLinksProps> = ({ variant = 'grid' }) => {
   const { t } = useTranslation('trading');
   const DEFI_ITEMS: DefiItem[] = DEFI_ITEMS_META.map(item => ({
     ...item,
@@ -62,44 +66,72 @@ export const DefiQuickLinks: React.FC = () => {
     subtitle: t(item.subtitleKey),
     cta: t(item.ctaKey),
   }));
-  return (
-    <section
-      aria-label="DeFi Products"
-      className="rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)]/60 shadow-sm h-full flex flex-col overflow-hidden"
-    >
-      <div className="p-2.5 sm:p-3 grid grid-cols-2 gap-2 flex-1">
+
+  if (variant === 'strip') {
+    return (
+      <section
+        aria-label="DeFi Products"
+        className="flex items-center gap-2 overflow-x-auto hide-scrollbar py-0.5"
+      >
         {DEFI_ITEMS.map(item => (
           <Link
             key={item.id}
             to={item.to}
-            className="group rounded-xl border border-[var(--color-border)]/50 bg-[var(--color-bg-tertiary)]/30 hover:bg-[var(--color-bg-tertiary)]/70 hover:border-[var(--color-brand-primary)]/40 p-3 flex flex-col justify-between gap-2.5 transition-all duration-200 outline-none focus:outline-none"
+            className="shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--color-bg-secondary)] border border-[var(--color-border)]/70 hover:bg-[var(--color-bg-hover)] transition-colors"
+          >
+            <span
+              className={`w-5 h-5 rounded-md flex items-center justify-center ${item.iconClass}`}
+            >
+              {item.icon}
+            </span>
+            <span className="text-xs font-semibold text-[var(--color-text-primary)] whitespace-nowrap">
+              {item.title}
+            </span>
+          </Link>
+        ))}
+      </section>
+    );
+  }
+
+  return (
+    <section
+      aria-label="DeFi Products"
+      className="rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)]/70 overflow-hidden grid grid-cols-2"
+    >
+      {DEFI_ITEMS.map((item, idx) => {
+        const isLeft = idx % 2 === 0;
+        const isTop = idx < 2;
+        return (
+          <Link
+            key={item.id}
+            to={item.to}
+            className={`group flex flex-col justify-between gap-2 px-3.5 py-3 hover:bg-[var(--color-bg-hover)]/70 transition-colors outline-none focus-visible:bg-[var(--color-bg-hover)] ${
+              isLeft ? 'border-r border-[var(--color-border)]/45' : ''
+            } ${isTop ? 'border-b border-[var(--color-border)]/45' : ''}`}
           >
             <div className="flex items-center justify-between gap-2">
               <div
-                className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${item.iconClass}`}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 ${item.iconClass}`}
               >
                 {item.icon}
               </div>
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--color-text-muted)] group-hover:text-[var(--color-brand-primary)] transition-colors">
-                <span>{item.cta}</span>
-                <ArrowUpRight
-                  size={12}
-                  className="group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform"
-                />
-              </span>
+              <ArrowUpRight
+                size={13}
+                className="text-[var(--color-text-muted)] group-hover:text-[var(--color-text-primary)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0"
+              />
             </div>
 
             <div className="min-w-0">
-              <div className="text-xs sm:text-sm font-bold text-[var(--color-text-primary)] group-hover:text-[var(--color-brand-primary)] transition-colors leading-tight">
+              <div className="text-[13px] font-semibold text-[var(--color-text-primary)] group-hover:text-[var(--color-brand-accent)] transition-colors leading-tight truncate">
                 {item.title}
               </div>
-              <p className="text-[11px] text-[var(--color-text-secondary)] truncate mt-0.5">
+              <p className="text-[10.5px] text-[var(--color-text-muted)] truncate mt-0.5">
                 {item.subtitle}
               </p>
             </div>
           </Link>
-        ))}
-      </div>
+        );
+      })}
     </section>
   );
 };

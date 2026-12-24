@@ -37,13 +37,12 @@ const NetworkSwitch: React.FC = () => {
       await setNetwork(newNetwork);
     } catch (error) {
       console.error('[NetworkSwitch] Error switching network:', error);
-      alert('Failed to switch network. Please try again.');
     }
   };
 
   if (!IS_TESTNET_ENABLED) {
     return (
-      <div className="flex items-center px-2.5 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 text-xs font-semibold tracking-wide select-none">
+      <div className="flex items-center h-8 px-2.5 rounded-lg bg-[var(--color-bg-tertiary)]/70 border border-[var(--color-border)]/70 text-[var(--color-text-primary)] text-xs font-medium tracking-wide select-none shrink-0">
         <span>Mainnet</span>
       </div>
     );
@@ -51,32 +50,20 @@ const NetworkSwitch: React.FC = () => {
 
   if (!IS_MAINNET_ENABLED) {
     return (
-      <div className="flex items-center px-2.5 py-1.5 rounded-lg bg-amber-500/10 text-amber-400 text-xs font-semibold tracking-wide select-none">
+      <div className="flex items-center h-8 px-2.5 rounded-lg bg-[var(--color-bg-tertiary)]/70 border border-[var(--color-border)]/70 text-[var(--color-text-secondary)] text-xs font-medium tracking-wide select-none shrink-0">
         <span>Testnet</span>
       </div>
     );
   }
 
-  const isTestnet = network === 'testnet';
-
   return (
-    <div className="relative flex items-center">
-      <div
-        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all ${
-          isTestnet
-            ? 'bg-amber-500/10 border-amber-500/30 text-amber-400'
-            : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
-        }`}
-      >
-        <span
-          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-            isTestnet ? 'bg-amber-400' : 'bg-emerald-400'
-          }`}
-        />
+    <div className="relative flex items-center shrink-0">
+      <div className="flex items-center h-8 px-2.5 rounded-lg bg-[var(--color-bg-tertiary)]/70 hover:bg-[var(--color-bg-tertiary)] border border-[var(--color-border)]/70 text-[var(--color-text-primary)] text-xs font-medium transition-colors">
         <select
           value={network}
+          aria-label="Select network"
           onChange={e => handleNetworkChange(e.target.value as NetworkType)}
-          className="bg-transparent text-xs font-semibold cursor-pointer outline-none appearance-none pr-3.5 text-inherit select-none"
+          className="bg-transparent text-xs font-medium cursor-pointer outline-none appearance-none pr-4 text-inherit select-none"
         >
           <option
             value="testnet"
@@ -91,7 +78,10 @@ const NetworkSwitch: React.FC = () => {
             Mainnet
           </option>
         </select>
-        <ChevronDown size={11} className="pointer-events-none opacity-70 shrink-0 -ml-2.5" />
+        <ChevronDown
+          size={12}
+          className="pointer-events-none text-[var(--color-text-secondary)] shrink-0 -ml-3"
+        />
       </div>
     </div>
   );

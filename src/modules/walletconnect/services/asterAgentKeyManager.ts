@@ -331,7 +331,9 @@ export async function submitDeleteAgent(params: {
   signatureChainId?: number;
   network?: 'mainnet' | 'testnet';
 }): Promise<void> {
-  const isTestnet = params.network === 'testnet';
+  const isTestnet =
+    params.network === 'testnet' ||
+    (params.signatureChainId !== undefined && TESTNET_CHAIN_IDS.has(params.signatureChainId));
   const baseUrl = isTestnet ? 'https://fapi.asterdex-testnet.com' : 'https://fapi.asterdex.com';
   const queryParams = new URLSearchParams({
     agentAddress: getAddress(params.agentAddress),
@@ -339,7 +341,7 @@ export async function submitDeleteAgent(params: {
     user: getAddress(params.user),
     nonce: String(params.nonce),
     signature: params.signature,
-    signatureChainId: String(params.signatureChainId ?? 56),
+    signatureChainId: String(params.signatureChainId ?? (isTestnet ? 97 : 56)),
   });
 
   const url = `${baseUrl}/fapi/v3/agent?${queryParams.toString()}`;
@@ -353,7 +355,6 @@ export async function submitDeleteAgent(params: {
       method: 'DELETE',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
-        'User-Agent': 'NodeApp/1.0',
       },
       signal: controller.signal,
     });
@@ -652,7 +653,7 @@ export async function restoreAgentWallet(network?: string): Promise<IAsterSigner
   if (!isReady) return null;
 
   const bridgeAddr = await signerIframeBridge.getAddress().catch(() => null);
-  if (!bridgeAddr) return null;
+  if (!bridgeAddr || bridgeAddr.toLowerCase() !== storedAddr.toLowerCase()) return null;
 
   return signerIframeBridge;
 }
@@ -675,7 +676,9 @@ export function purgeAgentKey(network?: string): void {
   }
 
   destroyAESKey(ASTER_AES_KEY_ID).catch(() => {});
-  signerIframeBridge.revokeKey().catch(() => {});
+  if (!network) {
+    signerIframeBridge.revokeKey().catch(() => {});
+  }
 }
 
 export async function purgeAgentKeyAndAes(network?: string): Promise<void> {
@@ -691,7 +694,7 @@ export async function revokeAsterAgentKey(
   const currentNetwork = resolveNetwork(network) as NetworkType;
   const isTestnet = currentNetwork === 'testnet';
   const asterChain = isTestnet ? 'Testnet' : 'Mainnet';
-  const signatureChainId = 56;
+  const signatureChainId = await resolveAndEnsureAsterChain(provider, isTestnet);
 
   const agentAddress = getStoredAgentAddress(currentNetwork);
   if (!agentAddress || agentAddress === ZERO_ADDRESS) {

@@ -37,10 +37,10 @@ export const LanguageSwitcher: React.FC = () => {
         aria-label={t('language.select')}
         aria-expanded={isOpen}
         title={t('language.select')}
-        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] text-xs font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] transition-colors cursor-pointer"
+        className="inline-flex items-center gap-1 sm:gap-1.5 h-8 px-2 sm:px-2.5 rounded-lg bg-[var(--color-bg-tertiary)]/70 border border-[var(--color-border)]/70 text-xs font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)] transition-colors cursor-pointer"
       >
-        <Globe className="w-3.5 h-3.5 text-[var(--color-text-secondary)] shrink-0" />
-        <span className="font-semibold">{currentLang.shortLabel}</span>
+        <Globe className="hidden sm:block w-3.5 h-3.5 text-[var(--color-text-secondary)] shrink-0" />
+        <span className="font-medium">{currentLang.shortLabel}</span>
         <ChevronDown
           className={`w-3 h-3 text-[var(--color-text-secondary)] transition-transform ${
             isOpen ? 'rotate-180' : ''

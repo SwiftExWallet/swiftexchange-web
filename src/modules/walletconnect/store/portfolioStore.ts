@@ -109,6 +109,7 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
         },
 
         clearAssets: () => {
+          queuedFetchParams = null;
           set({
             assets: [],
             lastFetched: 0,
@@ -127,6 +128,7 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
         },
 
         clearAssetsByType: (chainType: 'evm' | 'stellar') => {
+          queuedFetchParams = null;
           set(state => ({
             assets: state.assets.filter(a => a.chainType !== chainType),
             lastFetched: 0,
@@ -269,6 +271,7 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
                 },
               }));
             } catch (e) {
+              if (get().lastConnectedWalletsStr !== currentWalletsStr) return;
               console.error(`[PortfolioStore] Provider ${p.id} failed`, e);
               set(s => {
                 // 'stale' when we have old cached data to still show; hard 'error' when there's nothing.
@@ -291,7 +294,10 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
               });
             } finally {
               completedCount++;
-              if (completedCount === providersToFetch.length) {
+              if (
+                completedCount === providersToFetch.length &&
+                get().lastConnectedWalletsStr === currentWalletsStr
+              ) {
                 const finalState = get();
                 const allStatuses = Object.values(finalState.providerStatus);
                 // hasError = true ONLY when every active provider is in hard 'error' (no cache at all).
@@ -384,7 +390,10 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
       }),
       {
         name: 'portfolio-storage',
+        version: 1,
         storage: createJSONStorage(() => localStorage),
+        migrate: persisted =>
+          persisted && typeof persisted === 'object' ? (persisted as Partial<PortfolioState>) : {},
         partialize: state => ({
           assets: state.assets,
           lastFetched: state.lastFetched,

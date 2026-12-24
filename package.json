@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
-    "node": ">=20.0.0",
+    "node": "22.x",
     "npm": ">=10.0.0"
   },
   "scripts": {
@@ -17,9 +17,9 @@
     "preview": "vite preview",
     "doctor": "npx react-doctor@latest",
     "prepare": "husky",
-    "test": "NODE_OPTIONS='--experimental-require-module' vitest",
-    "test:ui": "NODE_OPTIONS='--experimental-require-module' vitest --ui",
-    "test:coverage": "NODE_OPTIONS='--experimental-require-module' vitest run --coverage",
+    "test": "vitest",
+    "test:ui": "vitest --ui",
+    "test:coverage": "vitest run --coverage",
     "stellar:create-asset": "node scripts/stellar/createCustomAssetAndPool.js",
     "stellar:batch-assets": "node scripts/stellar/batchCreateTestnetAssets.js"
   },
@@ -41,6 +41,7 @@
     "lightweight-charts-indicators": "^0.16.8",
     "lucide-react": "^0.525.0",
     "oakscriptjs": "^0.12.3",
+    "permissionless": "^0.5.2",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -51,6 +52,7 @@
     "react-virtualized-auto-sizer": "^2.0.3",
     "react-window": "^1.8.11",
     "siwe": "^3.0.0",
+    "viem": "^2.58.13",
     "zustand": "^5.0.8"
   },
   "devDependencies": {

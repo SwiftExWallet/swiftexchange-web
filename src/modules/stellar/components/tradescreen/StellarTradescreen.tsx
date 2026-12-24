@@ -30,7 +30,7 @@ const StellarTradeScreen = () => {
     return 'amm';
   });
   const [showClaimModal, setShowClaimModal] = useState(false);
-  const { setPreSelectedToken } = useAmmSwapStore();
+  const setPreSelectedToken = useAmmSwapStore(s => s.setPreSelectedToken);
 
   useEffect(() => {
     if (location.state?.selectedAsset && location.state?.fromTradeButton) {
@@ -144,8 +144,9 @@ const StellarTradeScreen = () => {
       <div className="fixed bottom-0 left-0 right-0 z-40 md:hidden border-t border-[var(--color-border)]/60 bg-[var(--color-bg-secondary)]/95 backdrop-blur-xl px-3 py-1.5 pb-safe">
         <div className="flex items-center gap-1">
           <button
+            type="button"
             onClick={() => setActiveTab('amm')}
-            className="flex-1 flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer"
+            className="flex-1 flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer outline-none focus:outline-none"
           >
             <span
               className={`flex items-center justify-center w-9 h-7 rounded-lg transition-all ${
@@ -167,8 +168,9 @@ const StellarTradeScreen = () => {
             </span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('orderbook')}
-            className="flex-1 flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer"
+            className="flex-1 flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer outline-none focus:outline-none"
           >
             <span
               className={`flex items-center justify-center w-9 h-7 rounded-lg transition-all ${
@@ -191,8 +193,9 @@ const StellarTradeScreen = () => {
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('assets')}
-            className="flex-1 flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer"
+            className="flex-1 flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all cursor-pointer outline-none focus:outline-none"
           >
             <span
               className={`flex items-center justify-center w-9 h-7 rounded-lg transition-all ${
@@ -215,11 +218,12 @@ const StellarTradeScreen = () => {
           </button>
           {stellarWallet?.address && (
             <button
+              type="button"
               onClick={() => setShowClaimModal(true)}
-              className="flex-1 flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all text-rose-400 hover:text-rose-300 cursor-pointer"
+              className="flex-1 flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all text-rose-400 hover:text-rose-300 cursor-pointer outline-none focus:outline-none"
             >
-              <span className="flex items-center justify-center w-9 h-7 rounded-lg bg-rose-500/15 border border-rose-500/25">
-                <Gift className="w-4 h-4 animate-shake" />
+              <span className="flex items-center justify-center w-9 h-7 rounded-lg bg-rose-500/10 border border-rose-500/20">
+                <Gift className="w-4 h-4" />
               </span>
               <span className="text-[10px] font-semibold leading-none">Claims</span>
             </button>

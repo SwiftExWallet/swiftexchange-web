@@ -285,18 +285,29 @@ function sanitizeApiErrorMessage(rawMessage: string, status: number): string {
   return cleaned;
 }
 
-async function parseError(res: Response): Promise<string> {
+async function parseError(res: Response): Promise<Error> {
+  let body: any = null;
+  let message = sanitizeApiErrorMessage(res.statusText, res.status);
   try {
     const text = await res.text();
-    if (!text) return sanitizeApiErrorMessage(res.statusText, res.status);
-    const body = JSON.parse(text);
-    const raw = body.message || body.error;
-    if (Array.isArray(raw)) return sanitizeApiErrorMessage(raw.join('. '), res.status);
-    if (typeof raw === 'string') return sanitizeApiErrorMessage(raw, res.status);
-    return sanitizeApiErrorMessage(res.statusText, res.status);
+    if (text) {
+      body = JSON.parse(text);
+      const raw = body?.message || body?.error;
+      if (Array.isArray(raw)) {
+        message = sanitizeApiErrorMessage(raw.join('. '), res.status);
+      } else if (typeof raw === 'string') {
+        message = sanitizeApiErrorMessage(raw, res.status);
+      }
+    }
   } catch {
-    return sanitizeApiErrorMessage(res.statusText, res.status);
+    void 0;
   }
+  const err: any = new Error(message);
+  err.status = res.status;
+  if (body && typeof body === 'object') {
+    err.data = body;
+  }
+  return err;
 }
 
 export function resolveConnectedWalletAddress(chainType?: 'evm' | 'stellar' | string): string {
@@ -539,7 +550,7 @@ export async function fetchApiResponseFromProxy<T>(
     },
     retries
   );
-  if (!res.ok) throw new Error(await parseError(res));
+  if (!res.ok) throw await parseError(res);
   return { data: await parseBody<T>(res) };
 }
 
@@ -572,7 +583,7 @@ export async function fetchApiResponseFromServer<T>(
     },
     retries
   );
-  if (!res.ok) throw new Error(await parseError(res));
+  if (!res.ok) throw await parseError(res);
   return { data: await parseBody<T>(res) };
 }
 
@@ -624,8 +635,11 @@ export async function activateWallet(
   });
 
   if (!res.ok) {
-    const errorText = await parseError(res);
-    throw new Error(errorText || `Wallet activation failed with status ${res.status}`);
+    const err = await parseError(res);
+    if (!err.message) {
+      err.message = `Wallet activation failed with status ${res.status}`;
+    }
+    throw err;
   }
 
   return parseBody<ActivateWalletResponse>(res);

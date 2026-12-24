@@ -95,6 +95,25 @@ export function isSafeWalletRedirectUrl(url: string): boolean {
   return false;
 }
 
+export function getSessionMetadata(walletId: string, peerMetadata?: any) {
+  const fallback = WALLET_METADATA_MAP[walletId] || WALLET_METADATA_MAP['walletconnect'];
+  const redirect = peerMetadata?.redirect;
+  const isSafe =
+    typeof redirect === 'string'
+      ? isSafeWalletRedirectUrl(redirect)
+      : redirect?.universal
+        ? isSafeWalletRedirectUrl(redirect.universal)
+        : redirect?.native
+          ? isSafeWalletRedirectUrl(redirect.native)
+          : false;
+  const safeRedirect = isSafe ? redirect : undefined;
+  return {
+    peerName: peerMetadata?.name || fallback?.name || walletId,
+    peerIcon: peerMetadata?.icons?.[0] || fallback?.icon || '',
+    peerRedirect: safeRedirect || fallback?.redirects || undefined,
+  };
+}
+
 // ---------------------------------------------------------------------------
 export function setupEIP6963Listener(ctx: WalletServiceContext): void {
   if (typeof window === 'undefined') return;
@@ -479,6 +498,7 @@ export async function getOrCreateProvider(ctx: WalletServiceContext, key: string
         } catch (err) {
           console.error('[WalletService] Error disconnecting expired provider:', err);
         }
+        await destroyProvider(existing);
         for (const [k, p] of ctx.providers.entries()) {
           if (p === existing) ctx.providers.delete(k);
         }
@@ -606,11 +626,18 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
         'eth_signTypedData_v4',
         'eth_signTypedData',
         'personal_sign',
+        'wallet_sendCalls',
+        'wallet_signAuthorization',
         'stellar_signXDR',
         'stellar_signAndSubmitXDR',
       ];
 
       if (SIGNING_METHODS.includes(method)) {
+        const depth = parentCallingDepth.get(this) ?? 0;
+        if (depth > 0) {
+          return originalRequest.apply(this, args);
+        }
+
         let signingType: WalletType = 'evm';
         if (method.startsWith('stellar_')) {
           signingType = 'stellar';
@@ -631,11 +658,6 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
         console.info(
           `[WalletRequest:${networkTag}] ➔ Dispatching '${method}' on ${chainIdentifier} (${activeSession?.walletId || 'wallet'})`
         );
-
-        const depth = parentCallingDepth.get(this) ?? 0;
-        if (depth > 0) {
-          return originalRequest.apply(this, args);
-        }
 
         if (ctx.isSignRequestInFlight.get(signingType)) {
           const error = new Error(

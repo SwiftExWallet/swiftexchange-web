@@ -1,6 +1,7 @@
 import { ArrowUpDown, Check, ChevronDown, Plus } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 
 import BigNumber from 'bignumber.js';
 
@@ -42,7 +43,67 @@ export const OrderForm: React.FC<OrderFormProps> = ({
   onOpenDepositModal,
 }) => {
   const { t } = useTranslation('trading');
-  const store = useOrderEntryStore();
+  const store = useOrderEntryStore(
+    useShallow(s => ({
+      activationPrice: s.activationPrice,
+      attachedSlEnabled: s.attachedSlEnabled,
+      attachedSlPrice: s.attachedSlPrice,
+      attachedSlTrigger: s.attachedSlTrigger,
+      attachedTpEnabled: s.attachedTpEnabled,
+      attachedTpPrice: s.attachedTpPrice,
+      attachedTpTrigger: s.attachedTpTrigger,
+      callbackRate: s.callbackRate,
+      chaseOffset: s.chaseOffset,
+      chasePriceMode: s.chasePriceMode,
+      isPostOnly: s.isPostOnly,
+      isReduceOnly: s.isReduceOnly,
+      leverage: s.leverage,
+      marginType: s.marginType,
+      maxChaseDifferenceEnabled: s.maxChaseDifferenceEnabled,
+      maxChaseOffset: s.maxChaseOffset,
+      orderType: s.orderType,
+      price: s.price,
+      scaledDistribution: s.scaledDistribution,
+      scaledOrderCount: s.scaledOrderCount,
+      scaledPriceLower: s.scaledPriceLower,
+      scaledPriceUpper: s.scaledPriceUpper,
+      setActivationPrice: s.setActivationPrice,
+      setActiveInput: s.setActiveInput,
+      setAttachedSlEnabled: s.setAttachedSlEnabled,
+      setAttachedSlPrice: s.setAttachedSlPrice,
+      setAttachedSlTrigger: s.setAttachedSlTrigger,
+      setAttachedTpEnabled: s.setAttachedTpEnabled,
+      setAttachedTpPrice: s.setAttachedTpPrice,
+      setAttachedTpTrigger: s.setAttachedTpTrigger,
+      setCallbackRate: s.setCallbackRate,
+      setChaseOffset: s.setChaseOffset,
+      setChasePriceMode: s.setChasePriceMode,
+      setMaxChaseDifferenceEnabled: s.setMaxChaseDifferenceEnabled,
+      setMaxChaseOffset: s.setMaxChaseOffset,
+      setOrderType: s.setOrderType,
+      setPrice: s.setPrice,
+      setReduceOnly: s.setReduceOnly,
+      setScaledDistribution: s.setScaledDistribution,
+      setScaledOrderCount: s.setScaledOrderCount,
+      setScaledPriceLower: s.setScaledPriceLower,
+      setScaledPriceUpper: s.setScaledPriceUpper,
+      setSide: s.setSide,
+      setSize: s.setSize,
+      setSizeAsset: s.setSizeAsset,
+      setStopPrice: s.setStopPrice,
+      setTimeInForce: s.setTimeInForce,
+      setWorkingType: s.setWorkingType,
+      side: s.side,
+      size: s.size,
+      sizeAsset: s.sizeAsset,
+      slippageEnabled: s.slippageEnabled,
+      slippageTolerance: s.slippageTolerance,
+      stopPrice: s.stopPrice,
+      syncForSymbol: s.syncForSymbol,
+      timeInForce: s.timeInForce,
+      workingType: s.workingType,
+    }))
+  );
   const currentNetwork = useExchangeManager(state => state.currentNetwork);
   const currentExchange = useExchangeManager(state => state.currentExchange);
   const isLoadingBalance = useAccountStore(state => state.isLoading);

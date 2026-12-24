@@ -1,5 +1,6 @@
 import { ExternalLink, X } from 'lucide-react';
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useNotificationStore } from '@/store/notificationStore';
 
@@ -32,7 +33,9 @@ function renderSafeMessage(message: any): React.ReactNode {
 }
 
 export const ToastContainer: React.FC = () => {
-  const { activeToasts, removeToast } = useNotificationStore();
+  const { activeToasts, removeToast } = useNotificationStore(
+    useShallow(s => ({ activeToasts: s.activeToasts, removeToast: s.removeToast }))
+  );
 
   if (activeToasts.length === 0) return null;
 

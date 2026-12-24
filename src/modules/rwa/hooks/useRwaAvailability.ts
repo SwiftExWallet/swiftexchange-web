@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useAppAvailabilityStore } from '@/store/appAvailabilityStore';
 import { useGeolocationStore } from '@/store/geolocationStore';
@@ -13,13 +14,27 @@ export const useRwaAvailability = () => {
     isLoading: isGeoLoading,
     isError: isGeoError,
     fetchLocation,
-  } = useGeolocationStore();
+  } = useGeolocationStore(
+    useShallow(s => ({
+      location: s.location,
+      isLoading: s.isLoading,
+      isError: s.isError,
+      fetchLocation: s.fetchLocation,
+    }))
+  );
   const {
     availability,
     isLoading: isAppLoading,
     isError: isAppError,
     fetchAvailability,
-  } = useAppAvailabilityStore();
+  } = useAppAvailabilityStore(
+    useShallow(s => ({
+      availability: s.availability,
+      isLoading: s.isLoading,
+      isError: s.isError,
+      fetchAvailability: s.fetchAvailability,
+    }))
+  );
 
   useEffect(() => {
     if (!RWA_ENABLED) return;

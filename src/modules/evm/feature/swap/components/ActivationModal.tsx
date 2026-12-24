@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle, Loader2, X } from 'lucide-react';
 import React, { useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { Horizon } from '@stellar/stellar-sdk';
 import { ethers } from 'ethers';
@@ -26,10 +27,19 @@ export const ActivationModal: React.FC = () => {
     updateStatus,
     updateIntentStatus,
     clearActivation,
-  } = useActivationStore();
+  } = useActivationStore(
+    useShallow(s => ({
+      pendingActivation: s.pendingActivation,
+      isMinimized: s.isMinimized,
+      setMinimized: s.setMinimized,
+      updateStatus: s.updateStatus,
+      updateIntentStatus: s.updateIntentStatus,
+      clearActivation: s.clearActivation,
+    }))
+  );
   const { checkStatus } = useStellarAccountStatus();
   const { getProvider } = useWalletConnect();
-  const { showToast } = useNotificationStore();
+  const showToast = useNotificationStore(s => s.showToast);
 
   const currentNetwork = useWalletStore((state: any) => state.network);
   const stellarAddress = useWalletStore(

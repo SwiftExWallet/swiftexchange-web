@@ -17,6 +17,8 @@ export function useTradeCalculations(
   marginType: 'cross' | 'isolated'
 ) {
   const balances = useAccountStore(state => state.balances);
+  const totalWalletBalance = useAccountStore(state => state.totalWalletBalance);
+  const availableBalance = useAccountStore(state => state.availableBalance);
   const positions = usePositionStore(state => state.positions);
   const orders = useOrderStore(state => state.orders);
   const bracketsBySymbol = useLeverageStore(state => state.bracketsBySymbol);
@@ -58,11 +60,11 @@ export function useTradeCalculations(
       const rawAvail = quoteBal ? parseFloat(quoteBal.available || '0') || 0 : 0;
       totalRawWallet = rawTotal > 0 ? rawTotal : Math.max(0, rawAvail);
       if (totalRawWallet === 0) {
-        const storeTotal = parseFloat(useAccountStore.getState().totalWalletBalance || '0') || 0;
+        const storeTotal = parseFloat(totalWalletBalance || '0') || 0;
         if (storeTotal > 0) {
           totalRawWallet = storeTotal;
         } else {
-          const storeAvail = parseFloat(useAccountStore.getState().availableBalance || '0') || 0;
+          const storeAvail = parseFloat(availableBalance || '0') || 0;
           if (storeAvail > 0) {
             totalRawWallet = storeAvail;
           }
@@ -123,7 +125,16 @@ export function useTradeCalculations(
     }
 
     return 0;
-  }, [balances, positions, orders, assetCtxByMarket, multiAssetsMargin, symbol]);
+  }, [
+    balances,
+    totalWalletBalance,
+    availableBalance,
+    positions,
+    orders,
+    assetCtxByMarket,
+    multiAssetsMargin,
+    symbol,
+  ]);
 
   // Max Position Size Calculation (0% to 100% slider bounds)
   const maxPossibleSize = useMemo(() => {

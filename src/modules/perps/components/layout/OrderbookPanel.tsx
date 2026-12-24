@@ -7,9 +7,12 @@ import {
   PanelBottom,
   PanelTop,
 } from 'lucide-react';
-import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { AutoSizer } from 'react-virtualized-auto-sizer';
+import { FixedSizeList, type ListChildComponentProps } from 'react-window';
 
+import type { Trade } from '../../core/models';
 import { useMarketStore } from '../../core/stores/marketStore';
 import { useOrderEntryStore } from '../../core/stores/orderEntryStore';
 import { useTradeStore } from '../../core/stores/tradeStore';
@@ -193,8 +196,53 @@ const MidPriceBadge = memo(function MidPriceBadge({
   );
 });
 
+function formatTradeSize(quoteVal: number): string {
+  if (!Number.isFinite(quoteVal) || quoteVal < 0) return '--';
+  if (quoteVal >= 1_000_000) return `${(quoteVal / 1_000_000).toFixed(2)}M`;
+  if (quoteVal >= 100_000) return `${(quoteVal / 1_000).toFixed(1)}K`;
+  if (quoteVal >= 1) return safeFormatNumber(quoteVal, 2, 2, '--');
+  return quoteVal.toFixed(4);
+}
+
+const TradeRow = memo(function TradeRow({ index, style, data }: ListChildComponentProps<Trade[]>) {
+  const trade = data[index];
+  if (!trade) return null;
+  const px = parseFloat(trade.price);
+  const sz = parseFloat(trade.size);
+  const isBuy = trade.side === 'buy';
+  const d = new Date(trade.timestamp);
+  const t = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}`;
+  const quoteVal = px * sz;
+
+  return (
+    <div
+      style={style}
+      className="flex justify-between items-center px-2 py-[2.5px] hover:bg-hover cursor-pointer leading-none"
+      onClick={() => useOrderEntryStore.getState().applyOrderbookPrice(px.toString())}
+    >
+      <span
+        className={`font-mono-tabular text-[11px] font-medium ${
+          isBuy ? 'text-success' : 'text-danger'
+        }`}
+      >
+        {formatPrice(px)}
+      </span>
+      <div className="flex">
+        <span className="font-mono-tabular text-[11px] text-primary opacity-85 w-[75px] text-right">
+          {formatTradeSize(quoteVal)}
+        </span>
+        <span className="font-mono-tabular text-[11px] text-secondary w-[65px] text-right">
+          {t}
+        </span>
+      </div>
+    </div>
+  );
+});
+
 const TradesTabList = memo(function TradesTabList({ quote }: { quote: string }) {
   const trades = useTrades();
+  const getItemKey = useCallback((index: number, data: Trade[]) => data[index]?.id ?? index, []);
+
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
       {/* Trades Column Headers */}
@@ -206,53 +254,68 @@ const TradesTabList = memo(function TradesTabList({ quote }: { quote: string }) 
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 ob-scroll overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-hidden">
         {trades.length === 0 ? (
           <div className="text-center text-muted py-8 text-[11px]">Waiting for trades…</div>
         ) : (
-          <div>
-            {trades.map(trade => {
-              const px = parseFloat(trade.price);
-              const sz = parseFloat(trade.size);
-              const isBuy = trade.side === 'buy';
-              const d = new Date(trade.timestamp);
-              const t = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}`;
-              const quoteVal = px * sz;
-
-              return (
-                <div
-                  key={trade.id}
-                  className="trade-row-enter flex justify-between items-center px-2 py-[2.5px] hover:bg-hover cursor-pointer leading-none"
-                  onClick={() => useOrderEntryStore.getState().applyOrderbookPrice(px.toString())}
-                >
-                  <span
-                    className={`font-mono-tabular text-[11px] font-medium ${
-                      isBuy ? 'text-success' : 'text-danger'
-                    }`}
-                  >
-                    {formatPrice(px)}
-                  </span>
-                  <div className="flex">
-                    <span className="font-mono-tabular text-[11px] text-primary opacity-80 w-[75px] text-right">
-                      {quoteVal >= 1000
-                        ? safeFormatNumber(quoteVal, 2, 2)
-                        : Number.isFinite(quoteVal)
-                          ? quoteVal.toFixed(4)
-                          : '--'}
-                    </span>
-                    <span className="font-mono-tabular text-[11px] text-secondary w-[65px] text-right">
-                      {t}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <AutoSizer
+            renderProp={({ height, width }) => (
+              <FixedSizeList
+                height={height || 200}
+                width={width || 240}
+                itemCount={trades.length}
+                itemSize={20}
+                overscanCount={5}
+                itemData={trades}
+                itemKey={getItemKey}
+                className="ob-scroll"
+              >
+                {TradeRow}
+              </FixedSizeList>
+            )}
+          />
         )}
       </div>
     </div>
   );
 });
+
+const TabBtn: React.FC<{
+  id: 'Book' | 'Trades';
+  label: string;
+  isActive: boolean;
+  onSelect: (id: 'Book' | 'Trades') => void;
+}> = memo(({ id, label, isActive, onSelect }) => (
+  <button
+    onClick={() => onSelect(id)}
+    className={`flex-1 py-1.5 text-center text-[11px] font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-brand/50 ${
+      isActive
+        ? 'text-primary border-b-2 border-brand font-semibold'
+        : 'text-secondary hover:text-primary'
+    }`}
+  >
+    {label}
+  </button>
+));
+
+const ViewBtn: React.FC<{
+  mode: 'both' | 'bids' | 'asks';
+  title: string;
+  isActive: boolean;
+  onSelect: (mode: 'both' | 'bids' | 'asks') => void;
+  icon: React.ReactNode;
+  activeColor: string;
+}> = memo(({ mode, title, isActive, onSelect, icon, activeColor }) => (
+  <button
+    onClick={() => onSelect(mode)}
+    title={title}
+    className={`flex items-center justify-center w-[20px] h-[20px] rounded transition-colors cursor-pointer ${
+      isActive ? activeColor : 'text-secondary hover:text-primary hover:bg-hover/60'
+    }`}
+  >
+    {icon}
+  </button>
+));
 
 export const OrderbookPanel: React.FC = () => {
   const { t } = useTranslation('trading');
@@ -295,8 +358,10 @@ export const OrderbookPanel: React.FC = () => {
     setSelectedPrecision(tickSize);
   }, [tickSize]);
 
-  useOnClickOutside(unitDropdownRef, () => setIsUnitOpen(false));
-  useOnClickOutside(precisionDropdownRef, () => setIsPrecisionOpen(false));
+  const closeUnitDropdown = useCallback(() => setIsUnitOpen(false), []);
+  const closePrecisionDropdown = useCallback(() => setIsPrecisionOpen(false), []);
+  useOnClickOutside(unitDropdownRef, closeUnitDropdown);
+  useOnClickOutside(precisionDropdownRef, closePrecisionDropdown);
 
   const rowsPerSide = viewMode === 'both' ? 11 : 30;
 
@@ -327,11 +392,18 @@ export const OrderbookPanel: React.FC = () => {
       : 1;
   const maxCumTotal = Math.max(maxAskCum, maxBidCum, 1);
 
-  const maxRowSize = Math.max(
-    ...askRows.map(r => (isQuoteUnit ? r.quoteSize : r.size)),
-    ...bidRows.map(r => (isQuoteUnit ? r.quoteSize : r.size)),
-    1
-  );
+  const maxRowSize = useMemo(() => {
+    let max = 1;
+    for (const r of askRows) {
+      const val = isQuoteUnit ? r.quoteSize : r.size;
+      if (val > max) max = val;
+    }
+    for (const r of bidRows) {
+      const val = isQuoteUnit ? r.quoteSize : r.size;
+      if (val > max) max = val;
+    }
+    return max;
+  }, [askRows, bidRows, isQuoteUnit]);
 
   const lowestAsk = orderbook.asks?.[0] ? parseFloat(orderbook.asks[0].price) : 0;
   const highestBid = orderbook.bids?.[0] ? parseFloat(orderbook.bids[0].price) : 0;
@@ -346,47 +418,22 @@ export const OrderbookPanel: React.FC = () => {
   const bidPercent = totalVol > 0 ? Math.round((totalBidVol / totalVol) * 100) : 50;
   const askPercent = 100 - bidPercent;
 
-  const TabBtn = ({ id, label }: { id: 'Book' | 'Trades'; label: string }) => (
-    <button
-      onClick={() => setActiveTab(id)}
-      className={`flex-1 py-1.5 text-center text-[11px] font-medium transition-colors cursor-pointer ${
-        activeTab === id
-          ? 'text-primary border-b-2 border-brand font-semibold'
-          : 'text-secondary hover:text-primary'
-      }`}
-    >
-      {label}
-    </button>
-  );
-
-  const ViewBtn = ({
-    mode,
-    title,
-    icon,
-    activeColor,
-  }: {
-    mode: 'both' | 'bids' | 'asks';
-    title: string;
-    icon: React.ReactNode;
-    activeColor: string;
-  }) => (
-    <button
-      onClick={() => setViewMode(mode)}
-      title={title}
-      className={`flex items-center justify-center w-[20px] h-[20px] rounded transition-colors cursor-pointer ${
-        viewMode === mode ? activeColor : 'text-secondary hover:text-primary hover:bg-hover/60'
-      }`}
-    >
-      {icon}
-    </button>
-  );
-
   return (
     <div className="w-full h-full min-h-0 bg-secondary border border-color rounded-lg overflow-hidden flex flex-col select-none">
       {/* Tab Header */}
       <div className="flex border-b border-color shrink-0 h-[32px]">
-        <TabBtn id="Book" label={t('perps.orderBook')} />
-        <TabBtn id="Trades" label={t('perps.trades')} />
+        <TabBtn
+          id="Book"
+          label={t('perps.orderBook')}
+          isActive={activeTab === 'Book'}
+          onSelect={setActiveTab}
+        />
+        <TabBtn
+          id="Trades"
+          label={t('perps.trades')}
+          isActive={activeTab === 'Trades'}
+          onSelect={setActiveTab}
+        />
       </div>
 
       {activeTab === 'Book' ? (
@@ -397,18 +444,24 @@ export const OrderbookPanel: React.FC = () => {
               <ViewBtn
                 mode="both"
                 title="Both"
+                isActive={viewMode === 'both'}
+                onSelect={setViewMode}
                 activeColor="text-brand bg-brand/15"
                 icon={<LayoutList size={11} strokeWidth={2} />}
               />
               <ViewBtn
                 mode="bids"
                 title="Bids only"
+                isActive={viewMode === 'bids'}
+                onSelect={setViewMode}
                 activeColor="text-success bg-success/15"
                 icon={<PanelBottom size={11} strokeWidth={2} />}
               />
               <ViewBtn
                 mode="asks"
                 title="Asks only"
+                isActive={viewMode === 'asks'}
+                onSelect={setViewMode}
                 activeColor="text-danger bg-danger/15"
                 icon={<PanelTop size={11} strokeWidth={2} />}
               />
@@ -531,12 +584,12 @@ export const OrderbookPanel: React.FC = () => {
                 {askRows.length === 0 ? (
                   <div className="text-center text-muted py-6 text-[11px]">Waiting for data…</div>
                 ) : (
-                  askRows.map((row, idx) => {
+                  askRows.map(row => {
                     const displaySize = isQuoteUnit ? row.quoteSize : row.size;
                     const displayCum = isQuoteUnit ? row.cumTotalQuote : row.cumTotalBase;
                     return (
                       <OrderbookRow
-                        key={`ask-${idx}`}
+                        key={`ask-${row.price}`}
                         price={row.price}
                         displaySize={displaySize}
                         displayCumTotal={displayCum}
@@ -580,12 +633,12 @@ export const OrderbookPanel: React.FC = () => {
                 {bidRows.length === 0 ? (
                   <div className="text-center text-muted py-6 text-[11px]">Waiting for data…</div>
                 ) : (
-                  bidRows.map((row, idx) => {
+                  bidRows.map(row => {
                     const displaySize = isQuoteUnit ? row.quoteSize : row.size;
                     const displayCum = isQuoteUnit ? row.cumTotalQuote : row.cumTotalBase;
                     return (
                       <OrderbookRow
-                        key={`bid-${idx}`}
+                        key={`bid-${row.price}`}
                         price={row.price}
                         displaySize={displaySize}
                         displayCumTotal={displayCum}

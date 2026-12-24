@@ -1,5 +1,8 @@
+import type { Trade } from '../core/models';
 import { useMarketStore } from '../core/stores/marketStore';
 import { useTradeStore } from '../core/stores/tradeStore';
+
+const EMPTY_TRADES: Trade[] = [];
 
 /**
  * Returns the live trade tape for the currently selected symbol.
@@ -17,5 +20,5 @@ export const useTrades = () => {
     if (map[noHyphen]?.length) return map[noHyphen];
     return map[symbol];
   });
-  return trades ?? [];
+  return trades ?? EMPTY_TRADES;
 };

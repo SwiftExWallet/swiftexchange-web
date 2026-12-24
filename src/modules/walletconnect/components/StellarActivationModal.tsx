@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 
 import { ROUTES } from '../../../constants/routes';
 import { useSwapStore } from '../../../store/swapStore';
@@ -63,7 +64,16 @@ export const StellarActivationModal: React.FC<StellarActivationModalProps> = ({
     setSellAssetAddress,
     setBuyAssetSymbol,
     setBuyAssetAddress,
-  } = useSwapStore();
+  } = useSwapStore(
+    useShallow(s => ({
+      setFromChainId: s.setFromChainId,
+      setToChainId: s.setToChainId,
+      setSellAssetSymbol: s.setSellAssetSymbol,
+      setSellAssetAddress: s.setSellAssetAddress,
+      setBuyAssetSymbol: s.setBuyAssetSymbol,
+      setBuyAssetAddress: s.setBuyAssetAddress,
+    }))
+  );
 
   const [isFundingFriendbot, setIsFundingFriendbot] = useState(false);
   const [friendbotError, setFriendbotError] = useState<string | null>(null);

@@ -1,5 +1,5 @@
 import { AlertCircle, Check, Copy, ExternalLink, RefreshCw } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import { getWalletRedirectUrls, openMobileWallet } from '../../../utils/walletConnectUtils';
 import { type WalletConfig } from '../constants/Wallet';
@@ -24,15 +24,26 @@ export const WalletConnectFallback: React.FC<WalletConnectFallbackProps> = ({
   onCancel,
 }) => {
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const walletName = walletConfig?.name || 'Wallet';
   const walletId = walletConfig?.id || 'walletconnect';
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const handleCopyUri = async () => {
     if (!pairingUri) return;
     try {
       await navigator.clipboard.writeText(pairingUri);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
     } catch {
       // Clipboard API may be unavailable in insecure contexts
     }

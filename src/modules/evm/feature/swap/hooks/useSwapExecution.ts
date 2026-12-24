@@ -127,8 +127,8 @@ export function useSwapExecution(params: UseSwapExecutionParams) {
   const swapAbortRef = useRef<AbortController | null>(null);
   const activationPollingRef = useRef<NodeJS.Timeout | null>(null);
 
-  const { showToast } = useNotificationStore();
-  const { openModal } = useTransactionModalStore();
+  const showToast = useNotificationStore(s => s.showToast);
+  const openModal = useTransactionModalStore(s => s.openModal);
 
   const setBridgeTxStatus = useSwapStore(s => s.setPendingTxStatus);
   const setBridgeErrorMsg = useSwapStore(s => s.setPendingTxErrorMsg);
