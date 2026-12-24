@@ -12,7 +12,6 @@ export const PIMLICO_7702_SUPPORTED_CHAINS = new Set<number>([
   137, // Polygon
   8453, // Base
   42161, // Arbitrum One
-  43114, // Avalanche
   84532, // Base Sepolia
   11155111, // Ethereum Sepolia
 ]);
@@ -56,7 +55,7 @@ export function parseChainId(raw: unknown): number | null {
 const CAPABILITIES_TIMEOUT_MS = 15_000;
 const CAPABILITIES_TIMEOUT_MESSAGE = 'wallet_getCapabilities timed out';
 
-// Codes that mean the wallet really has no wallet_getCapabilities (or the user refused it).
+//  wallet really has no wallet_getCapabilities (or the user refused it).
 const NOT_SUPPORTED_CODES = new Set([-32601, 4200, 4001]);
 
 /**
