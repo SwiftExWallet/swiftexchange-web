@@ -2,7 +2,8 @@ import type { Eip1193Provider, WalletCapabilities } from './types';
 
 /**
  * Chains where Pimlico bundler/paymaster AND EIP-7702 delegation are supported.
- * Keep in sync with `api/gasless/pimlico.ts`.
+ * Not Avalanche (43114): Pimlico answers "EIP-7702 user operations are not supported on this chain".
+ * Keep in sync with the backend's `gasless-rpc.ts`.
  */
 export const PIMLICO_7702_SUPPORTED_CHAINS = new Set<number>([
   1, // Ethereum Mainnet
@@ -12,7 +13,6 @@ export const PIMLICO_7702_SUPPORTED_CHAINS = new Set<number>([
   137, // Polygon
   8453, // Base
   42161, // Arbitrum One
-  43114, // Avalanche
   84532, // Base Sepolia
   11155111, // Ethereum Sepolia
 ]);

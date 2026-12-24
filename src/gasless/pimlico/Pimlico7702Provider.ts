@@ -23,6 +23,7 @@ import {
   sepolia,
 } from 'viem/chains';
 
+import { getServerUrl } from '../../service/apiConfig';
 import { isPimlico7702ChainSupported, toHexChainId } from '../capabilities';
 import { GASLESS_CONFIG } from '../config';
 import type {
@@ -112,22 +113,12 @@ const VIEM_CHAINS: Record<number, Chain> = {
   11155111: sepolia,
 };
 
-export function getPimlicoProxyUrl(chainId: number): string {
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
-  return `${origin}/api/gasless/pimlico?chainId=${chainId}`;
-}
-
 /**
- * Paymaster URL handed to the wallet, which calls it from the user's phone and accepts only https.
- * For local development set VITE_GASLESS_PAYMASTER_ORIGIN to a deployed site, since a phone cannot
- * open this machine's http://localhost.
+ * Our backend's gasless RPC; it holds the Pimlico key. The same URL is handed to the wallet as the
+ * paymaster service, and wallets accept only https, so a http://localhost backend cannot be used there.
  */
-export function getWalletPaymasterUrl(chainId: number): string {
-  const origin = (import.meta.env.VITE_GASLESS_PAYMASTER_ORIGIN as string | undefined)
-    ?.trim()
-    .replace(/\/+$/, '');
-  return origin ? `${origin}/api/gasless/pimlico?chainId=${chainId}` : getPimlicoProxyUrl(chainId);
+export function getPimlicoProxyUrl(chainId: number): string {
+  return `${getServerUrl().replace(/\/+$/, '')}/gasless/rpc/${chainId}`;
 }
 
 export function isAllowed7702Delegation(address: string | undefined | null): boolean {
@@ -772,7 +763,7 @@ export class Pimlico7702Provider implements GaslessProvider {
       metadata: {
         methodMode,
         eip7702SignMethod: walletCaps.eip7702SignMethod || 'wallet_signAuthorization',
-        paymasterUrl: getWalletPaymasterUrl(quote.fromChainId),
+        paymasterUrl: getPimlicoProxyUrl(quote.fromChainId),
         gasTokenAddress,
         gasTokenSymbol,
         gasTokenPaymaster,

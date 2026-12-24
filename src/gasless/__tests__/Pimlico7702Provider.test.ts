@@ -7,7 +7,6 @@ import {
   buildErc20ApproveCall,
   computeGasServiceFeeBreakdown,
   getPimlicoProxyUrl,
-  getWalletPaymasterUrl,
   isAllowed7702Delegation,
 } from '../pimlico';
 import type { Eip1193Provider, GaslessQuote, GaslessTokenInfo, WalletCapabilities } from '../types';
@@ -160,13 +159,10 @@ describe('Pimlico7702Provider', () => {
     expect(submitted.id).toBe('bundle-123');
   });
 
-  it('gives the wallet a deployed https paymaster url when the override is set', () => {
-    vi.stubEnv('VITE_GASLESS_PAYMASTER_ORIGIN', 'https://site.example/');
-    expect(getWalletPaymasterUrl(8453)).toBe(
-      'https://site.example/api/gasless/pimlico?chainId=8453'
-    );
-    vi.stubEnv('VITE_GASLESS_PAYMASTER_ORIGIN', '');
-    expect(getWalletPaymasterUrl(8453)).toBe(getPimlicoProxyUrl(8453));
+  it('sends Pimlico calls to our backend, which holds the key', () => {
+    vi.stubEnv('VITE_BASE_SERVER_URL_TEST', 'https://api.example/api/v1/');
+    vi.stubEnv('VITE_BASE_SERVER_URL_PROD', 'https://api.example/api/v1/');
+    expect(getPimlicoProxyUrl(8453)).toBe('https://api.example/api/v1/gasless/rpc/8453');
     vi.unstubAllEnvs();
   });
 
@@ -343,7 +339,7 @@ describe('Pimlico7702Provider', () => {
     const sendCallsWithToken = buildWalletSendCallsRequest(TEST_SENDER, withGasToken);
     expect(sendCallsWithToken.method).toBe('wallet_sendCalls');
     expect(sendCallsWithToken.params[0].capabilities.paymasterService).toEqual({
-      url: expect.stringContaining('/api/gasless/pimlico?chainId=8453'),
+      url: expect.stringContaining('/gasless/rpc/8453'),
       context: { token: getAddress(TEST_TOKEN.address) },
     });
 
@@ -358,7 +354,7 @@ describe('Pimlico7702Provider', () => {
     );
     const sendCallsNoToken = buildWalletSendCallsRequest(TEST_SENDER, withoutGasToken);
     expect(sendCallsNoToken.params[0].capabilities.paymasterService).toEqual({
-      url: expect.stringContaining('/api/gasless/pimlico?chainId=8453'),
+      url: expect.stringContaining('/gasless/rpc/8453'),
     });
     expect(sendCallsNoToken.params[0].capabilities.paymasterService).not.toHaveProperty('context');
   });

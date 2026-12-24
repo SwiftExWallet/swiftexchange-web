@@ -83,6 +83,7 @@ describe('gasless capabilities & chain validation', () => {
     expect(isPimlico7702ChainSupported(11155111)).toBe(true); // Sepolia
     expect(isPimlico7702ChainSupported(84532)).toBe(true); // Base Sepolia
     expect(isPimlico7702ChainSupported(8453)).toBe(true); // Base
+    expect(isPimlico7702ChainSupported(43114)).toBe(false); // Avalanche: no EIP-7702 on Pimlico
     expect(isPimlico7702ChainSupported(999999)).toBe(false); // Unsupported
   });
 
