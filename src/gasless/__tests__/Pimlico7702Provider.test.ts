@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { decodeFunctionData, erc20Abi, getAddress } from 'viem';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   PIMLICO_SIMPLE_7702_ACCOUNT,
@@ -7,7 +8,25 @@ import {
   computeGasServiceFeeBreakdown,
   isAllowed7702Delegation,
 } from '../pimlico';
-import type { Eip1193Provider, GaslessTokenInfo, WalletCapabilities } from '../types';
+import type { Eip1193Provider, GaslessQuote, GaslessTokenInfo, WalletCapabilities } from '../types';
+import { buildWalletSendCallsRequest } from '../useGaslessSwap';
+
+const mockReadContract = vi.hoisted(() => vi.fn());
+
+vi.mock('viem', async importOriginal => {
+  const actual = await importOriginal<typeof import('viem')>();
+  return {
+    ...actual,
+    createPublicClient: vi.fn((args: unknown) => ({
+      ...actual.createPublicClient(args as Parameters<typeof actual.createPublicClient>[0]),
+      readContract: mockReadContract,
+    })),
+  };
+});
+
+const TEST_PAYMASTER = '0x888888888888Ec68A58AB8094Cc1AD20Ba3D2402' as const;
+const TEST_ROUTER = '0x111111125421ca6dc452d289314280a0f8842a65' as const;
+const TEST_SENDER = '0x1111111111111111111111111111111111111111' as const;
 
 const TEST_TOKEN: GaslessTokenInfo = {
   address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
@@ -30,7 +49,50 @@ const UNSUPPORTED_CAPS: WalletCapabilities = {
   reason: 'Gasless not available for this wallet',
 };
 
+function makeGasTokenQuote(overrides: Record<string, unknown> = {}): GaslessQuote {
+  const routerApprove = buildErc20ApproveCall(
+    TEST_TOKEN.address as `0x${string}`,
+    TEST_ROUTER,
+    1_000_000n
+  );
+  return {
+    providerId: 'pimlico_7702',
+    providerLabel: 'Gas Station (Zero Native Gas)',
+    fromChainId: 8453,
+    toChainId: 8453,
+    sellToken: { ...TEST_TOKEN, chainId: 8453 },
+    buyToken: { ...TEST_TOKEN, chainId: 8453 },
+    sellAmountRaw: '1000000',
+    estimatedBuyAmountRaw: '1000000',
+    minBuyAmountRaw: '1000000',
+    feeDisplay: '~0.01 USDC (Gas Station)',
+    routeSummary: 'Gas Station · USDC Gas',
+    expiresAt: Date.now() + 60_000,
+    requiresApproval: false,
+    supportsPermit: false,
+    raw: {
+      calls: [
+        {
+          to: routerApprove.to,
+          data: routerApprove.data,
+          value: '0',
+        },
+      ],
+      gasTokenAddress: TEST_TOKEN.address.toLowerCase(),
+      gasTokenSymbol: 'USDC',
+      gasTokenDecimals: 6,
+      gasTokenPaymaster: TEST_PAYMASTER,
+      estimatedGasFeeRaw: '10000', // 0.01 USDC
+      ...overrides,
+    },
+  };
+}
+
 describe('Pimlico7702Provider', () => {
+  beforeEach(() => {
+    mockReadContract.mockReset();
+  });
+
   it('enforces the audited Pimlico Simple7702Account delegation allowlist', () => {
     expect(isAllowed7702Delegation(PIMLICO_SIMPLE_7702_ACCOUNT)).toBe(true);
     expect(isAllowed7702Delegation('0x000000000000000000000000000000000000dead')).toBe(false);
@@ -143,5 +205,148 @@ describe('Pimlico7702Provider', () => {
     expect(with5Pct.surchargeRaw).toBe(50_000n);
     expect(with5Pct.totalGasFeeRaw).toBe(1_050_000n);
     expect(with5Pct.surchargePercent).toBe(5);
+  });
+
+  it('prepends approve(paymaster, 0.2 USDC) when allowance is below threshold', async () => {
+    mockReadContract.mockResolvedValue(0n);
+
+    const pimlico = new Pimlico7702Provider();
+    const mockWallet: Eip1193Provider = { request: vi.fn() };
+    const signingReq = await pimlico.buildSigningRequest(
+      makeGasTokenQuote(),
+      TEST_SENDER,
+      mockWallet,
+      SUPPORTED_CAPS
+    );
+
+    expect(mockReadContract).toHaveBeenCalledWith(
+      expect.objectContaining({
+        functionName: 'allowance',
+        args: [TEST_SENDER, TEST_PAYMASTER],
+      })
+    );
+    expect(signingReq.calls).toHaveLength(2);
+    expect(signingReq.metadata.paymasterApprovalPrepended).toBe(true);
+    expect(signingReq.metadata.paymasterApprovalAmountRaw).toBe('200000'); // 0.2 USDC
+    expect(signingReq.metadata.gasTokenAddress).toBe(getAddress(TEST_TOKEN.address));
+
+    const decoded = decodeFunctionData({
+      abi: erc20Abi,
+      data: signingReq.calls![0].data,
+    });
+    expect(decoded.functionName).toBe('approve');
+    expect(decoded.args).toEqual([TEST_PAYMASTER, 200_000n]);
+  });
+
+  it('skips paymaster approve when existing allowance covers threshold and fee', async () => {
+    mockReadContract.mockResolvedValue(500_000n); // 0.5 USDC
+
+    const pimlico = new Pimlico7702Provider();
+    const mockWallet: Eip1193Provider = { request: vi.fn() };
+    const signingReq = await pimlico.buildSigningRequest(
+      makeGasTokenQuote(),
+      TEST_SENDER,
+      mockWallet,
+      SUPPORTED_CAPS
+    );
+
+    expect(signingReq.calls).toHaveLength(1);
+    expect(signingReq.metadata.paymasterApprovalPrepended).toBe(false);
+  });
+
+  it('uses 2x estimated gas fee when it exceeds config paymasterApprovalAmount', async () => {
+    mockReadContract.mockResolvedValue(0n);
+
+    const pimlico = new Pimlico7702Provider();
+    const mockWallet: Eip1193Provider = { request: vi.fn() };
+    const signingReq = await pimlico.buildSigningRequest(
+      makeGasTokenQuote({ estimatedGasFeeRaw: '300000' }), // 0.3 USDC fee -> 0.6 USDC buffer
+      TEST_SENDER,
+      mockWallet,
+      SUPPORTED_CAPS
+    );
+
+    expect(signingReq.calls).toHaveLength(2);
+    expect(signingReq.metadata.paymasterApprovalAmountRaw).toBe('600000');
+  });
+
+  it('does not prepend a duplicate paymaster approve call', async () => {
+    mockReadContract.mockResolvedValue(0n);
+
+    const existingApprove = buildErc20ApproveCall(
+      TEST_TOKEN.address as `0x${string}`,
+      TEST_PAYMASTER,
+      200_000n
+    );
+
+    const pimlico = new Pimlico7702Provider();
+    const mockWallet: Eip1193Provider = { request: vi.fn() };
+    const signingReq = await pimlico.buildSigningRequest(
+      makeGasTokenQuote({
+        calls: [{ to: existingApprove.to, data: existingApprove.data, value: '0' }],
+      }),
+      TEST_SENDER,
+      mockWallet,
+      SUPPORTED_CAPS
+    );
+
+    expect(mockReadContract).not.toHaveBeenCalled();
+    expect(signingReq.calls).toHaveLength(1);
+    expect(signingReq.metadata.paymasterApprovalPrepended).toBe(false);
+  });
+
+  it('includes ERC-7677 paymasterService.context.token in wallet_sendCalls when gas token is set', async () => {
+    mockReadContract.mockResolvedValue(500_000n);
+
+    const pimlico = new Pimlico7702Provider();
+    const mockWallet: Eip1193Provider = { request: vi.fn() };
+    const withGasToken = await pimlico.buildSigningRequest(
+      makeGasTokenQuote(),
+      TEST_SENDER,
+      mockWallet,
+      SUPPORTED_CAPS
+    );
+
+    const sendCallsWithToken = buildWalletSendCallsRequest(TEST_SENDER, withGasToken);
+    expect(sendCallsWithToken.method).toBe('wallet_sendCalls');
+    expect(sendCallsWithToken.params[0].capabilities.paymasterService).toEqual({
+      url: expect.stringContaining('/api/gasless/pimlico?chainId=8453'),
+      context: { token: getAddress(TEST_TOKEN.address) },
+    });
+
+    const withoutGasToken = await pimlico.buildSigningRequest(
+      makeGasTokenQuote({
+        gasTokenAddress: undefined,
+        gasTokenPaymaster: undefined,
+      }),
+      TEST_SENDER,
+      mockWallet,
+      SUPPORTED_CAPS
+    );
+    const sendCallsNoToken = buildWalletSendCallsRequest(TEST_SENDER, withoutGasToken);
+    expect(sendCallsNoToken.params[0].capabilities.paymasterService).toEqual({
+      url: expect.stringContaining('/api/gasless/pimlico?chainId=8453'),
+    });
+    expect(sendCallsNoToken.params[0].capabilities.paymasterService).not.toHaveProperty('context');
+  });
+
+  it('scales paymaster approval for 18-decimal tokens and falls back to approving if allowance read fails', async () => {
+    mockReadContract.mockRejectedValue(new Error('RPC timeout'));
+
+    const pimlico = new Pimlico7702Provider();
+    const mockWallet: Eip1193Provider = { request: vi.fn() };
+    const signingReq = await pimlico.buildSigningRequest(
+      makeGasTokenQuote({
+        gasTokenDecimals: 18,
+        estimatedGasFeeRaw: '10000000000000000', // 0.01 USDT (18 dec)
+      }),
+      TEST_SENDER,
+      mockWallet,
+      SUPPORTED_CAPS
+    );
+
+    expect(signingReq.calls).toHaveLength(2);
+    expect(signingReq.metadata.paymasterApprovalPrepended).toBe(true);
+    expect(signingReq.metadata.paymasterApprovalAmountRaw).toBe('200000000000000000'); // 0.2 USDT (18 dec)
   });
 });

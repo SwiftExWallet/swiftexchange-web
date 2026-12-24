@@ -56,7 +56,10 @@ Because our wallet is a seed-phrase EOA wallet and the user's address must **nev
       "from": "0x...",
       "calls": [{ "to": "0x...", "data": "0x...", "value": "0x0" }],
       "capabilities": {
-        "paymasterService": { "url": "https://<your-site>/api/gasless/pimlico?chainId=8453" }
+        "paymasterService": {
+          "url": "https://<your-site>/api/gasless/pimlico?chainId=8453",
+          "context": { "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" }
+        }
       }
     }
   ]

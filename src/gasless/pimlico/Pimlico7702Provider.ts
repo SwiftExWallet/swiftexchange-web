@@ -171,6 +171,26 @@ export interface GasServiceFeeBreakdown {
   totalGasFeeFormatted: string;
 }
 
+const ERC20_APPROVE_SELECTOR = '0x095ea7b3';
+
+function hasApproveCallForSpender(
+  calls: GaslessCall[],
+  tokenAddress: `0x${string}`,
+  spenderAddress: `0x${string}`
+): boolean {
+  const targetLower = tokenAddress.toLowerCase();
+  const spenderWord = spenderAddress.toLowerCase().replace(/^0x/, '').padStart(64, '0');
+  return calls.some(c => {
+    if (c.to.toLowerCase() !== targetLower) return false;
+    const dataLower = (c.data || '').toLowerCase();
+    return (
+      dataLower.startsWith(ERC20_APPROVE_SELECTOR) &&
+      dataLower.length >= 10 + 64 &&
+      dataLower.slice(10, 74) === spenderWord
+    );
+  });
+}
+
 function formatTokenFeeAmount(raw: bigint, decimals: number): string {
   const num = Number(formatUnits(raw, decimals));
   if (num > 0 && num < 0.0001) return '<0.0001';
@@ -539,6 +559,7 @@ export class Pimlico7702Provider implements GaslessProvider {
         })),
         gasTokenAddress: resolvedGasToken?.address,
         gasTokenSymbol: resolvedGasToken?.symbol,
+        gasTokenDecimals: resolvedGasToken?.decimals,
         gasTokenPaymaster: resolvedGasToken?.paymaster,
         estimatedGasFeeFormatted: feeBreakdown?.totalGasFeeFormatted,
         estimatedGasFeeRaw: feeBreakdown?.totalGasFeeRaw.toString(),
@@ -642,7 +663,81 @@ export class Pimlico7702Provider implements GaslessProvider {
       value: BigInt(c.value || '0'),
     }));
 
+    const rawGasTokenAddress = quote.raw.gasTokenAddress as string | undefined;
+    const rawGasTokenPaymaster = quote.raw.gasTokenPaymaster as string | undefined;
+    const gasTokenSymbol = (quote.raw.gasTokenSymbol as string | undefined) || 'ERC-20';
+    const gasTokenDecimals =
+      typeof quote.raw.gasTokenDecimals === 'number' ? quote.raw.gasTokenDecimals : 18;
+    const estimatedGasFeeRaw = quote.raw.estimatedGasFeeRaw
+      ? BigInt(String(quote.raw.estimatedGasFeeRaw))
+      : 0n;
+
+    let gasTokenAddress: `0x${string}` | undefined;
+    let gasTokenPaymaster: `0x${string}` | undefined;
+    let paymasterApprovalPrepended = false;
+    let paymasterApprovalAmountRaw: bigint | undefined;
+
+    if (rawGasTokenAddress && rawGasTokenPaymaster) {
+      gasTokenAddress = getAddress(rawGasTokenAddress);
+      gasTokenPaymaster = getAddress(rawGasTokenPaymaster);
+
+      if (!hasApproveCallForSpender(calls, gasTokenAddress, gasTokenPaymaster)) {
+        const thresholdRaw = parseUnits(
+          GASLESS_CONFIG.paymasterApprovalThreshold,
+          gasTokenDecimals
+        );
+        const configApproveRaw = parseUnits(
+          GASLESS_CONFIG.paymasterApprovalAmount,
+          gasTokenDecimals
+        );
+        const requiredAllowance =
+          estimatedGasFeeRaw > thresholdRaw ? estimatedGasFeeRaw : thresholdRaw;
+        const feeBufferRaw = estimatedGasFeeRaw * 2n;
+        const approvalAmount = feeBufferRaw > configApproveRaw ? feeBufferRaw : configApproveRaw;
+
+        const chain = VIEM_CHAINS[quote.fromChainId];
+        let needsPaymasterApproval = true;
+        if (chain) {
+          try {
+            const publicClient = createPublicClient({ chain, transport: http() });
+            const currentAllowance = await publicClient.readContract({
+              address: gasTokenAddress,
+              abi: erc20Abi,
+              functionName: 'allowance',
+              args: [walletAddress, gasTokenPaymaster],
+            });
+            needsPaymasterApproval = currentAllowance < requiredAllowance;
+          } catch {
+            // If allowance check fails, safely prepend approval so paymaster postOp cannot revert
+            needsPaymasterApproval = true;
+          }
+        }
+
+        if (needsPaymasterApproval) {
+          calls.unshift(buildErc20ApproveCall(gasTokenAddress, gasTokenPaymaster, approvalAmount));
+          paymasterApprovalPrepended = true;
+          paymasterApprovalAmountRaw = approvalAmount;
+        }
+      }
+    }
+
     const methodMode = walletCaps.supportsPaymasterService ? 'wallet_sendCalls' : 'eip7702_userop';
+
+    const readablePreview: Array<{ label: string; value: string }> = [
+      { label: 'Account', value: `${walletAddress.slice(0, 6)}...${walletAddress.slice(-4)}` },
+      { label: 'Calls', value: `${calls.length} operation(s)` },
+      { label: 'Gas Fee', value: quote.feeDisplay },
+    ];
+    if (paymasterApprovalPrepended && paymasterApprovalAmountRaw !== undefined) {
+      readablePreview.push({
+        label: 'Gas Approval',
+        value: `${formatTokenFeeAmount(paymasterApprovalAmountRaw, gasTokenDecimals)} ${gasTokenSymbol} allowance`,
+      });
+    }
+    readablePreview.push(
+      { label: 'Delegation', value: delegationAddress },
+      { label: 'Chain', value: `${quote.fromChainId} (${toHexChainId(quote.fromChainId)})` }
+    );
 
     return {
       providerId: this.id,
@@ -653,21 +748,20 @@ export class Pimlico7702Provider implements GaslessProvider {
           ? 'Your wallet will batch these calls and Gas Station will handle the network gas fee.'
           : 'You are authorizing your smart account to execute this batch with 0 native gas.',
       noticeType: 'authorization',
-      readablePreview: [
-        { label: 'Account', value: `${walletAddress.slice(0, 6)}...${walletAddress.slice(-4)}` },
-        { label: 'Calls', value: `${calls.length} operation(s)` },
-        { label: 'Gas Fee', value: quote.feeDisplay },
-        { label: 'Delegation', value: delegationAddress },
-        { label: 'Chain', value: `${quote.fromChainId} (${toHexChainId(quote.fromChainId)})` },
-      ],
+      readablePreview,
       calls,
       delegationAddress,
       metadata: {
         methodMode,
         eip7702SignMethod: walletCaps.eip7702SignMethod || 'wallet_signAuthorization',
         paymasterUrl: getPimlicoProxyUrl(quote.fromChainId),
-        gasTokenAddress: quote.raw.gasTokenAddress,
-        gasTokenPaymaster: quote.raw.gasTokenPaymaster,
+        gasTokenAddress,
+        gasTokenSymbol,
+        gasTokenPaymaster,
+        paymasterApprovalPrepended,
+        ...(paymasterApprovalAmountRaw !== undefined
+          ? { paymasterApprovalAmountRaw: paymasterApprovalAmountRaw.toString() }
+          : {}),
       },
     };
   }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { formatUnits } from 'viem';
+import { formatUnits, getAddress } from 'viem';
 
 import { storeSwapOrder } from '../modules/evm/service/evmTransactionStatusService';
 import { getChainById } from '../modules/evm/utils/Chainregistry';
@@ -736,6 +736,39 @@ export function useGaslessSwap() {
   };
 }
 
+export function buildWalletSendCallsRequest(
+  senderAddress: `0x${string}`,
+  signingRequest: GaslessSigningRequest
+) {
+  const gasTokenAddress = signingRequest.metadata.gasTokenAddress as string | undefined;
+  const paymasterService: {
+    url: string;
+    context?: { token: `0x${string}` };
+  } = {
+    url: getPimlicoProxyUrl(signingRequest.chainId),
+    ...(gasTokenAddress ? { context: { token: getAddress(gasTokenAddress) } } : {}),
+  };
+
+  return {
+    method: 'wallet_sendCalls',
+    params: [
+      {
+        version: '1.0',
+        chainId: toHexChainId(signingRequest.chainId),
+        from: senderAddress,
+        calls: (signingRequest.calls ?? []).map(c => ({
+          to: c.to,
+          data: c.data,
+          value: `0x${BigInt(c.value ?? 0n).toString(16)}`,
+        })),
+        capabilities: {
+          paymasterService,
+        },
+      },
+    ],
+  };
+}
+
 async function executeWalletSign(
   walletProvider: Eip1193Provider,
   senderAddress: `0x${string}`,
@@ -796,26 +829,7 @@ async function executeWalletSign(
 
   // Path B1: EIP-5792 wallet_sendCalls with ERC-7677 paymasterService
   if (signingRequest.calls && capabilities.supportsPaymasterService) {
-    const sendCallsReq = {
-      method: 'wallet_sendCalls',
-      params: [
-        {
-          version: '1.0',
-          chainId: toHexChainId(signingRequest.chainId),
-          from: senderAddress,
-          calls: signingRequest.calls.map(c => ({
-            to: c.to,
-            data: c.data,
-            value: `0x${BigInt(c.value ?? 0n).toString(16)}`,
-          })),
-          capabilities: {
-            paymasterService: {
-              url: getPimlicoProxyUrl(signingRequest.chainId),
-            },
-          },
-        },
-      ],
-    };
+    const sendCallsReq = buildWalletSendCallsRequest(senderAddress, signingRequest);
     console.info('[Gasless][RPC -> Wallet] Request (wallet_sendCalls):', sendCallsReq);
 
     try {
