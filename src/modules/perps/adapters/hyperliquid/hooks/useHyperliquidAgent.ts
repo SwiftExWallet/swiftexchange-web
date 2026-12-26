@@ -21,11 +21,25 @@ import { useExchangeManager } from '../../../core/ExchangeManager';
 
 export type DeriveState = 'idle' | 'signing' | 'ready' | 'error';
 
+export function isHyperliquidDepositRequiredError(err: Error | null | undefined): boolean {
+  const msg = err?.message || '';
+  return /must deposit|after deposit|-5050/i.test(msg);
+}
+
+function getDepositRequiredKey(
+  userAddr: string | null | undefined,
+  isTestnet: boolean
+): string | null {
+  if (!userAddr) return null;
+  return `${userAddr.toLowerCase()}_${isTestnet ? 'testnet' : 'mainnet'}`;
+}
+
 interface HyperliquidAgentStoreState {
   hyperliquidSigner: HyperliquidIsolatedSigner | Wallet | null;
   agentAddress: string | null;
   deriveState: DeriveState;
   error: Error | null;
+  depositRequiredKey: string | null;
   isRestoring: boolean;
   isRevoking: boolean;
   setHyperliquidSigner: (
@@ -34,6 +48,7 @@ interface HyperliquidAgentStoreState {
   ) => void;
   setDeriveState: (state: DeriveState) => void;
   setError: (error: Error | null) => void;
+  clearDepositRequired: () => void;
   deriveAgentKey: (
     userAddr: string
   ) => Promise<{ agentAddress: string; wallet: HyperliquidIsolatedSigner | Wallet }>;
@@ -55,6 +70,7 @@ export const useHyperliquidAgentStore = create<HyperliquidAgentStoreState>((set,
   agentAddress: null,
   deriveState: 'idle',
   error: null,
+  depositRequiredKey: null,
   isRestoring: false,
   isRevoking: false,
 
@@ -63,10 +79,21 @@ export const useHyperliquidAgentStore = create<HyperliquidAgentStoreState>((set,
       hyperliquidSigner: signer,
       agentAddress: address ?? (signer ? signer.address : null),
       deriveState: signer ? 'ready' : 'idle',
+      ...(signer ? { depositRequiredKey: null, error: null } : {}),
     }),
 
   setDeriveState: deriveState => set({ deriveState }),
   setError: error => set({ error }),
+  clearDepositRequired: () => {
+    const state = get();
+    if (state.depositRequiredKey || isHyperliquidDepositRequiredError(state.error)) {
+      set({
+        depositRequiredKey: null,
+        error: null,
+        deriveState: state.hyperliquidSigner ? 'ready' : 'idle',
+      });
+    }
+  },
 
   revokeSession: async () => {
     const userAddr = useWalletStore.getState().connectedWallets.evm?.address;
@@ -124,13 +151,38 @@ export const useHyperliquidAgentStore = create<HyperliquidAgentStoreState>((set,
 
   restoreKey: async () => {
     const isTestnet = useWalletStore.getState().network === 'testnet';
+    const currentUserAddr = useWalletStore.getState().connectedWallets.evm?.address ?? null;
+    const currentDepositKey = getDepositRequiredKey(currentUserAddr, isTestnet);
+    const shouldPreserveDepositError = () => {
+      const state = get();
+      return Boolean(
+        currentDepositKey &&
+        state.depositRequiredKey === currentDepositKey &&
+        state.deriveState === 'error' &&
+        isHyperliquidDepositRequiredError(state.error)
+      );
+    };
+
     if (!hasStoredAgentKey(isTestnet)) {
+      if (shouldPreserveDepositError()) {
+        if (get().hyperliquidSigner !== null || get().agentAddress !== null) {
+          set({ hyperliquidSigner: null, agentAddress: null });
+        }
+        return null;
+      }
       if (
         get().hyperliquidSigner !== null ||
         get().agentAddress !== null ||
-        get().deriveState !== 'idle'
+        get().deriveState !== 'idle' ||
+        get().depositRequiredKey !== null
       ) {
-        set({ hyperliquidSigner: null, agentAddress: null, deriveState: 'idle' });
+        set({
+          hyperliquidSigner: null,
+          agentAddress: null,
+          deriveState: 'idle',
+          error: null,
+          depositRequiredKey: null,
+        });
       }
       return null;
     }
@@ -181,16 +233,27 @@ export const useHyperliquidAgentStore = create<HyperliquidAgentStoreState>((set,
 
       lastFailedHlRestoreKey = restoreKeyId;
       lastFailedHlRestoreTime = Date.now();
+      if (shouldPreserveDepositError()) {
+        set({
+          isRestoring: false,
+          hyperliquidSigner: null,
+          agentAddress: null,
+        });
+        return null;
+      }
       if (
         get().hyperliquidSigner !== null ||
         get().agentAddress !== null ||
-        get().deriveState !== 'idle'
+        get().deriveState !== 'idle' ||
+        get().depositRequiredKey !== null
       ) {
         set({
           isRestoring: false,
           hyperliquidSigner: null,
           agentAddress: null,
           deriveState: 'idle',
+          error: null,
+          depositRequiredKey: null,
         });
       } else {
         set({ isRestoring: false });
@@ -225,11 +288,19 @@ export const useHyperliquidAgentStore = create<HyperliquidAgentStoreState>((set,
         agentAddress: result.agentAddress,
         deriveState: 'ready',
         error: null,
+        depositRequiredKey: null,
       });
       return result;
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
-      set({ error: err, deriveState: 'error' });
+      const isTestnet = useWalletStore.getState().network === 'testnet';
+      set({
+        error: err,
+        deriveState: 'error',
+        depositRequiredKey: isHyperliquidDepositRequiredError(err)
+          ? getDepositRequiredKey(userAddr, isTestnet)
+          : null,
+      });
       throw err;
     }
   },
@@ -242,6 +313,7 @@ export const useHyperliquidAgentStore = create<HyperliquidAgentStoreState>((set,
       agentAddress: null,
       deriveState: 'idle',
       error: null,
+      depositRequiredKey: null,
       isRestoring: false,
       isRevoking: false,
     });

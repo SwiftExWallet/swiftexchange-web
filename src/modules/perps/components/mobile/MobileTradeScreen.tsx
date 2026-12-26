@@ -217,7 +217,11 @@ export const MobileTradeScreen: React.FC<MobileTradeScreenProps> = ({
   const { isReady: isAgentReady, deriveAgentKey, deriveState, error: deriveError } = activeAgent;
   const isEvmConnected = useWalletStore(state => !!state.connectedWallets.evm?.address);
   const openWalletModal = useWalletStore(state => state.openModal);
-  const isDepositError = deriveState === 'error' && deriveError?.message?.includes('Must deposit');
+  const rawIsDepositError =
+    deriveState === 'error' &&
+    (deriveError?.message?.includes('Must deposit') ||
+      deriveError?.message?.includes('after deposit') ||
+      deriveError?.message?.includes('-5050'));
   const isSignerOffline =
     deriveState === 'error' &&
     (deriveError?.message?.includes('Signer') ||
@@ -1560,60 +1564,66 @@ export const MobileTradeScreen: React.FC<MobileTradeScreenProps> = ({
                 <span>Connect EVM Wallet</span>
               </button>
             ) : !isAgentReady ? (
-              <div className="space-y-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isDepositError) {
-                      setAccountModalTab('deposit');
-                    } else {
-                      deriveAgentKey();
-                    }
-                  }}
-                  disabled={deriveState === 'signing'}
-                  className={`w-full h-11 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer select-none active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed ${
-                    deriveState === 'signing'
-                      ? 'bg-brand/80 text-white cursor-wait'
-                      : deriveState === 'error'
-                        ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30 hover:bg-rose-500/25'
-                        : 'bg-brand hover:bg-brand-hover text-white shadow-md'
-                  }`}
-                >
-                  {deriveState === 'signing' ? (
-                    <>
-                      <Loader2 size={16} className="animate-spin text-white" />
-                      <span>Waiting for Signature...</span>
-                    </>
-                  ) : deriveState === 'error' ? (
-                    <>
-                      <AlertCircle size={16} className="text-rose-400" />
-                      <span>
-                        {isDepositError
-                          ? currentNetwork === 'testnet'
-                            ? 'Claim Faucet to Activate'
-                            : 'Deposit to Activate'
+              (() => {
+                const isDepositError = !hasFunds && rawIsDepositError;
+                const effectiveDeriveState = hasFunds && rawIsDepositError ? 'idle' : deriveState;
+                return (
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isDepositError) {
+                          setAccountModalTab('deposit');
+                        } else {
+                          Promise.resolve(deriveAgentKey()).catch(() => {});
+                        }
+                      }}
+                      disabled={effectiveDeriveState === 'signing'}
+                      className={`w-full h-11 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer select-none active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed ${
+                        effectiveDeriveState === 'signing'
+                          ? 'bg-brand/80 text-white cursor-wait'
+                          : effectiveDeriveState === 'error'
+                            ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30 hover:bg-rose-500/25'
+                            : 'bg-brand hover:bg-brand-hover text-white shadow-md'
+                      }`}
+                    >
+                      {effectiveDeriveState === 'signing' ? (
+                        <>
+                          <Loader2 size={16} className="animate-spin text-white" />
+                          <span>Waiting for Signature...</span>
+                        </>
+                      ) : effectiveDeriveState === 'error' ? (
+                        <>
+                          <AlertCircle size={16} className="text-rose-400" />
+                          <span>
+                            {isDepositError
+                              ? currentNetwork === 'testnet'
+                                ? 'Claim Faucet to Activate'
+                                : 'Deposit to Activate'
+                              : isSignerOffline
+                                ? 'Trading Engine Maintenance — Retry'
+                                : 'Signature Rejected — Try Again'}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Zap size={16} className="text-white fill-white" />
+                          <span>Enable 1-Click Trading</span>
+                        </>
+                      )}
+                    </button>
+                    <p className="text-[10.5px] text-center text-text-muted leading-tight">
+                      {effectiveDeriveState === 'signing'
+                        ? 'Confirm signature request in your wallet'
+                        : isDepositError
+                          ? `Initial deposit or faucet required to activate ${currentExchange === 'hyperliquid' ? 'Hyperliquid' : 'Aster'}`
                           : isSignerOffline
-                            ? 'Trading Engine Maintenance — Retry'
-                            : 'Signature Rejected — Try Again'}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Zap size={16} className="text-white fill-white" />
-                      <span>Enable 1-Click Trading</span>
-                    </>
-                  )}
-                </button>
-                <p className="text-[10.5px] text-center text-text-muted leading-tight">
-                  {deriveState === 'signing'
-                    ? 'Confirm signature request in your wallet'
-                    : isDepositError
-                      ? `Initial deposit or faucet required to activate ${currentExchange === 'hyperliquid' ? 'Hyperliquid' : 'Aster'}`
-                      : isSignerOffline
-                        ? 'Secure trading engine is undergoing a brief update. Our team is actively working on it.'
-                        : `One-time signature to activate gas-free trading on ${currentExchange === 'hyperliquid' ? 'Hyperliquid' : 'Aster'}`}
-                </p>
-              </div>
+                            ? 'Secure trading engine is undergoing a brief update. Our team is actively working on it.'
+                            : `One-time signature to activate gas-free trading on ${currentExchange === 'hyperliquid' ? 'Hyperliquid' : 'Aster'}`}
+                    </p>
+                  </div>
+                );
+              })()
             ) : isAccountLoading && !hasFunds ? (
               <button
                 type="button"

@@ -46,9 +46,13 @@ import { parseAsterError } from '../../adapters/aster/api/errors';
 import { EVM_CHAINS, getAsterDepositBridge } from '../../adapters/aster/constants';
 import { useAsterAgent } from '../../adapters/aster/hooks/useAsterAgent';
 import { EVM_CHAIN_NAME_MAP, signEVMWithdraw } from '../../adapters/aster/signer';
-import { depositToHyperliquid } from '../../adapters/hyperliquid/api/deposit';
+import {
+  HYPERLIQUID_MIN_DEPOSIT_MAINNET,
+  depositToHyperliquid,
+} from '../../adapters/hyperliquid/api/deposit';
 import { getHyperliquidDepositWithdrawHistory } from '../../adapters/hyperliquid/api/history';
 import { withdrawFromHyperliquid } from '../../adapters/hyperliquid/api/withdraw';
+import { useHyperliquidAgentStore } from '../../adapters/hyperliquid/hooks/useHyperliquidAgent';
 import { useExchangeManager } from '../../core/ExchangeManager';
 import { getHyperliquidConfig } from '../../core/config/networks';
 import { useAccountStore } from '../../core/stores/accountStore';
@@ -234,8 +238,15 @@ const AmountInput: React.FC<{
   onChange: (v: string) => void;
   placeholder?: string;
   suffix?: React.ReactNode;
-}> = ({ value, onChange, placeholder = '0.00', suffix }) => (
-  <div className="relative flex items-center bg-tertiary border border-color rounded-xl h-12 px-3.5 focus-within:border-brand transition-colors">
+  hasError?: boolean;
+}> = ({ value, onChange, placeholder = '0.00', suffix, hasError = false }) => (
+  <div
+    className={`relative flex items-center bg-tertiary border rounded-xl h-12 px-3.5 transition-colors ${
+      hasError
+        ? 'border-danger focus-within:border-danger'
+        : 'border-color focus-within:border-brand'
+    }`}
+  >
     <input
       type="text"
       inputMode="decimal"
@@ -671,7 +682,37 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     }
   };
 
-  // Open Deposit Confirmation Modal
+  const isHyperliquid = currentExchange === 'hyperliquid';
+  const exchangeLabel = isHyperliquid ? 'Hyperliquid' : 'Aster';
+  const minHyperliquidDeposit =
+    isHyperliquid && currentNetwork !== 'testnet' ? HYPERLIQUID_MIN_DEPOSIT_MAINNET : 0;
+  const isBelowMinHyperliquidDeposit =
+    minHyperliquidDeposit > 0 &&
+    isPositiveNumber(depositAmount) &&
+    new BigNumber(depositAmount).isLessThan(minHyperliquidDeposit);
+  const isInsufficientWalletDeposit = new BigNumber(depositAmount || 0).isGreaterThan(
+    new BigNumber(walletTokenBalance || 0)
+  );
+
+  const formatExchangeError = (err: any, fallback: string): string => {
+    if (isHyperliquid) {
+      const raw =
+        err?.shortMessage || err?.reason || err?.info?.error?.message || err?.message || '';
+      if (err?.code === 4001 || /user rejected|action_rejected|user denied/i.test(raw)) {
+        return 'Transaction signature was rejected in your wallet.';
+      }
+      if (/insufficient funds/i.test(raw)) {
+        return 'Insufficient ETH on Arbitrum for gas fees.';
+      }
+      if (/exceeds balance/i.test(raw)) {
+        return 'Insufficient USDC balance in your wallet.';
+      }
+      return raw || fallback;
+    }
+    const info = parseAsterError(err);
+    return info.userMessage || err?.message || fallback;
+  };
+
   const handleOpenDepositConfirm = () => {
     if (!selectedDepositAsset || !isPositiveNumber(depositAmount)) {
       useNotificationStore.getState().showToast({
@@ -683,6 +724,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     }
 
     const num = new BigNumber(depositAmount);
+    if (minHyperliquidDeposit > 0 && num.isLessThan(minHyperliquidDeposit)) {
+      useNotificationStore.getState().showToast({
+        type: 'DYDX',
+        title: 'Minimum Deposit Required',
+        message: `Minimum deposit on Hyperliquid Mainnet is ${minHyperliquidDeposit} USDC.`,
+      });
+      return;
+    }
+
     const bal = new BigNumber(walletTokenBalance || '0');
     if (num.isGreaterThan(bal)) {
       useNotificationStore.getState().showToast({
@@ -733,24 +783,33 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
     try {
       if (currentExchange === 'hyperliquid') {
-        // HYPERLIQUID NATIVE DEPOSIT FLOW
         const targetChainId = currentNetwork === 'testnet' ? 421614 : 42161;
-        if (selectedChainId !== targetChainId) {
+        const targetChainName = currentNetwork === 'testnet' ? 'Arbitrum Sepolia' : 'Arbitrum One';
+        const chainProvider = new ethers.BrowserProvider(provider as any);
+        const walletChainId = Number((await chainProvider.getNetwork()).chainId);
+        if (walletChainId !== targetChainId) {
           updateActiveTx({
-            message: `Please switch to ${currentNetwork === 'testnet' ? 'Arbitrum Sepolia' : 'Arbitrum One'} in your wallet...`,
+            message: `Please switch to ${targetChainName} in your wallet...`,
           });
           await switchOrAddChain(provider, targetChainId);
         }
 
-        const res = await depositToHyperliquid(provider, depositAmount, progress => {
-          if (progress.step === 'DEPOSITING') {
-            updateActiveTx({
-              step: 'CONFIRMING',
-              txHash: progress.txHash,
-              message: progress.message || 'Waiting for block confirmation on Arbitrum...',
-            });
-          }
-        });
+        const res = await depositToHyperliquid(
+          provider,
+          depositAmount,
+          progress => {
+            if (progress.step === 'DEPOSITING') {
+              updateActiveTx({
+                step: 'CONFIRMING',
+                txHash: progress.txHash,
+                message: progress.message || 'Waiting for block confirmation on Arbitrum...',
+              });
+            }
+          },
+          currentNetwork
+        );
+
+        useHyperliquidAgentStore.getState().clearDepositRequired();
 
         useNotificationStore.getState().showToast({
           type: 'DYDX',
@@ -815,15 +874,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setDepositAmount('');
       refreshWalletBalance();
     } catch (err: any) {
-      const info = parseAsterError(err);
+      const message = formatExchangeError(err, 'Deposit transaction rejected.');
       updateActiveTx({
         step: 'FAILED',
-        message: info.userMessage || err?.message || 'Deposit transaction rejected.',
+        message,
       });
       useNotificationStore.getState().showToast({
         type: 'DYDX',
         title: 'Deposit Failed',
-        message: info.userMessage || err?.message || 'Deposit transaction rejected.',
+        message,
       });
     } finally {
       setIsDepositing(false);
@@ -913,7 +972,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       if (currentExchange === 'hyperliquid') {
         const targetChainId = currentNetwork === 'testnet' ? 421614 : 42161;
         const targetChainName = currentNetwork === 'testnet' ? 'Arbitrum Sepolia' : 'Arbitrum One';
-        if (selectedChainId !== targetChainId) {
+        const chainProvider = new ethers.BrowserProvider(provider as any);
+        const walletChainId = Number((await chainProvider.getNetwork()).chainId);
+        if (walletChainId !== targetChainId) {
           updateActiveTx({
             message: `Please switch your wallet to ${targetChainName}...`,
           });
@@ -1013,15 +1074,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
       setWithdrawAmount('');
     } catch (err: any) {
-      const info = parseAsterError(err);
+      const message = formatExchangeError(err, 'Withdrawal rejected.');
       updateActiveTx({
         step: 'FAILED',
-        message: info.userMessage || err?.message || 'Withdrawal rejected.',
+        message,
       });
       useNotificationStore.getState().showToast({
         type: 'DYDX',
         title: 'Withdrawal Failed',
-        message: info.userMessage || err?.message || 'Withdrawal rejected.',
+        message,
       });
     } finally {
       setIsWithdrawing(false);
@@ -1473,7 +1534,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                         )}
                       </div>
                       <p className="text-xs text-secondary mt-0.5 leading-relaxed">
-                        Aster indexer detects deposit and credits your trading account
+                        {exchangeLabel} indexer detects deposit and credits your trading account
                       </p>
                     </div>
                   </div>
@@ -1490,8 +1551,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                         </span>
                       </div>
                       <p className="text-secondary text-[10px] leading-relaxed">
-                        Transaction has been submitted on-chain. Aster off-chain indexer confirms
-                        block depth before crediting collateral. Your funds are 100% safe.
+                        Transaction has been submitted on-chain. {exchangeLabel} off-chain indexer
+                        confirms block depth before crediting collateral. Your funds are 100% safe.
                       </p>
                     </div>
                   )}
@@ -1586,29 +1647,35 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   <div className="flex justify-between gap-3">
                     <span className="text-secondary shrink-0">Target Contract</span>
                     <span className="text-primary font-medium text-right">
-                      {selectedDepositAsset?.isNative
-                        ? 'Native ETH/BNB Transfer'
-                        : 'ERC-20 Token Deposit'}
+                      {isHyperliquid
+                        ? 'Hyperliquid Bridge2 (USDC Transfer)'
+                        : selectedDepositAsset?.isNative
+                          ? 'Native ETH/BNB Transfer'
+                          : 'ERC-20 Token Deposit'}
                     </span>
                   </div>
-                  <div className="flex justify-between gap-3">
-                    <span className="text-secondary shrink-0">Broker ID</span>
-                    <span className="text-primary font-mono font-medium text-right">
-                      {DEFAULT_BROKER_ID.toString()} (Aster Official)
-                    </span>
-                  </div>
+                  {!isHyperliquid && (
+                    <div className="flex justify-between gap-3">
+                      <span className="text-secondary shrink-0">Broker ID</span>
+                      <span className="text-primary font-mono font-medium text-right">
+                        {DEFAULT_BROKER_ID.toString()} (Aster Official)
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between gap-3">
                     <span className="text-secondary shrink-0">Block Confirmations</span>
                     <span className="text-primary font-mono text-right">
                       {REQUIRED_CONFIRMATIONS[selectedChainId] || 2} blocks
                     </span>
                   </div>
-                  <div className="flex justify-between gap-3">
-                    <span className="text-secondary shrink-0">Gas Limit Ceiling</span>
-                    <span className="text-primary font-mono text-right">
-                      {MAX_DEPOSIT_GAS_LIMIT.toLocaleString()} gas
-                    </span>
-                  </div>
+                  {!isHyperliquid && (
+                    <div className="flex justify-between gap-3">
+                      <span className="text-secondary shrink-0">Gas Limit Ceiling</span>
+                      <span className="text-primary font-mono text-right">
+                        {MAX_DEPOSIT_GAS_LIMIT.toLocaleString()} gas
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="p-2.5 bg-brand/10 border border-brand/30 rounded-xl text-[11px] text-secondary space-y-1">
@@ -1617,9 +1684,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     <span>Smart Contract Security Verification</span>
                   </div>
                   <p>
-                    This transaction executes directly against the verified Aster Perpetual
-                    Treasury. The off-chain indexer will automatically credit your collateral upon
-                    block confirmation.
+                    This transaction executes directly against the verified {exchangeLabel} Bridge.
+                    The off-chain indexer will automatically credit your collateral upon block
+                    confirmation.
                   </p>
                 </div>
 
@@ -1653,9 +1720,16 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               <div className="space-y-3">
                 <div>
                   <div className="flex justify-between items-center mb-1.5">
-                    <p className="text-[10px] text-secondary font-medium uppercase tracking-wide">
-                      Deposit Amount
-                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-[10px] text-secondary font-medium uppercase tracking-wide">
+                        Deposit Amount
+                      </p>
+                      {minHyperliquidDeposit > 0 && (
+                        <span className="text-[10px] text-amber-500 dark:text-amber-400 font-medium">
+                          (Min {minHyperliquidDeposit} USDC)
+                        </span>
+                      )}
+                    </div>
                     <span className="text-[11px] text-secondary">
                       Wallet:{' '}
                       <span className="text-primary font-mono font-medium">
@@ -1666,6 +1740,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   <AmountInput
                     value={depositAmount}
                     onChange={setDepositAmount}
+                    placeholder={
+                      minHyperliquidDeposit > 0 ? `Min ${minHyperliquidDeposit}.00` : '0.00'
+                    }
+                    hasError={isBelowMinHyperliquidDeposit}
                     suffix={
                       <button
                         type="button"
@@ -1676,12 +1754,28 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       </button>
                     }
                   />
+                  {isBelowMinHyperliquidDeposit && (
+                    <p className="text-[11px] text-danger mt-1.5">
+                      Minimum deposit is {minHyperliquidDeposit} USDC. Smaller amounts are not
+                      credited by Hyperliquid.
+                    </p>
+                  )}
                 </div>
 
                 <PctButtons
                   total={parseFloat(walletTokenBalance) || 0}
                   onSelect={setDepositAmount}
                 />
+
+                {minHyperliquidDeposit > 0 && !isBelowMinHyperliquidDeposit && (
+                  <div className="flex items-center gap-1.5 text-[11px] text-amber-500 dark:text-amber-400 bg-amber-500/10 border border-amber-500/25 rounded-lg px-2.5 py-1.5">
+                    <Info size={12} className="shrink-0" />
+                    <span>
+                      Min. {minHyperliquidDeposit} USDC on Arbitrum One. Deposits under{' '}
+                      {minHyperliquidDeposit} USDC will not be credited.
+                    </span>
+                  </div>
+                )}
 
                 {isEvmConnected ? (
                   <button
@@ -1690,19 +1784,18 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     disabled={
                       isDepositing ||
                       !isPositiveNumber(depositAmount) ||
-                      new BigNumber(depositAmount || 0).isGreaterThan(
-                        new BigNumber(walletTokenBalance || 0)
-                      )
+                      isBelowMinHyperliquidDeposit ||
+                      isInsufficientWalletDeposit
                     }
                     className="w-full h-11 bg-brand hover:bg-brand-hover text-white font-semibold text-[13px] rounded-xl transition-colors disabled:opacity-50 cursor-pointer shadow-sm flex items-center justify-center"
                   >
                     {isDepositing
                       ? 'Processing Deposit...'
-                      : new BigNumber(depositAmount || 0).isGreaterThan(
-                            new BigNumber(walletTokenBalance || 0)
-                          )
+                      : isInsufficientWalletDeposit
                         ? 'Insufficient Wallet Balance'
-                        : `Review Deposit ${selectedDepositAsset?.name || ''}`}
+                        : isBelowMinHyperliquidDeposit
+                          ? `Minimum Deposit is ${minHyperliquidDeposit} USDC`
+                          : `Review Deposit ${selectedDepositAsset?.name || ''}`}
                   </button>
                 ) : (
                   <button

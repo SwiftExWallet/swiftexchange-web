@@ -139,7 +139,7 @@ export const MobileChartScreen: React.FC<MobileChartScreenProps> = ({ onOpenTrad
   const activeAgent = currentExchange === 'hyperliquid' ? hyperliquidAgent : asterAgent;
   const { isReady: isAgentReady, deriveAgentKey, deriveState, error: deriveError } = activeAgent;
 
-  const isDepositError =
+  const rawIsDepositError =
     deriveState === 'error' &&
     (deriveError?.message?.includes('Must deposit') ||
       deriveError?.message?.includes('after deposit') ||
@@ -174,6 +174,8 @@ export const MobileChartScreen: React.FC<MobileChartScreenProps> = ({ onOpenTrad
 
   const positionsCount = Object.keys(positions).length;
   const hasFunds = walletBalance > 0 || positionsCount > 0;
+  const isDepositError = !hasFunds && rawIsDepositError;
+  const effectiveDeriveState = hasFunds && rawIsDepositError ? 'idle' : deriveState;
   const [accountModalTab, setAccountModalTab] = useState<'deposit' | 'withdraw' | 'faucet' | null>(
     null
   );
@@ -587,24 +589,24 @@ export const MobileChartScreen: React.FC<MobileChartScreenProps> = ({ onOpenTrad
                 if (isDepositError) {
                   setAccountModalTab('deposit');
                 } else {
-                  deriveAgentKey();
+                  Promise.resolve(deriveAgentKey()).catch(() => {});
                 }
               }}
-              disabled={deriveState === 'signing'}
+              disabled={effectiveDeriveState === 'signing'}
               className={`w-full h-12 rounded-2xl font-bold text-[15px] text-white transition-all shadow-lg active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 tracking-wide ${
-                deriveState === 'signing'
+                effectiveDeriveState === 'signing'
                   ? 'bg-brand/80 cursor-wait'
-                  : deriveState === 'error'
+                  : effectiveDeriveState === 'error'
                     ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30 hover:bg-rose-500/30'
                     : 'bg-brand hover:bg-brand-hover'
               }`}
             >
-              {deriveState === 'signing' ? (
+              {effectiveDeriveState === 'signing' ? (
                 <>
                   <Loader2 size={18} className="animate-spin text-white" />
                   <span>Waiting for Signature...</span>
                 </>
-              ) : deriveState === 'error' ? (
+              ) : effectiveDeriveState === 'error' ? (
                 <>
                   <AlertCircle size={18} className="text-rose-400" />
                   <span>
@@ -623,7 +625,7 @@ export const MobileChartScreen: React.FC<MobileChartScreenProps> = ({ onOpenTrad
               )}
             </button>
             <p className="text-[10.5px] text-center text-text-muted leading-tight">
-              {deriveState === 'signing'
+              {effectiveDeriveState === 'signing'
                 ? 'Confirm the signature request in your wallet'
                 : isDepositError
                   ? `Account requires initial deposit to activate ${currentExchange === 'hyperliquid' ? 'Hyperliquid' : 'Aster'}`
