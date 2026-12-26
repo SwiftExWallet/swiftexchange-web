@@ -105,6 +105,16 @@ describe('Hyperliquid Deposit & Network Configuration', () => {
     expect(progressMessages).toContain('DEPOSITING');
   });
 
+  it('rejects deposit below 5 USDC on mainnet', async () => {
+    useExchangeManager.setState({ currentNetwork: 'mainnet' });
+
+    const mockProviderOnMainnet = { _mockChainId: 42161 };
+
+    await expect(depositToHyperliquid(mockProviderOnMainnet, '1')).rejects.toThrow(
+      /Minimum deposit on Hyperliquid Mainnet is 5 USDC/
+    );
+  });
+
   it('successfully executes deposit on Arbitrum One when on mainnet', async () => {
     useExchangeManager.setState({ currentNetwork: 'mainnet' });
 

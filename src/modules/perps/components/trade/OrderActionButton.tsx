@@ -34,18 +34,20 @@ export const OrderActionButton: React.FC<OrderActionButtonProps> = ({
   const { isReady: isAgentReady, deriveAgentKey, deriveState, error: deriveError } = activeAgent;
   const hasFunds = walletBalance > 0;
   const quoteAsset = currentExchange === 'hyperliquid' ? 'USDC' : 'USDT';
-  const isDepositError =
+  const rawIsDepositError =
     deriveState === 'error' &&
     (deriveError?.message?.includes('Must deposit') ||
       deriveError?.message?.includes('after deposit') ||
       deriveError?.message?.includes('-5050'));
+  const isDepositError = !hasFunds && rawIsDepositError;
+  const effectiveDeriveState = hasFunds && rawIsDepositError ? 'idle' : deriveState;
   const isSignerOffline =
-    deriveState === 'error' &&
+    effectiveDeriveState === 'error' &&
     (deriveError?.message?.includes('Signer') ||
       deriveError?.message?.includes('offline') ||
       deriveError?.message?.includes('Unavailable'));
   const isAgentSlotError =
-    deriveState === 'error' && deriveError?.message?.includes('already used');
+    effectiveDeriveState === 'error' && deriveError?.message?.includes('already used');
 
   if (!isEvmConnected) {
     return (
@@ -61,8 +63,8 @@ export const OrderActionButton: React.FC<OrderActionButtonProps> = ({
   }
 
   if (!isAgentReady) {
-    const isSigning = deriveState === 'signing';
-    const isError = deriveState === 'error';
+    const isSigning = effectiveDeriveState === 'signing';
+    const isError = effectiveDeriveState === 'error';
 
     return (
       <div className="mt-2 space-y-1.5">
@@ -72,7 +74,7 @@ export const OrderActionButton: React.FC<OrderActionButtonProps> = ({
             if (isDepositError) {
               onOpenDepositModal();
             } else {
-              deriveAgentKey();
+              Promise.resolve(deriveAgentKey()).catch(() => {});
             }
           }}
           disabled={isSigning}
