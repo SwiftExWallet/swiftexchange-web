@@ -1,4 +1,4 @@
-export type ServiceStatusType = 'operational' | 'degraded' | 'maintenance' | 'down';
+export type ServiceStatusType = 'operational' | 'degraded' | 'maintenance' | 'down' | 'unknown';
 
 export interface ServiceStatusItem {
   id: string;
@@ -14,8 +14,8 @@ export interface PlatformAppVersion {
 }
 
 export interface AppVersionData {
-  android?: PlatformAppVersion;
-  ios?: PlatformAppVersion;
+  android?: PlatformAppVersion | null;
+  ios?: PlatformAppVersion | null;
 }
 
 export interface AppAvailabilityResponse {
@@ -24,4 +24,5 @@ export interface AppAvailabilityResponse {
   isRestricted: boolean;
   services: ServiceStatusItem[];
   appVersion: AppVersionData;
+  maintenance?: string | boolean;
 }

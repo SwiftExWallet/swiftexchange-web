@@ -2,16 +2,10 @@ import {
   AlertCircle,
   ArrowRight,
   ArrowUpDown,
-  Check,
-  CheckCircle2,
   ChevronDown,
-  Copy,
-  ExternalLink,
   Info,
   Loader2,
   RefreshCw,
-  X,
-  Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -23,6 +17,8 @@ import { useWalletConnect } from '../../../../walletconnect/hooks/useWalletConne
 import { portfolioUtils } from '../../../../walletconnect/utils/portfolioUtils';
 import { useEvmToStellarCctp } from '../hooks/useEvmToStellarCctp';
 import { CctpManualClaimPanel } from './CctpManualClaimPanel';
+import { CctpTrackingModal } from './CctpTrackingModal';
+import { type CctpTimelineStep, getCctpStatusMeta } from './cctpStatusMeta';
 
 const STELLAR_LOGO =
   'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/stellar/info/logo.png';
@@ -50,11 +46,9 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
     isRefreshing: assetsRefreshing,
     refetch: refetchAssets,
   } = useWalletAssets(currentNetwork);
-  const [copiedField, setCopiedField] = useState<string | null>(null);
-  const [manualHash, setManualHash] = useState('');
-  const [showManualInput, setShowManualInput] = useState(false);
-  const [manualSubmitting, setManualSubmitting] = useState(false);
   const [showClaimPanel, setShowClaimPanel] = useState(false);
+  const [isTrackingModalOpen, setIsTrackingModalOpen] = useState(false);
+  const lastOpenedTransferIdRef = useRef<string | null>(null);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const [isRefreshingBalance, setIsRefreshingBalance] = useState(false);
   const hasFetchedRef = useRef(false);
@@ -164,12 +158,6 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
   const hasLowGas =
     !isBalanceLoading && sourceNativeBalance !== null && sourceNativeBalance < minGasThreshold;
 
-  const handleCopy = (text: string, field: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedField(field);
-    setTimeout(() => setCopiedField(null), 2000);
-  };
-
   const handleMaxAmount = () => {
     if (sourceUsdcBalance !== null && sourceUsdcBalance > 0) {
       setAmount(sourceUsdcBalance.toString());
@@ -186,35 +174,24 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
   const selectedChainDisplayName =
     selectedEvmChain[currentNetwork]?.displayName || selectedEvmChain.name;
 
-  const isSignRequired =
-    (status === 'APPROVAL_SIGNATURE_REQUIRED' && !transfer?.approvalTxHash) ||
-    ((status === 'BRIDGE_SIGNATURE_REQUIRED' || status === 'BURN_SIGNATURE_REQUIRED') &&
-      !transfer?.sourceTxHash) ||
-    (status === 'STELLAR_SIGNATURE_REQUIRED' && !transfer?.destinationTxHash) ||
-    (status === 'MINT_SIGNATURE_REQUIRED' && !transfer?.destinationTxHash);
+  useEffect(() => {
+    if (!transfer?.id) {
+      lastOpenedTransferIdRef.current = null;
+      setIsTrackingModalOpen(false);
+      return;
+    }
+    if (lastOpenedTransferIdRef.current !== transfer.id) {
+      lastOpenedTransferIdRef.current = transfer.id;
+      setIsTrackingModalOpen(true);
+    }
+  }, [transfer?.id]);
 
-  const displayStatus =
-    transfer?.sourceTxHash &&
-    (status === 'BRIDGE_SIGNATURE_REQUIRED' || status === 'BURN_SIGNATURE_REQUIRED')
-      ? 'SOURCE_PENDING'
-      : status;
+  const activeStatusMeta = useMemo(
+    () => getCctpStatusMeta(status, Boolean(transfer?.sourceTxHash)),
+    [status, transfer?.sourceTxHash]
+  );
 
-  interface TimelineStep {
-    id: string;
-    number: number;
-    title: string;
-    description: string;
-    status: 'completed' | 'active' | 'failed' | 'cancelled' | 'pending';
-    statusLabel: string;
-    txHash?: string | null;
-    txUrl?: string | null;
-    extraNote?: string | null;
-    requiresAction?: boolean;
-    actionLabel?: string;
-    onAction?: () => void;
-  }
-
-  const verticalSteps = useMemo<TimelineStep[]>(() => {
+  const verticalSteps = useMemo<CctpTimelineStep[]>(() => {
     if (!transfer) return [];
 
     const terminalState: 'failed' | 'cancelled' | null =
@@ -245,7 +222,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
         !transfer.sourceTxHash &&
         (isApprovalError || !transfer.approvalTxHash)
       );
-      const step1Status: TimelineStep['status'] = isApproveDone
+      const step1Status: CctpTimelineStep['status'] = isApproveDone
         ? 'completed'
         : isStep1Terminal && terminalState
           ? terminalState
@@ -277,7 +254,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           errLower.includes('deposit') ||
           errLower.includes('burn'))
       );
-      const step2Status: TimelineStep['status'] =
+      const step2Status: CctpTimelineStep['status'] =
         isDepositDone || (Boolean(transfer.sourceTxHash) && !isStep2Terminal && terminalState)
           ? 'completed'
           : isStep2Terminal && terminalState
@@ -298,7 +275,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
       const isStep3Terminal = Boolean(
         terminalState && !isStep1Terminal && !isStep2Terminal && !isAttestationDone
       );
-      const step3Status: TimelineStep['status'] = isAttestationDone
+      const step3Status: CctpTimelineStep['status'] = isAttestationDone
         ? 'completed'
         : isStep3Terminal && terminalState
           ? terminalState
@@ -310,7 +287,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
       const isMintAction = status === 'STELLAR_SIGNATURE_REQUIRED' && !transfer.destinationTxHash;
       const isMintPending = status === 'DESTINATION_PENDING';
       const isStep4Terminal = Boolean(terminalState && !isMintDone && isAttestationDone);
-      const step4Status: TimelineStep['status'] = isMintDone
+      const step4Status: CctpTimelineStep['status'] = isMintDone
         ? 'completed'
         : isStep4Terminal && terminalState
           ? terminalState
@@ -429,7 +406,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
       const isApproveAction = status === 'APPROVAL_SIGNATURE_REQUIRED' && !transfer.approvalTxHash;
       const isApprovePending = status === 'APPROVAL_PENDING';
       const isStep1Terminal = Boolean(terminalState && !isApproveDone);
-      const step1Status: TimelineStep['status'] = isApproveDone
+      const step1Status: CctpTimelineStep['status'] = isApproveDone
         ? 'completed'
         : isStep1Terminal && terminalState
           ? terminalState
@@ -465,7 +442,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           errLower.includes('burn') ||
           errLower.includes('rejected'))
       );
-      const step2Status: TimelineStep['status'] =
+      const step2Status: CctpTimelineStep['status'] =
         isBurnDone || (Boolean(transfer.sourceTxHash) && !isStep2Terminal && terminalState)
           ? 'completed'
           : isStep2Terminal && terminalState
@@ -482,7 +459,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
       const isStep3Terminal = Boolean(
         terminalState && !isStep1Terminal && !isStep2Terminal && !isAttestDone
       );
-      const step3Status: TimelineStep['status'] = isAttestDone
+      const step3Status: CctpTimelineStep['status'] = isAttestDone
         ? 'completed'
         : isStep3Terminal && terminalState
           ? terminalState
@@ -494,7 +471,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
       const isMintAction = status === 'MINT_SIGNATURE_REQUIRED' && !transfer.destinationTxHash;
       const isMintPending = status === 'DESTINATION_PENDING';
       const isStep4Terminal = Boolean(terminalState && !isMintDone && isAttestDone);
-      const step4Status: TimelineStep['status'] = isMintDone
+      const step4Status: CctpTimelineStep['status'] = isMintDone
         ? 'completed'
         : isStep4Terminal && terminalState
           ? terminalState
@@ -667,6 +644,54 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
         </div>
       )}
 
+      {transfer && !showClaimPanel && (
+        <button
+          type="button"
+          onClick={() => setIsTrackingModalOpen(true)}
+          className="w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-2xl bg-secondary border border-brand/35 hover:border-brand/60 transition-all text-left cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="relative w-8 h-8 shrink-0">
+              <img src={USDC_LOGO} alt="USDC" className="w-8 h-8 rounded-full object-cover" />
+              <img
+                src={isEvmSource ? selectedEvmChain.logo : STELLAR_LOGO}
+                alt=""
+                className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border border-secondary bg-secondary object-contain"
+              />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-primary truncate">
+                  {transfer.amount ? `${transfer.amount} USDC` : 'Active Bridge'}
+                </span>
+                <span
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                    activeStatusMeta.tone === 'emerald'
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : activeStatusMeta.tone === 'amber'
+                        ? 'bg-amber-500/15 text-amber-400'
+                        : activeStatusMeta.tone === 'red'
+                          ? 'bg-rose-500/15 text-rose-400'
+                          : 'bg-brand/15 text-brand'
+                  }`}
+                >
+                  {activeStatusMeta.label}
+                </span>
+              </div>
+              <div className="text-[11px] text-muted truncate">
+                {isEvmSource
+                  ? `${selectedChainDisplayName} → Stellar`
+                  : `Stellar → ${selectedChainDisplayName}`}
+              </div>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand shrink-0">
+            <span>Track</span>
+            <ArrowRight size={13} />
+          </span>
+        </button>
+      )}
+
       {!transfer && showClaimPanel ? (
         <CctpManualClaimPanel
           currentNetwork={currentNetwork}
@@ -681,7 +706,7 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
           onReattest={reattestAndCheck}
           onRefreshBurns={scanUnclaimedBurns}
         />
-      ) : !transfer ? (
+      ) : (
         <div className="space-y-0 relative">
           {/* Pay Card - Monolithic Native Swap Style */}
           <div
@@ -1148,6 +1173,16 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
                   <span>Get Bridge Quote</span>
                 )}
               </button>
+            ) : transfer && !activeStatusMeta.isTerminal ? (
+              <button
+                type="button"
+                onClick={() => setIsTrackingModalOpen(true)}
+                className="w-full py-4 px-4 rounded-2xl bg-brand text-white font-bold text-sm hover:opacity-95 active:scale-[0.99] transition-all flex items-center justify-center gap-2 shadow-lg shadow-brand/20 cursor-pointer"
+              >
+                {activeStatusMeta.isPendingWait && <Loader2 size={16} className="animate-spin" />}
+                <span>View Active Bridge Progress</span>
+                <ArrowRight size={16} />
+              </button>
             ) : (
               <div className="flex items-center gap-2.5">
                 <button
@@ -1181,480 +1216,59 @@ export const CctpBridgeComponent: React.FC<CctpBridgeComponentProps> = ({ curren
             )}
           </div>
         </div>
-      ) : (
-        /* Transfer Execution & Vertical Stepper Card */
-        <div className="bg-secondary/60 backdrop-blur-md rounded-2xl p-4 sm:p-6 border border-divider/40 space-y-5 animate-fade-in">
-          {/* Header Info */}
-          <div className="flex items-center justify-between pb-3 border-b border-divider/40">
-            <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-muted">
-                Bridge Progress (
-                {isEvmSource
-                  ? `${selectedChainDisplayName} → Stellar`
-                  : `Stellar → ${selectedChainDisplayName}`}
-                )
-              </span>
-              <div className="flex items-center gap-2 mt-0.5">
-                <p className="text-xs font-mono text-muted/80">
-                  ID: {transfer.id.slice(0, 10)}...{transfer.id.slice(-6)}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(transfer.id, 'transferId')}
-                  className="text-muted hover:text-primary p-0.5 rounded transition-colors"
-                  title="Copy Transfer ID"
-                >
-                  {copiedField === 'transferId' ? (
-                    <Check size={12} className="text-emerald-400" />
-                  ) : (
-                    <Copy size={12} />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => refreshStatus?.()}
-                  disabled={loading}
-                  className="text-muted hover:text-brand p-0.5 rounded transition-colors"
-                  title="Refresh Status"
-                >
-                  <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
-                </button>
-              </div>
-            </div>
-            <span
-              className={`text-xs px-2.5 py-1 rounded-full font-bold uppercase ${
-                displayStatus === 'COMPLETED'
-                  ? 'bg-emerald-500/20 text-emerald-400'
-                  : displayStatus === 'FAILED'
-                    ? 'bg-red-500/20 text-red-400'
-                    : displayStatus === 'CANCELLED'
-                      ? 'bg-orange-500/20 text-orange-400'
-                      : isSignRequired
-                        ? 'bg-amber-500/20 text-amber-400 animate-pulse'
-                        : 'bg-brand/20 text-brand'
-              }`}
-            >
-              {displayStatus.replace(/_/g, ' ')}
-            </span>
-          </div>
+      )}
 
-          <div className="space-y-2.5 py-1">
-            {verticalSteps.map((step, idx) => {
-              const isLast = idx === verticalSteps.length - 1;
-              const isCompleted = step.status === 'completed';
-              const isActive = step.status === 'active';
-              const isFailed = step.status === 'failed';
-              const isCancelled = step.status === 'cancelled';
-
-              return (
-                <div key={step.id} className="relative flex gap-3">
-                  <div className="flex flex-col items-center">
-                    <div
-                      className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold transition-colors shrink-0 ${
-                        isCompleted
-                          ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-400'
-                          : isFailed
-                            ? 'bg-red-500/15 border border-red-500/40 text-red-400'
-                            : isCancelled
-                              ? 'bg-amber-500/15 border border-amber-500/40 text-amber-400'
-                              : isActive
-                                ? step.requiresAction
-                                  ? 'bg-amber-500/15 border border-amber-500/50 text-amber-400'
-                                  : 'bg-brand/15 border border-brand/50 text-brand'
-                                : 'bg-secondary border border-divider/50 text-muted/60'
-                      }`}
-                    >
-                      {isCompleted ? (
-                        <Check size={13} className="stroke-[2.5]" />
-                      ) : isFailed || isCancelled ? (
-                        <X size={13} className="stroke-[2.5]" />
-                      ) : isActive && !step.requiresAction ? (
-                        <Loader2 size={12} className="animate-spin text-brand" />
-                      ) : (
-                        <span>{step.number}</span>
-                      )}
-                    </div>
-                    {!isLast && (
-                      <div
-                        className={`w-px flex-1 my-1 transition-colors ${
-                          isCompleted
-                            ? 'bg-emerald-500/40'
-                            : isFailed
-                              ? 'bg-red-500/30'
-                              : isCancelled
-                                ? 'bg-amber-500/30'
-                                : isActive
-                                  ? 'bg-brand/40'
-                                  : 'bg-divider/30'
-                        }`}
-                      />
-                    )}
-                  </div>
-
-                  <div
-                    className={`flex-1 rounded-xl p-3 border transition-colors ${
-                      isFailed
-                        ? 'bg-red-500/5 border-red-500/30'
-                        : isCancelled
-                          ? 'bg-amber-500/5 border-amber-500/30'
-                          : isActive
-                            ? step.requiresAction
-                              ? 'bg-secondary border-amber-500/40'
-                              : 'bg-secondary border-brand/40'
-                            : isCompleted
-                              ? 'bg-secondary/60 border-divider/40'
-                              : 'bg-secondary/30 border-divider/25 opacity-60'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <h4
-                        className={`text-xs font-semibold ${
-                          isFailed
-                            ? 'text-red-400'
-                            : isCancelled
-                              ? 'text-amber-400'
-                              : isActive
-                                ? 'text-primary'
-                                : isCompleted
-                                  ? 'text-primary/90'
-                                  : 'text-muted'
-                        }`}
-                      >
-                        {step.title}
-                      </h4>
-                      <span
-                        className={`text-[10px] font-medium px-2 py-0.5 rounded-md shrink-0 ${
-                          isCompleted
-                            ? 'bg-emerald-500/10 text-emerald-400'
-                            : isFailed
-                              ? 'bg-red-500/10 text-red-400'
-                              : isCancelled
-                                ? 'bg-amber-500/10 text-amber-400'
-                                : isActive
-                                  ? step.requiresAction
-                                    ? 'bg-amber-500/10 text-amber-400'
-                                    : 'bg-brand/10 text-brand'
-                                  : 'bg-secondary text-muted/60'
-                        }`}
-                      >
-                        {step.statusLabel}
-                      </span>
-                    </div>
-
-                    <p className="text-[11px] text-muted mt-0.5 leading-relaxed">
-                      {step.description}
-                    </p>
-
-                    {/* Tx Hash Link */}
-                    {step.txHash && step.txUrl && (
-                      <div className="mt-2 pt-2 border-t border-divider/30 flex items-center justify-between text-[11px]">
-                        <span className="text-muted font-mono">
-                          Tx: {step.txHash.slice(0, 8)}...{step.txHash.slice(-6)}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(step.txHash!, `step_${step.id}`)}
-                            className="text-muted hover:text-primary p-0.5"
-                            title="Copy Hash"
-                          >
-                            {copiedField === `step_${step.id}` ? (
-                              <Check size={12} className="text-emerald-400" />
-                            ) : (
-                              <Copy size={12} />
-                            )}
-                          </button>
-                          <a
-                            href={step.txUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-brand hover:underline flex items-center gap-0.5 font-medium"
-                          >
-                            <span>Explorer</span>
-                            <ExternalLink size={11} />
-                          </a>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Extra note (Attestation proof) */}
-                    {step.extraNote && (
-                      <div className="mt-1.5 text-[11px] font-mono text-emerald-400/90 flex items-center gap-1">
-                        <Check size={11} />
-                        <span>{step.extraNote}</span>
-                      </div>
-                    )}
-
-                    {/* Step Action Button right inside this step */}
-                    {step.requiresAction && step.onAction && (
-                      <div className="space-y-2 mt-2.5">
-                        <button
-                          type="button"
-                          onClick={step.onAction}
-                          disabled={isSigning}
-                          className="w-full py-2.5 px-3 rounded-lg bg-brand hover:bg-brand/90 text-white font-semibold text-xs disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
-                        >
-                          {isSigning ? (
-                            <>
-                              <Loader2 size={13} className="animate-spin" />
-                              <span>Confirming in Wallet...</span>
-                            </>
-                          ) : (
-                            <>
-                              <Zap size={13} className="fill-current text-white" />
-                              <span>{step.actionLabel}</span>
-                            </>
-                          )}
-                        </button>
-
-                        {/* Manual Tx Hash Option (for cases where mobile wallet doesn't return hash across bridge) */}
-                        <div className="pt-1 text-center">
-                          {!showManualInput ? (
-                            <button
-                              type="button"
-                              onClick={() => setShowManualInput(true)}
-                              className="text-[11px] text-muted hover:text-brand transition-colors underline"
-                            >
-                              Signed in wallet but not progressing? Enter Tx Hash
-                            </button>
-                          ) : (
-                            <div className="p-2.5 rounded-lg bg-secondary border border-divider/50 space-y-1.5 text-left">
-                              <span className="text-[10px] text-muted font-semibold block">
-                                Enter 64-character transaction hash:
-                              </span>
-                              <div className="flex gap-1.5">
-                                <input
-                                  type="text"
-                                  value={manualHash}
-                                  onChange={e => setManualHash(e.target.value)}
-                                  placeholder="0a08dc... or 0x..."
-                                  className="flex-1 bg-tertiary px-2 py-1 text-xs font-mono rounded border border-divider/40 text-primary placeholder:text-muted/40 focus:outline-none focus:border-brand"
-                                />
-                                <button
-                                  type="button"
-                                  disabled={!manualHash.trim() || manualSubmitting}
-                                  onClick={async () => {
-                                    if (!manualHash.trim()) return;
-                                    setManualSubmitting(true);
-                                    try {
-                                      await manualSubmitTxHash(manualHash.trim());
-                                      setManualHash('');
-                                      setShowManualInput(false);
-                                    } finally {
-                                      setManualSubmitting(false);
-                                    }
-                                  }}
-                                  className="px-2.5 py-1 bg-brand text-white text-xs font-bold rounded hover:opacity-90 disabled:opacity-40 shrink-0 flex items-center gap-1"
-                                >
-                                  {manualSubmitting ? (
-                                    <Loader2 size={12} className="animate-spin" />
-                                  ) : (
-                                    'Submit'
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setShowManualInput(false)}
-                                  className="px-2 py-1 text-xs text-muted hover:text-primary rounded border border-divider/40 shrink-0"
-                                >
-                                  Close
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Dynamic Status Message */}
-          {status !== 'COMPLETED' && status !== 'FAILED' && status !== 'CANCELLED' && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-brand/25 bg-brand/5 px-3 py-2.5 text-xs text-primary/90">
-              <Info size={14} className="shrink-0 mt-0.5 text-brand" />
-              <p className="leading-snug">
-                If you receive a message to claim your deposit, you must also sign the claim
-                transaction in your wallet to complete receipt.
-              </p>
-            </div>
-          )}
-          {message && (
-            <div className="p-3 rounded-xl bg-secondary/80 border border-divider/40 flex items-center gap-2 text-xs text-primary">
-              {(loading ||
-                isSigning ||
-                [
-                  'SOURCE_PENDING',
-                  'ATTESTATION_PENDING',
-                  'DESTINATION_PENDING',
-                  'APPROVAL_PENDING',
-                ].includes(status)) && (
-                <Loader2 size={14} className="animate-spin text-brand shrink-0" />
-              )}
-              <span>{message}</span>
-            </div>
-          )}
-
-          {/* Completed State Celebration */}
-          {status === 'COMPLETED' && (
-            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-center space-y-2">
-              <div className="flex items-center justify-center gap-1.5 text-emerald-400 font-bold text-sm">
-                <CheckCircle2 size={18} />
-                <span>Bridge Transfer Successful!</span>
-              </div>
-              <p className="text-xs text-muted">
-                Received native USDC on {isEvmSource ? 'Stellar' : selectedChainDisplayName}.
-              </p>
-              <button
-                type="button"
-                onClick={reset}
-                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-all shadow-sm"
-              >
-                Start New Transfer
-              </button>
-            </div>
-          )}
-
-          {/* Failed or Cancelled State */}
-          {(status === 'FAILED' || status === 'CANCELLED') && (
-            <div
-              className={`p-4 rounded-xl border space-y-3 ${
-                status === 'CANCELLED'
-                  ? 'bg-orange-500/10 border-orange-500/20'
-                  : 'bg-red-500/10 border-red-500/20'
-              }`}
-            >
-              <div
-                className={`flex items-center gap-2 font-bold text-xs ${
-                  status === 'CANCELLED' ? 'text-orange-400' : 'text-red-400'
-                }`}
-              >
-                <AlertCircle size={16} />{' '}
-                {status === 'CANCELLED' ? 'Transfer Cancelled / Rejected' : 'Transfer Failed'}
-              </div>
-              <p className="text-xs text-muted">
-                {error ||
-                  (status === 'CANCELLED'
-                    ? 'Transaction was rejected or cancelled in your wallet.'
-                    : 'An error occurred during transfer execution.')}
-              </p>
-              <div className="flex gap-2">
-                {status === 'CANCELLED' && (
-                  <button
-                    type="button"
-                    onClick={retrySignature}
-                    className="flex-1 py-2 rounded-lg bg-brand hover:bg-brand/90 text-white font-semibold text-xs transition-colors"
-                  >
-                    Retry Signing
-                  </button>
-                )}
-                {status === 'FAILED' && transfer?.sourceTxHash && !transfer?.destinationTxHash && (
-                  <button
-                    type="button"
-                    disabled={
-                      recovery?.phase === 'CHECKING' ||
-                      recovery?.phase === 'REATTESTING' ||
-                      recovery?.phase === 'CLAIMING'
-                    }
-                    onClick={() =>
-                      checkClaimStatus(
-                        transfer.sourceTxHash!,
-                        direction === 'STELLAR_TO_EVM' ? 'STELLAR' : 'EVM',
-                        selectedChainId
-                      )
-                    }
-                    className="flex-1 py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 hover:bg-amber-500/25 text-amber-300 font-semibold text-xs transition-colors disabled:opacity-50"
-                  >
-                    {recovery?.phase === 'CHECKING' ? 'Checking...' : 'Check & Claim'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={reset}
-                  className="flex-1 py-2 rounded-lg bg-secondary border border-divider/50 hover:bg-hover text-primary font-semibold text-xs transition-colors"
-                >
-                  {status === 'FAILED' ? 'Start New Transfer' : 'Dismiss'}
-                </button>
-              </div>
-
-              {status === 'FAILED' && recovery && (
-                <div className="p-3 rounded-xl bg-secondary/90 border border-divider/50 space-y-2 text-xs">
-                  <div className="flex items-center gap-2 text-primary">
-                    {(recovery.phase === 'CHECKING' ||
-                      recovery.phase === 'REATTESTING' ||
-                      recovery.phase === 'CLAIMING') && (
-                      <Loader2 size={13} className="animate-spin text-brand shrink-0" />
-                    )}
-                    <span>{recovery.humanMessage}</span>
-                  </div>
-                  {recovery.phase === 'ATTESTATION_PENDING' && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        checkClaimStatus(
-                          recovery.txHash,
-                          recovery.sourceKind,
-                          recovery.sourceChainId
-                        )
-                      }
-                      className="px-3 py-1.5 rounded-lg bg-secondary border border-divider/50 hover:bg-hover text-primary font-semibold text-[11px]"
-                    >
-                      Re-check Attestation
-                    </button>
-                  )}
-                  {recovery.phase === 'EXPIRED_NEEDS_REATTEST' && (
-                    <button
-                      type="button"
-                      onClick={reattestAndCheck}
-                      className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs transition-all"
-                    >
-                      Re-attest &amp; Check
-                    </button>
-                  )}
-                  {(recovery.phase === 'CLAIMABLE_EVM' ||
-                    recovery.phase === 'CLAIMABLE_STELLAR') && (
-                    <button
-                      type="button"
-                      onClick={() => void executeManualClaim()}
-                      className="w-full py-2 rounded-lg bg-brand hover:opacity-90 text-white font-semibold text-xs transition-all"
-                    >
-                      Claim USDC
-                      {recovery.destinationChainName ? ` on ${recovery.destinationChainName}` : ''}
-                    </button>
-                  )}
-                  {recovery.phase === 'CLAIMED' &&
-                    recovery.mintTxHash &&
-                    recovery.destinationExplorerUrl && (
-                      <a
-                        href={`${recovery.destinationExplorerUrl}/tx/${recovery.mintTxHash}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-emerald-400 hover:underline text-[11px] font-medium"
-                      >
-                        <span>View Claim Tx</span>
-                        <ExternalLink size={11} />
-                      </a>
-                    )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Reset link for non-completed transfers so user is never stuck */}
-          {status !== 'COMPLETED' && status !== 'FAILED' && status !== 'CANCELLED' && (
-            <div className="flex justify-center pt-1">
-              <button
-                type="button"
-                onClick={reset}
-                className="text-[11px] text-muted hover:text-red-400 hover:underline transition-colors"
-              >
-                Cancel & Reset Transfer
-              </button>
-            </div>
-          )}
-        </div>
+      {/* Clean Portal Modal / Mobile Bottom Sheet for Active CCTP Transfer */}
+      {transfer && (
+        <CctpTrackingModal
+          isOpen={isTrackingModalOpen}
+          onClose={() => setIsTrackingModalOpen(false)}
+          transfer={transfer}
+          status={status}
+          evmChainName={selectedChainDisplayName}
+          evmChainLogo={selectedEvmChain.logo}
+          evmExplorerUrl={evmExplorerUrl}
+          stellarExplorerBase={stellarExplorerBase}
+          stellarAddress={stellarAddress}
+          steps={verticalSteps}
+          loading={loading}
+          isSigning={isSigning}
+          message={message}
+          error={error}
+          recovery={recovery}
+          onRefresh={() => {
+            void refreshStatus?.();
+          }}
+          onRetrySignature={retrySignature}
+          onManualSubmitTxHash={async hash => {
+            await manualSubmitTxHash(hash);
+          }}
+          onCheckClaim={
+            transfer.sourceTxHash && !transfer.destinationTxHash
+              ? () => {
+                  void checkClaimStatus(
+                    transfer.sourceTxHash!,
+                    direction === 'STELLAR_TO_EVM' ? 'STELLAR' : 'EVM',
+                    selectedChainId
+                  );
+                }
+              : undefined
+          }
+          onReattest={() => {
+            void reattestAndCheck();
+          }}
+          onExecuteManualClaim={async () => {
+            await executeManualClaim();
+          }}
+          onStartNew={() => {
+            setIsTrackingModalOpen(false);
+            reset();
+          }}
+          onCancelTransfer={() => {
+            setIsTrackingModalOpen(false);
+            reset();
+          }}
+        />
       )}
 
       {/* Auto-Discovered Unclaimed Burns (compact fintech card, only when unclaimed burns exist) */}

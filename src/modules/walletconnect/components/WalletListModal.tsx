@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, ShieldCheck, Sparkles, Wallet, X } from 'lucide-react';
+import { ArrowLeft, Check, Copy, ShieldCheck, Sparkles, Wallet, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
@@ -63,6 +63,14 @@ const WalletListModalContent: React.FC = () => {
 
   const [connectingWallet, setConnectingWallet] = useState<string | null>(null);
   const [disconnectingType, setDisconnectingType] = useState<WalletType | null>(null);
+  const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
+
+  const handleCopyAddress = useCallback((address: string) => {
+    if (!address || !navigator?.clipboard) return;
+    navigator.clipboard.writeText(address).catch(() => undefined);
+    setCopiedAddress(address);
+    window.setTimeout(() => setCopiedAddress(prev => (prev === address ? null : prev)), 1600);
+  }, []);
   const [viewMode, setViewMode] = useState<'onboarding' | 'wallets'>(() => {
     const state = useWalletStore.getState();
     const hasEvm = Boolean(state.connectedWallets.evm?.address);
@@ -485,26 +493,37 @@ const WalletListModalContent: React.FC = () => {
                 </span>
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               </div>
-              <p
-                style={{ color: 'var(--color-text-muted)' }}
-                className="text-[11px] font-mono truncate mt-0.5"
-              >
-                {formatAddress(connected.address)}
-              </p>
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <p
+                  style={{ color: 'var(--color-text-muted)' }}
+                  className="text-[11px] font-mono truncate"
+                >
+                  {formatAddress(connected.address)}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleCopyAddress(connected.address)}
+                  className="text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors shrink-0 cursor-pointer"
+                  title="Copy address"
+                  aria-label="Copy wallet address"
+                >
+                  {copiedAddress === connected.address ? (
+                    <Check className="w-3 h-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              </div>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={() => handleDisconnect(type)}
             disabled={isDisconnecting || isAnyActionInProgress}
-            style={{
-              background: 'color-mix(in srgb, var(--color-danger) 12%, transparent)',
-              color: 'var(--color-danger)',
-              borderColor: 'color-mix(in srgb, var(--color-danger) 25%, transparent)',
-            }}
-            className="px-3 py-1.5 rounded-xl border text-xs font-medium hover:opacity-80 transition-all disabled:opacity-50"
+            className="px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[var(--color-text-muted)] hover:text-rose-400 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-all disabled:opacity-50 shrink-0 cursor-pointer"
           >
-            {isDisconnecting ? 'Disconnecting...' : 'Disconnect'}
+            {isDisconnecting ? 'Disconnecting…' : 'Disconnect'}
           </button>
         </div>
       );
@@ -513,6 +532,8 @@ const WalletListModalContent: React.FC = () => {
       connectedWallets,
       disconnectingType,
       isAnyActionInProgress,
+      copiedAddress,
+      handleCopyAddress,
       formatAddress,
       getWalletConfig,
       handleDisconnect,

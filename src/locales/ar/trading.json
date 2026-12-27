@@ -109,7 +109,11 @@
     "enterAmount": "أدخل الكمية",
     "pairNotAvailable": "الزوج غير متاح",
     "notAvailableTestnet": "غير متاح على شبكة الاختبار",
-    "submittingOrder": "جارٍ إرسال الطلب…"
+    "submittingOrder": "جارٍ إرسال الطلب…",
+    "gasStation": "محطة الغاز",
+    "gasStationFee": "رسوم محطة الغاز",
+    "gasStationInclFee": "يشمل رسوم خدمة بنسبة {{pct}}%",
+    "estimatedReceived": "المبلغ المقدر المستلم"
   },
   "modal": {
     "send": "إرسال",
