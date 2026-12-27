@@ -467,6 +467,15 @@ export class Pimlico7702Provider implements GaslessProvider {
       request.buyToken
     );
 
+    if (!resolvedGasToken) {
+      throw Object.assign(
+        new Error(
+          'Hold a supported gas token (e.g. USDC or USDT) on this network to use Gas Station, or switch to Normal Swap.'
+        ),
+        { fallbackToNormal: true }
+      );
+    }
+
     let feeBreakdown: GasServiceFeeBreakdown | undefined;
 
     if (resolvedGasToken?.exchangeRate) {
@@ -538,11 +547,9 @@ export class Pimlico7702Provider implements GaslessProvider {
         ? `incl. ${feeBreakdown.surchargePercent}% fee`
         : 'Gas Station';
 
-    const feeDisplay = resolvedGasToken
-      ? feeBreakdown
-        ? `~${feeBreakdown.totalGasFeeFormatted} ${resolvedGasToken.symbol} (${surchargeSuffix})`
-        : `Paid in ${resolvedGasToken.symbol} (Gas Station)`
-      : '$0.00 (Sponsored)';
+    const feeDisplay = feeBreakdown
+      ? `~${feeBreakdown.totalGasFeeFormatted} ${resolvedGasToken.symbol} (${surchargeSuffix})`
+      : `Paid in ${resolvedGasToken.symbol} (Gas Station)`;
 
     return {
       providerId: this.id,
@@ -555,7 +562,7 @@ export class Pimlico7702Provider implements GaslessProvider {
       estimatedBuyAmountRaw: netEstimatedBuy,
       minBuyAmountRaw: netEstimatedBuy,
       feeDisplay,
-      routeSummary: `Gas Station · ${resolvedGasToken ? `${resolvedGasToken.symbol} Gas` : 'Sponsored'} (${calls.length} batched call${calls.length > 1 ? 's' : ''})`,
+      routeSummary: `Gas Station · ${resolvedGasToken.symbol} Gas (${calls.length} batched call${calls.length > 1 ? 's' : ''})`,
       expiresAt: Date.now() + 60_000,
       requiresApproval: false,
       supportsPermit: false,
