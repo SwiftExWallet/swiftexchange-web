@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   ArrowDownToLine,
   ArrowUpFromLine,
   Check,
@@ -51,12 +52,20 @@ import {
   depositToHyperliquid,
 } from '../../adapters/hyperliquid/api/deposit';
 import { getHyperliquidDepositWithdrawHistory } from '../../adapters/hyperliquid/api/history';
-import { withdrawFromHyperliquid } from '../../adapters/hyperliquid/api/withdraw';
+import {
+  HYPERLIQUID_WITHDRAW_FEE_USDC,
+  withdrawFromHyperliquid,
+} from '../../adapters/hyperliquid/api/withdraw';
 import { useHyperliquidAgentStore } from '../../adapters/hyperliquid/hooks/useHyperliquidAgent';
 import { useExchangeManager } from '../../core/ExchangeManager';
 import { getHyperliquidConfig } from '../../core/config/networks';
 import { useAccountStore } from '../../core/stores/accountStore';
-import { startDepositPolling, useDepositTrackerStore } from '../../core/stores/depositTrackerStore';
+import {
+  ensureHyperliquidDepositPolling,
+  ensureHyperliquidWithdrawPolling,
+  startDepositPolling,
+  useDepositTrackerStore,
+} from '../../core/stores/depositTrackerStore';
 import { getCoinIconUrl } from '../../services/coinIconService';
 import {
   formatDisplayAmount,
@@ -303,6 +312,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const pendingDeposits = useDepositTrackerStore(s => s.pendingDeposits);
   const addDepositRecord = useDepositTrackerStore(s => s.addDeposit);
   const removeDepositRecord = useDepositTrackerStore(s => s.removeDeposit);
+  const pendingWithdrawals = useDepositTrackerStore(s => s.pendingWithdrawals);
+  const removeWithdrawalRecord = useDepositTrackerStore(s => s.removeWithdrawal);
   const activeTx = useDepositTrackerStore(s => s.activeTransaction);
   const setActiveTx = useDepositTrackerStore(s => s.setActiveTransaction);
   const updateActiveTx = useDepositTrackerStore(s => s.updateActiveTransaction);
@@ -314,9 +325,35 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     if (asterSigner && userAddr && useDepositTrackerStore.getState().hasActiveTransactions()) {
       startDepositPolling(asterSigner, userAddr);
     }
-  }, [asterSigner, userAddr]);
+    if (currentExchange === 'hyperliquid') {
+      ensureHyperliquidDepositPolling();
+      ensureHyperliquidWithdrawPolling();
+    }
+  }, [asterSigner, userAddr, currentExchange]);
 
   const currentNetwork = useExchangeManager(state => state.currentNetwork);
+  const matchesCurrentContext = useCallback(
+    (item?: { exchange?: string; network?: string } | null) => {
+      if (!item) return false;
+      const itemExchange = item.exchange || 'aster';
+      if (itemExchange !== currentExchange) return false;
+      if (item.network && item.network !== currentNetwork) return false;
+      return true;
+    },
+    [currentExchange, currentNetwork]
+  );
+
+  const visiblePendingDeposits = useMemo(
+    () => pendingDeposits.filter(d => matchesCurrentContext(d)),
+    [pendingDeposits, matchesCurrentContext]
+  );
+
+  const visiblePendingWithdrawals = useMemo(
+    () => pendingWithdrawals.filter(w => matchesCurrentContext(w)),
+    [pendingWithdrawals, matchesCurrentContext]
+  );
+
+  const contextActiveTx = matchesCurrentContext(activeTx) ? activeTx : null;
 
   const connectedWallets = useWalletStore(state => state.connectedWallets);
   const isEvmConnected = !!connectedWallets.evm?.address;
@@ -364,27 +401,28 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
   // Derive progress from persistent store
   const depositProgress: DepositProgress | null = useMemo(() => {
-    if (!activeTx || activeTx.type !== 'DEPOSIT') return null;
+    if (!contextActiveTx || contextActiveTx.type !== 'DEPOSIT') return null;
     return {
-      step: activeTx.step,
-      message: activeTx.message || '',
-      txHash: activeTx.txHash,
+      step: contextActiveTx.step,
+      message: contextActiveTx.message || '',
+      txHash: contextActiveTx.txHash,
     };
-  }, [activeTx]);
+  }, [contextActiveTx]);
 
   const [depositElapsedSec, setDepositElapsedSec] = useState(0);
 
-  // Track deposit progress timer based on persisted transaction timestamp
   useEffect(() => {
     let timer: any;
     if (
-      activeTx &&
-      activeTx.type === 'DEPOSIT' &&
-      activeTx.step !== 'SUCCESS' &&
-      activeTx.step !== 'FAILED'
+      contextActiveTx &&
+      contextActiveTx.type === 'DEPOSIT' &&
+      contextActiveTx.step !== 'SUCCESS' &&
+      contextActiveTx.step !== 'FAILED'
     ) {
       const updateElapsed = () => {
-        setDepositElapsedSec(Math.max(0, Math.floor((Date.now() - activeTx.timestamp) / 1000)));
+        setDepositElapsedSec(
+          Math.max(0, Math.floor((Date.now() - contextActiveTx.timestamp) / 1000))
+        );
       };
       updateElapsed();
       timer = setInterval(updateElapsed, 1000);
@@ -392,7 +430,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setDepositElapsedSec(0);
     }
     return () => clearInterval(timer);
-  }, [activeTx]);
+  }, [contextActiveTx]);
 
   useEffect(() => {
     if (currentExchange === 'hyperliquid') {
@@ -440,12 +478,13 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [showWithdrawConfirm, setShowWithdrawConfirm] = useState(false);
 
   const withdrawProgress: DepositProgress | null = useMemo(() => {
-    if (!activeTx || activeTx.type !== 'WITHDRAW') return null;
+    if (!contextActiveTx || contextActiveTx.type !== 'WITHDRAW') return null;
     return {
-      step: activeTx.step,
-      message: activeTx.message || '',
+      step: contextActiveTx.step,
+      message: contextActiveTx.message || '',
+      txHash: contextActiveTx.txHash,
     };
-  }, [activeTx]);
+  }, [contextActiveTx]);
 
   const [historyRecords, setHistoryRecords] = useState<DepositWithdrawRecord[]>([]);
   const [historyFilter, setHistoryFilter] = useState<'ALL' | 'DEPOSIT' | 'WITHDRAW'>('ALL');
@@ -458,13 +497,24 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       return;
     }
     const currentActive = useDepositTrackerStore.getState().activeTransaction;
-    if (currentActive) {
+    if (
+      currentActive &&
+      matchesCurrentContext(currentActive) &&
+      (currentActive.step === 'AWAITING_SIGNATURE' || currentActive.step === 'CONFIRMING')
+    ) {
       setActiveTab(currentActive.type === 'DEPOSIT' ? 'deposit' : 'withdraw');
     } else {
+      if (currentActive && matchesCurrentContext(currentActive)) {
+        clearActiveTx();
+      }
       setActiveTab(initialTab || 'deposit');
     }
+    if (currentExchange === 'hyperliquid') {
+      ensureHyperliquidDepositPolling();
+      ensureHyperliquidWithdrawPolling();
+    }
     if (userAddr && !destinationAddress) setDestinationAddress(userAddr);
-  }, [isOpen, initialTab, userAddr]);
+  }, [isOpen, initialTab, userAddr, currentExchange, matchesCurrentContext]);
 
   useEffect(() => {
     if (!isOpen || activeTab !== 'deposit') return;
@@ -664,7 +714,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const netReceiveAmount = useMemo(() => {
     const gross = new BigNumber(withdrawAmount || 0);
     const fee = new BigNumber(
-      currentExchange === 'hyperliquid' ? 1 : chainWithdrawDetails.fee || 0
+      currentExchange === 'hyperliquid'
+        ? HYPERLIQUID_WITHDRAW_FEE_USDC
+        : chainWithdrawDetails.fee || 0
     );
     if (gross.isNaN() || gross.isLessThanOrEqualTo(0)) return '0';
     const net = gross.minus(fee);
@@ -698,14 +750,30 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     if (isHyperliquid) {
       const raw =
         err?.shortMessage || err?.reason || err?.info?.error?.message || err?.message || '';
-      if (err?.code === 4001 || /user rejected|action_rejected|user denied/i.test(raw)) {
-        return 'Transaction signature was rejected in your wallet.';
+      const combined = `${raw} ${err?.message || ''}`;
+      if (
+        err?.code === 4001 ||
+        /user rejected|action_rejected|user denied|USER_REJECTED/i.test(combined)
+      ) {
+        return 'Transaction was cancelled in your wallet.';
       }
-      if (/insufficient funds/i.test(raw)) {
+      if (/max fee per gas less than block base fee|fee too low|underpriced/i.test(combined)) {
+        return 'Arbitrum gas fee fluctuated before confirmation. Please retry — gas is buffered automatically.';
+      }
+      if (/insufficient funds|insufficient eth/i.test(combined)) {
         return 'Insufficient ETH on Arbitrum for gas fees.';
       }
-      if (/exceeds balance/i.test(raw)) {
-        return 'Insufficient USDC balance in your wallet.';
+      if (/exceeds balance|insufficient usdc/i.test(combined)) {
+        return 'Insufficient USDC balance in your Arbitrum wallet.';
+      }
+      if (/signature_timeout|timed out/i.test(combined)) {
+        return 'Wallet confirmation timed out. Please try again.';
+      }
+      if (err?.code === -32002 || /already in progress/i.test(combined)) {
+        return 'A wallet request is already open. Check your wallet and try again.';
+      }
+      if (/processing response error|jsonrpc|"error":/i.test(raw)) {
+        return 'Network RPC error while broadcasting transaction. Please retry.';
       }
       return raw || fallback;
     }
@@ -779,6 +847,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       chainName: EVM_CHAINS[selectedChainId]?.name || 'EVM',
       message: 'Initiating deposit transaction in your wallet...',
       timestamp: Date.now(),
+      exchange: currentExchange,
+      network: currentNetwork,
     });
 
     try {
@@ -794,11 +864,19 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           await switchOrAddChain(provider, targetChainId);
         }
 
+        const baselineBalance =
+          parseFloat(availableBalance || balances['USDC']?.available || '0') || 0;
+
         const res = await depositToHyperliquid(
           provider,
           depositAmount,
           progress => {
-            if (progress.step === 'DEPOSITING') {
+            if (progress.step === 'APPROVING') {
+              updateActiveTx({
+                step: 'AWAITING_SIGNATURE',
+                message: progress.message || 'Confirm the deposit transaction in your wallet...',
+              });
+            } else if (progress.step === 'DEPOSITING' && progress.txHash) {
               updateActiveTx({
                 step: 'CONFIRMING',
                 txHash: progress.txHash,
@@ -809,17 +887,38 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           currentNetwork
         );
 
+        const explorerBase = EVM_CHAINS[res.chainId]?.explorer;
+        addDepositRecord({
+          txHash: res.txHash,
+          asset: res.asset,
+          amount: res.amount,
+          chainId: res.chainId,
+          chainName: EVM_CHAINS[res.chainId]?.name || 'Arbitrum',
+          explorerUrl: explorerBase ? `${explorerBase}/tx/${res.txHash}` : '',
+          status: 'INDEXING',
+          exchange: 'hyperliquid',
+          network: currentNetwork,
+          userAddr: userAddr || undefined,
+          baselineBalance,
+        });
+
+        if (userAddr) {
+          ensureHyperliquidDepositPolling();
+        }
+
         useHyperliquidAgentStore.getState().clearDepositRequired();
 
         useNotificationStore.getState().showToast({
-          type: 'DYDX',
-          title: 'Deposit Broadcasted',
-          message: `Deposited ${res.amount} USDC to Hyperliquid Bridge.`,
+          type: 'SYSTEM',
+          status: 'success',
+          title: 'Deposit Confirmed on Arbitrum',
+          message: `${res.amount} USDC sent to Hyperliquid Bridge. Crediting takes ~1–2 minutes.`,
         });
 
         updateActiveTx({
           step: 'SUCCESS',
-          message: `Transaction confirmed! It will be credited by Hyperliquid shortly.`,
+          message:
+            'Confirmed on Arbitrum. Hyperliquid typically credits deposits within 1–2 minutes.',
           txHash: res.txHash,
         });
       } else {
@@ -852,6 +951,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           chainName: EVM_CHAINS[res.chainId]?.name || 'EVM',
           explorerUrl: res.explorerUrl || `${EVM_CHAINS[res.chainId]?.explorer}/tx/${res.txHash}`,
           status: 'INDEXING',
+          exchange: 'aster',
+          network: currentNetwork,
+          userAddr: userAddr || undefined,
         });
 
         if (asterSigner && userAddr) {
@@ -963,6 +1065,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       destinationAddress,
       message: 'Please sign the withdrawal authorization in your wallet...',
       timestamp: Date.now(),
+      exchange: currentExchange,
+      network: currentNetwork,
     });
 
     try {
@@ -990,15 +1094,36 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           currentNetwork === 'testnet'
         );
 
-        updateActiveTx({
-          step: 'SUCCESS',
-          message: `${withdrawAmount} USDC withdrawal submitted to Hyperliquid bridge.`,
+        const withdrawalId = addWithdrawalRecord({
+          asset: selectedWithdrawAsset.name,
+          amount: withdrawAmount,
+          fee: String(HYPERLIQUID_WITHDRAW_FEE_USDC),
+          chainId: targetChainId,
+          chainName: targetChainName,
+          destination: destinationAddress,
+          status: 'PROCESSING',
+          exchange: 'hyperliquid',
+          network: currentNetwork,
+          userAddr: userAddr || undefined,
         });
 
+        updateActiveTx({
+          id: withdrawalId,
+          step: 'SUCCESS',
+          chainId: targetChainId,
+          chainName: targetChainName,
+          message: `${withdrawAmount} USDC withdrawal queued on Hyperliquid. You will receive ${formatDisplayAmount(netReceiveAmount)} USDC on ${targetChainName} after the ${HYPERLIQUID_WITHDRAW_FEE_USDC} USDC bridge fee.`,
+        });
+
+        if (userAddr) {
+          ensureHyperliquidWithdrawPolling();
+        }
+
         useNotificationStore.getState().showToast({
-          type: 'DYDX',
+          type: 'SYSTEM',
+          status: 'info',
           title: 'Withdrawal Submitted',
-          message: `${withdrawAmount} USDC withdrawal submitted to Hyperliquid.`,
+          message: `${withdrawAmount} USDC queued on Hyperliquid (${formatDisplayAmount(netReceiveAmount)} USDC net after ${HYPERLIQUID_WITHDRAW_FEE_USDC} USDC fee). Tracking settlement...`,
         });
       } else {
         // ASTER WITHDRAW FLOW
@@ -1050,10 +1175,14 @@ export const AccountModal: React.FC<AccountModalProps> = ({
         addWithdrawalRecord({
           asset: selectedWithdrawAsset.name,
           amount: withdrawAmount,
+          fee,
           chainId: selectedChainId,
           chainName: EVM_CHAINS[selectedChainId]?.name || 'EVM',
           destination: destinationAddress,
           status: 'PROCESSING',
+          exchange: 'aster',
+          network: currentNetwork,
+          userAddr: userAddr || undefined,
         });
 
         updateActiveTx({
@@ -1268,9 +1397,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
         {activeTab === 'deposit' && (
           <div className="space-y-3.5">
-            {pendingDeposits.length > 0 && (
+            {visiblePendingDeposits.length > 0 && (
               <div className="space-y-2">
-                {pendingDeposits.slice(0, 3).map(dep => {
+                {visiblePendingDeposits.slice(0, 3).map(dep => {
                   const isIndexing =
                     dep.status === 'INDEXING' || dep.status === 'CONFIRMING_ON_CHAIN';
                   const isConfirmed = dep.status === 'CONFIRMED';
@@ -1320,7 +1449,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
                       <p className="text-[10px] text-secondary leading-tight">
                         {isIndexing
-                          ? 'Mined on blockchain. Aster indexer is confirming block depth (~1–2m on ETH, ~20s on BSC/Arb). Balance updates automatically.'
+                          ? dep.statusNote ||
+                            `Mined on blockchain. ${exchangeLabel} indexer is confirming block depth (~1–2m). Balance updates automatically.`
                           : 'Deposit fully confirmed and credited to your trading balance.'}
                       </p>
 
@@ -1365,244 +1495,319 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             </div>
 
             {depositProgress ? (
-              <div className="space-y-6 pt-1">
-                <div>
-                  <h4 className="text-sm font-semibold text-primary">
-                    Deposit {selectedDepositAsset?.name || 'Asset'}
-                  </h4>
-                  <p className="text-xs text-secondary mt-0.5">
-                    {depositProgress.step === 'SUCCESS'
-                      ? 'Deposit confirmed on-chain and indexing.'
-                      : depositProgress.step === 'FAILED'
-                        ? 'Deposit transaction failed.'
-                        : 'Approve the deposit in your wallet to continue.'}
-                  </p>
-                </div>
-
-                <div className="space-y-0">
-                  <div className="flex items-start gap-3">
-                    <div className="flex flex-col items-center">
-                      <div
-                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
-                          depositProgress.step === 'CONFIRMING' ||
-                          depositProgress.step === 'SUCCESS'
-                            ? 'border-emerald-500 bg-emerald-500 text-white'
+              (() => {
+                const matchingPending = depositProgress.txHash
+                  ? pendingDeposits.find(
+                      d => d.txHash.toLowerCase() === depositProgress.txHash?.toLowerCase()
+                    )
+                  : undefined;
+                const isDepositCredited =
+                  depositProgress.step === 'SUCCESS' && matchingPending?.status === 'CONFIRMED';
+                const isDepositIndexing =
+                  depositProgress.step === 'SUCCESS' && matchingPending?.status === 'INDEXING';
+                const failedAfterBroadcast =
+                  depositProgress.step === 'FAILED' && Boolean(depositProgress.txHash);
+                const isCancelledMessage = /cancelled/i.test(depositProgress.message || '');
+                return (
+                  <div className="space-y-6 pt-1">
+                    <div>
+                      <h4 className="text-sm font-semibold text-primary">
+                        Deposit {selectedDepositAsset?.name || 'Asset'}
+                      </h4>
+                      <p className="text-xs text-secondary mt-0.5">
+                        {isDepositCredited
+                          ? 'Deposit credited and ready to trade.'
+                          : depositProgress.step === 'SUCCESS'
+                            ? `Confirmed on-chain. Crediting to ${exchangeLabel} (~1–2 min).`
                             : depositProgress.step === 'FAILED'
-                              ? 'border-danger bg-danger/10 text-danger'
-                              : 'border-brand'
-                        }`}
-                      >
-                        {depositProgress.step === 'CONFIRMING' ||
-                        depositProgress.step === 'SUCCESS' ? (
-                          <Check className="w-3 h-3 text-white stroke-[3]" />
-                        ) : depositProgress.step === 'FAILED' ? (
-                          <X className="w-3 h-3 text-danger" />
-                        ) : (
-                          <div className="w-2.5 h-2.5 border-2 border-brand border-t-transparent rounded-full animate-spin" />
-                        )}
-                      </div>
-                      <div
-                        className={`w-0.5 h-12 my-1 transition-colors ${
-                          depositProgress.step === 'CONFIRMING' ||
-                          depositProgress.step === 'SUCCESS'
-                            ? 'bg-emerald-500'
-                            : 'bg-tertiary'
-                        }`}
-                      />
-                    </div>
-
-                    <div className="flex-1 pb-4 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-sm font-medium ${
-                            depositProgress.step === 'CONFIRMING' ||
-                            depositProgress.step === 'SUCCESS'
-                              ? 'text-emerald-500 dark:text-emerald-400'
-                              : 'text-primary'
-                          }`}
-                        >
-                          Confirm in Wallet
-                        </span>
-                        {depositProgress.step === 'CONFIRMING' ||
-                        depositProgress.step === 'SUCCESS' ? (
-                          <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
-                            Signed
-                          </span>
-                        ) : depositProgress.step !== 'FAILED' ? (
-                          <span className="text-xs text-secondary">Awaiting signature...</span>
-                        ) : null}
-                      </div>
-                      <p className="text-xs text-secondary mt-0.5">
-                        Approve the deposit transaction in your wallet
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-start gap-3">
-                    <div className="flex flex-col items-center">
-                      <div
-                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
-                          depositProgress.step === 'SUCCESS'
-                            ? 'border-emerald-500 bg-emerald-500 text-white'
-                            : depositProgress.step === 'CONFIRMING'
-                              ? 'border-brand'
-                              : 'border-color'
-                        }`}
-                      >
-                        {depositProgress.step === 'SUCCESS' ? (
-                          <Check className="w-3 h-3 text-white stroke-[3]" />
-                        ) : depositProgress.step === 'CONFIRMING' ? (
-                          <div className="w-2.5 h-2.5 border-2 border-brand border-t-transparent rounded-full animate-spin" />
-                        ) : null}
-                      </div>
-                      <div
-                        className={`w-0.5 h-12 my-1 transition-colors ${
-                          depositProgress.step === 'SUCCESS' ? 'bg-emerald-500' : 'bg-tertiary'
-                        }`}
-                      />
-                    </div>
-
-                    <div className="flex-1 pb-4 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-sm font-medium ${
-                            depositProgress.step === 'SUCCESS'
-                              ? 'text-emerald-500 dark:text-emerald-400'
+                              ? isCancelledMessage
+                                ? 'Deposit cancelled before sending.'
+                                : 'Deposit transaction failed.'
                               : depositProgress.step === 'CONFIRMING'
-                                ? 'text-primary'
-                                : 'text-secondary'
-                          }`}
-                        >
-                          On-Chain Confirmation
-                        </span>
-                        {depositProgress.step === 'SUCCESS' ? (
-                          <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
-                            Confirmed
-                          </span>
-                        ) : depositProgress.step === 'CONFIRMING' ? (
-                          <span className="text-xs text-secondary">Broadcasting...</span>
-                        ) : null}
-                      </div>
-                      <p className="text-xs text-secondary mt-0.5">
-                        Waiting for block inclusion on{' '}
-                        {EVM_CHAINS[selectedChainId]?.name || 'network'}
+                                ? 'Waiting for on-chain confirmation...'
+                                : depositProgress.message ||
+                                  'Approve the deposit in your wallet to continue.'}
                       </p>
-                      {depositProgress.txHash && (
-                        <a
-                          href={`${EVM_CHAINS[selectedChainId]?.explorer}/tx/${depositProgress.txHash}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-[11px] text-brand hover:underline inline-flex items-center gap-1 mt-1 font-mono"
+                    </div>
+
+                    <div className="space-y-0">
+                      <div className="flex items-start gap-3">
+                        <div className="flex flex-col items-center">
+                          <div
+                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
+                              depositProgress.step === 'CONFIRMING' ||
+                              depositProgress.step === 'SUCCESS' ||
+                              failedAfterBroadcast
+                                ? 'border-emerald-500 bg-emerald-500 text-white'
+                                : depositProgress.step === 'FAILED'
+                                  ? isCancelledMessage
+                                    ? 'border-amber-500 bg-amber-500/10 text-amber-500'
+                                    : 'border-danger bg-danger/10 text-danger'
+                                  : 'border-brand'
+                            }`}
+                          >
+                            {depositProgress.step === 'CONFIRMING' ||
+                            depositProgress.step === 'SUCCESS' ||
+                            failedAfterBroadcast ? (
+                              <Check className="w-3 h-3 text-white stroke-[3]" />
+                            ) : depositProgress.step === 'FAILED' ? (
+                              <X
+                                className={`w-3 h-3 ${isCancelledMessage ? 'text-amber-500' : 'text-danger'}`}
+                              />
+                            ) : (
+                              <div className="w-2.5 h-2.5 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+                            )}
+                          </div>
+                          <div
+                            className={`w-0.5 h-12 my-1 transition-colors ${
+                              depositProgress.step === 'CONFIRMING' ||
+                              depositProgress.step === 'SUCCESS' ||
+                              failedAfterBroadcast
+                                ? 'bg-emerald-500'
+                                : 'bg-tertiary'
+                            }`}
+                          />
+                        </div>
+
+                        <div className="flex-1 pb-4 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-sm font-medium ${
+                                depositProgress.step === 'CONFIRMING' ||
+                                depositProgress.step === 'SUCCESS' ||
+                                failedAfterBroadcast
+                                  ? 'text-emerald-500 dark:text-emerald-400'
+                                  : 'text-primary'
+                              }`}
+                            >
+                              Confirm in Wallet
+                            </span>
+                            {depositProgress.step === 'CONFIRMING' ||
+                            depositProgress.step === 'SUCCESS' ||
+                            failedAfterBroadcast ? (
+                              <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
+                                Signed
+                              </span>
+                            ) : depositProgress.step !== 'FAILED' ? (
+                              <span className="text-xs text-secondary">Awaiting signature...</span>
+                            ) : (
+                              <span
+                                className={`text-xs font-semibold ${isCancelledMessage ? 'text-amber-500' : 'text-danger'}`}
+                              >
+                                {isCancelledMessage ? 'Cancelled' : 'Failed'}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-secondary mt-0.5">
+                            Approve the deposit transaction in your wallet
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-3">
+                        <div className="flex flex-col items-center">
+                          <div
+                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
+                              depositProgress.step === 'SUCCESS'
+                                ? 'border-emerald-500 bg-emerald-500 text-white'
+                                : failedAfterBroadcast
+                                  ? 'border-danger bg-danger/10 text-danger'
+                                  : depositProgress.step === 'CONFIRMING'
+                                    ? 'border-brand'
+                                    : 'border-color'
+                            }`}
+                          >
+                            {depositProgress.step === 'SUCCESS' ? (
+                              <Check className="w-3 h-3 text-white stroke-[3]" />
+                            ) : failedAfterBroadcast ? (
+                              <X className="w-3 h-3 text-danger" />
+                            ) : depositProgress.step === 'CONFIRMING' ? (
+                              <div className="w-2.5 h-2.5 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+                            ) : null}
+                          </div>
+                          <div
+                            className={`w-0.5 h-12 my-1 transition-colors ${
+                              depositProgress.step === 'SUCCESS' ? 'bg-emerald-500' : 'bg-tertiary'
+                            }`}
+                          />
+                        </div>
+
+                        <div className="flex-1 pb-4 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-sm font-medium ${
+                                depositProgress.step === 'SUCCESS'
+                                  ? 'text-emerald-500 dark:text-emerald-400'
+                                  : failedAfterBroadcast
+                                    ? 'text-danger'
+                                    : depositProgress.step === 'CONFIRMING'
+                                      ? 'text-primary'
+                                      : 'text-secondary'
+                              }`}
+                            >
+                              On-Chain Confirmation
+                            </span>
+                            {depositProgress.step === 'SUCCESS' ? (
+                              <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
+                                Confirmed
+                              </span>
+                            ) : failedAfterBroadcast ? (
+                              <span className="text-xs font-semibold text-danger">Failed</span>
+                            ) : depositProgress.step === 'CONFIRMING' ? (
+                              <span className="text-xs text-secondary">Confirming...</span>
+                            ) : null}
+                          </div>
+                          <p className="text-xs text-secondary mt-0.5">
+                            Waiting for block inclusion on{' '}
+                            {EVM_CHAINS[selectedChainId]?.name || 'network'}
+                          </p>
+                          {depositProgress.txHash && (
+                            <a
+                              href={`${EVM_CHAINS[selectedChainId]?.explorer}/tx/${depositProgress.txHash}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[11px] text-brand hover:underline inline-flex items-center gap-1 mt-1 font-mono"
+                            >
+                              Tx: {depositProgress.txHash.slice(0, 8)}...
+                              {depositProgress.txHash.slice(-6)} <ExternalLink size={10} />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-3">
+                        <div className="flex flex-col items-center">
+                          <div
+                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
+                              isDepositCredited
+                                ? 'border-emerald-500 bg-emerald-500 text-white'
+                                : isDepositIndexing
+                                  ? 'border-brand'
+                                  : depositProgress.step === 'SUCCESS'
+                                    ? 'border-emerald-500 bg-emerald-500 text-white'
+                                    : 'border-color'
+                            }`}
+                          >
+                            {isDepositCredited ||
+                            (depositProgress.step === 'SUCCESS' && !isDepositIndexing) ? (
+                              <Check className="w-3 h-3 text-white stroke-[3]" />
+                            ) : isDepositIndexing ? (
+                              <div className="w-2.5 h-2.5 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+                            ) : null}
+                          </div>
+                        </div>
+
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-sm font-medium ${
+                                isDepositCredited
+                                  ? 'text-emerald-500 dark:text-emerald-400'
+                                  : isDepositIndexing
+                                    ? 'text-primary'
+                                    : depositProgress.step === 'SUCCESS'
+                                      ? 'text-emerald-500 dark:text-emerald-400'
+                                      : 'text-secondary'
+                              }`}
+                            >
+                              Indexing & Crediting
+                            </span>
+                            {isDepositCredited ? (
+                              <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
+                                Credited
+                              </span>
+                            ) : isDepositIndexing ? (
+                              <span className="text-xs text-brand font-medium">Indexing...</span>
+                            ) : depositProgress.step === 'SUCCESS' ? (
+                              <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
+                                Credited
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="text-xs text-secondary mt-0.5 leading-relaxed">
+                            {isDepositCredited
+                              ? `Funds are now available in your ${exchangeLabel} account.`
+                              : isDepositIndexing
+                                ? `${exchangeLabel} is indexing your confirmed deposit (~1–2 min). You can close this window.`
+                                : `${exchangeLabel} indexer detects deposit and credits your trading account`}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {depositElapsedSec > 15 &&
+                      depositProgress.step !== 'SUCCESS' &&
+                      depositProgress.step !== 'FAILED' && (
+                        <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-[11px] text-amber-500 dark:text-amber-400 space-y-1 animate-in fade-in">
+                          <div className="flex items-center gap-1.5 font-semibold">
+                            <Info size={13} />
+                            <span>
+                              Confirming on {EVM_CHAINS[selectedChainId]?.name} ({depositElapsedSec}
+                              s)
+                            </span>
+                          </div>
+                          <p className="text-secondary text-[10px] leading-relaxed">
+                            Transaction has been submitted on-chain. {exchangeLabel} off-chain
+                            indexer confirms block depth before crediting collateral. Your funds are
+                            100% safe.
+                          </p>
+                        </div>
+                      )}
+
+                    {depositProgress.step === 'FAILED' && (
+                      <div
+                        className={`p-3 rounded-xl text-xs border ${
+                          isCancelledMessage
+                            ? 'bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400'
+                            : 'bg-danger/10 border-danger/30 text-danger'
+                        }`}
+                      >
+                        {depositProgress.message}
+                      </div>
+                    )}
+
+                    <div className="pt-2">
+                      {depositProgress.step === 'SUCCESS' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearActiveTx();
+                            onClose();
+                          }}
+                          className="w-full h-11 bg-brand hover:bg-brand-hover text-white font-semibold text-sm rounded-xl transition-colors cursor-pointer"
                         >
-                          Tx: {depositProgress.txHash.slice(0, 8)}...
-                          {depositProgress.txHash.slice(-6)} <ExternalLink size={10} />
-                        </a>
+                          {isDepositIndexing ? 'Close (Crediting in Background)' : 'Done'}
+                        </button>
+                      ) : depositProgress.step === 'FAILED' ? (
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => clearActiveTx()}
+                            className="flex-1 h-11 bg-tertiary hover:bg-hover text-primary text-xs font-semibold rounded-xl border border-color cursor-pointer transition-colors"
+                          >
+                            Back
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleDirectDeposit}
+                            className="flex-1 h-11 bg-brand hover:bg-brand-hover text-white text-xs font-semibold rounded-xl cursor-pointer transition-colors"
+                          >
+                            Retry
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={onClose}
+                          className="w-full py-1 text-xs text-secondary hover:text-primary transition-colors cursor-pointer"
+                        >
+                          Close (Deposit will continue in background)
+                        </button>
                       )}
                     </div>
                   </div>
-
-                  <div className="flex items-start gap-3">
-                    <div className="flex flex-col items-center">
-                      <div
-                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
-                          depositProgress.step === 'SUCCESS'
-                            ? 'border-emerald-500 bg-emerald-500 text-white'
-                            : 'border-color'
-                        }`}
-                      >
-                        {depositProgress.step === 'SUCCESS' ? (
-                          <Check className="w-3 h-3 text-white stroke-[3]" />
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-sm font-medium ${
-                            depositProgress.step === 'SUCCESS'
-                              ? 'text-emerald-500 dark:text-emerald-400'
-                              : 'text-secondary'
-                          }`}
-                        >
-                          Indexing & Crediting
-                        </span>
-                        {depositProgress.step === 'SUCCESS' && (
-                          <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
-                            Credited
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-secondary mt-0.5 leading-relaxed">
-                        {exchangeLabel} indexer detects deposit and credits your trading account
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {depositElapsedSec > 15 &&
-                  depositProgress.step !== 'SUCCESS' &&
-                  depositProgress.step !== 'FAILED' && (
-                    <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-[11px] text-amber-500 dark:text-amber-400 space-y-1 animate-in fade-in">
-                      <div className="flex items-center gap-1.5 font-semibold">
-                        <Info size={13} />
-                        <span>
-                          Confirming on {EVM_CHAINS[selectedChainId]?.name} ({depositElapsedSec}s)
-                        </span>
-                      </div>
-                      <p className="text-secondary text-[10px] leading-relaxed">
-                        Transaction has been submitted on-chain. {exchangeLabel} off-chain indexer
-                        confirms block depth before crediting collateral. Your funds are 100% safe.
-                      </p>
-                    </div>
-                  )}
-
-                {depositProgress.step === 'FAILED' && (
-                  <div className="p-3 bg-danger/10 border border-danger/30 rounded-xl text-xs text-danger">
-                    {depositProgress.message}
-                  </div>
-                )}
-
-                <div className="pt-2">
-                  {depositProgress.step === 'SUCCESS' ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearActiveTx();
-                        onClose();
-                      }}
-                      className="w-full h-11 bg-brand hover:bg-brand-hover text-white font-semibold text-sm rounded-xl transition-colors cursor-pointer"
-                    >
-                      Done
-                    </button>
-                  ) : depositProgress.step === 'FAILED' ? (
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => clearActiveTx()}
-                        className="flex-1 h-11 bg-tertiary hover:bg-hover text-primary text-xs font-semibold rounded-xl border border-color cursor-pointer transition-colors"
-                      >
-                        Back
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleDirectDeposit}
-                        className="flex-1 h-11 bg-brand hover:bg-brand-hover text-white text-xs font-semibold rounded-xl cursor-pointer transition-colors"
-                      >
-                        Retry
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      className="w-full py-1 text-xs text-secondary hover:text-primary transition-colors cursor-pointer"
-                    >
-                      Close (Deposit will continue in background)
-                    </button>
-                  )}
-                </div>
-              </div>
+                );
+              })()
             ) : showDepositConfirm ? (
               <div className="space-y-4">
                 <div className="text-center py-1">
@@ -1825,238 +2030,391 @@ export const AccountModal: React.FC<AccountModalProps> = ({
         )}
 
         {activeTab === 'withdraw' && (
-          <div>
-            {withdrawProgress ? (
-              <div className="space-y-6 pt-1">
-                <div>
-                  <h4 className="text-sm font-semibold text-primary">
-                    Withdraw {selectedWithdrawAsset?.name || 'Asset'}
-                  </h4>
-                  <p className="text-xs text-secondary mt-0.5">
-                    {withdrawProgress.step === 'SUCCESS'
-                      ? 'Withdrawal authorized and queued for settlement.'
-                      : withdrawProgress.step === 'FAILED'
-                        ? 'Withdrawal request rejected or failed.'
-                        : 'Sign the withdrawal authorization in your wallet to proceed.'}
-                  </p>
-                </div>
-
-                <div className="space-y-0">
-                  <div className="flex items-start gap-3">
-                    <div className="flex flex-col items-center">
-                      <div
-                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all ${
-                          withdrawProgress.step === 'CONFIRMING' ||
-                          withdrawProgress.step === 'SUCCESS'
-                            ? 'bg-emerald-500 border-emerald-500 text-white'
-                            : withdrawProgress.step === 'FAILED'
-                              ? 'border-danger text-danger'
-                              : 'border-brand'
-                        }`}
-                      >
-                        {withdrawProgress.step === 'CONFIRMING' ||
-                        withdrawProgress.step === 'SUCCESS' ? (
-                          <Check className="w-3 h-3 text-white stroke-[3]" />
-                        ) : withdrawProgress.step === 'FAILED' ? (
-                          <X className="w-3 h-3 text-danger" />
-                        ) : (
-                          <div className="w-2.5 h-2.5 border-2 border-brand border-t-transparent rounded-full animate-spin" />
-                        )}
-                      </div>
-                      <div
-                        className={`w-0.5 h-12 my-1 transition-colors ${
-                          withdrawProgress.step === 'CONFIRMING' ||
-                          withdrawProgress.step === 'SUCCESS'
-                            ? 'bg-emerald-500'
-                            : 'bg-tertiary'
-                        }`}
-                      />
-                    </div>
-                    <div className="flex-1 pb-4 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-sm font-medium ${
-                            withdrawProgress.step === 'CONFIRMING' ||
-                            withdrawProgress.step === 'SUCCESS'
-                              ? 'text-emerald-500 dark:text-emerald-400'
-                              : 'text-primary'
-                          }`}
-                        >
-                          Wallet Authorization
-                        </span>
-                        {withdrawProgress.step === 'CONFIRMING' ||
-                        withdrawProgress.step === 'SUCCESS' ? (
-                          <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
-                            Signed
-                          </span>
-                        ) : withdrawProgress.step !== 'FAILED' ? (
-                          <span className="text-xs text-secondary">Awaiting signature...</span>
-                        ) : null}
-                      </div>
-                      <p className="text-xs text-secondary mt-0.5">
-                        EIP-712 cryptographic signature to authorize withdrawal
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-start gap-3">
-                    <div className="flex flex-col items-center">
-                      <div
-                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all ${
-                          withdrawProgress.step === 'SUCCESS'
-                            ? 'bg-emerald-500 border-emerald-500 text-white'
-                            : withdrawProgress.step === 'CONFIRMING'
-                              ? 'border-brand'
-                              : 'border-color'
-                        }`}
-                      >
-                        {withdrawProgress.step === 'SUCCESS' ? (
-                          <Check className="w-3 h-3 text-white stroke-[3]" />
-                        ) : withdrawProgress.step === 'CONFIRMING' ? (
-                          <div className="w-2.5 h-2.5 border-2 border-brand border-t-transparent rounded-full animate-spin" />
-                        ) : null}
-                      </div>
-                      <div
-                        className={`w-0.5 h-12 my-1 transition-colors ${
-                          withdrawProgress.step === 'SUCCESS' ? 'bg-emerald-500' : 'bg-tertiary'
-                        }`}
-                      />
-                    </div>
-                    <div className="flex-1 pb-4 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-sm font-medium ${
-                            withdrawProgress.step === 'SUCCESS'
-                              ? 'text-emerald-500 dark:text-emerald-400'
-                              : 'text-primary'
-                          }`}
-                        >
-                          Aster Risk Verification
-                        </span>
-                        {withdrawProgress.step === 'SUCCESS' ? (
-                          <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
-                            Approved
-                          </span>
-                        ) : withdrawProgress.step === 'CONFIRMING' ? (
-                          <span className="text-xs text-secondary">Validating margin...</span>
-                        ) : null}
-                      </div>
-                      <p className="text-xs text-secondary mt-0.5">
-                        Verifying margin health ratio and remaining 24-hour limits
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-start gap-3">
-                    <div className="flex flex-col items-center">
-                      <div
-                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all ${
-                          withdrawProgress.step === 'SUCCESS'
-                            ? 'bg-emerald-500 border-emerald-500 text-white'
-                            : 'border-color'
-                        }`}
-                      >
-                        {withdrawProgress.step === 'SUCCESS' ? (
-                          <Check className="w-3 h-3 text-white stroke-[3]" />
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-sm font-medium ${
-                            withdrawProgress.step === 'SUCCESS'
-                              ? 'text-emerald-500 dark:text-emerald-400'
-                              : 'text-secondary'
-                          }`}
-                        >
-                          On-Chain Settlement
-                        </span>
-                        {withdrawProgress.step === 'SUCCESS' && (
-                          <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
-                            Dispatched
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-secondary mt-0.5 leading-relaxed">
-                        Funds dispatched to destination address (settles in 1–3 min)
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {withdrawProgress.step === 'SUCCESS' && (
-                  <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs text-emerald-600 dark:text-emerald-400 space-y-1">
-                    <div className="flex items-center gap-1.5 font-semibold">
-                      <CheckCircle2 size={14} />
-                      <span>Withdrawal Accepted</span>
-                    </div>
-                    <p className="text-secondary text-[11px] leading-relaxed">
-                      Your withdrawal request has been accepted by Aster DEX. Settlement engines are
-                      dispatching the tokens to {destinationAddress.slice(0, 6)}...
-                      {destinationAddress.slice(-4)} on {EVM_CHAINS[selectedChainId]?.name}.
-                    </p>
-                  </div>
-                )}
-
-                {withdrawProgress.step === 'FAILED' && (
-                  <div className="p-3 bg-danger/10 border border-danger/30 rounded-xl text-xs text-danger">
-                    {withdrawProgress.message}
-                  </div>
-                )}
-
-                <div className="pt-2">
-                  {withdrawProgress.step === 'SUCCESS' ? (
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          clearActiveTx();
-                          setActiveTab('history');
-                        }}
-                        className="flex-1 h-11 bg-tertiary hover:bg-hover text-primary text-xs font-semibold rounded-xl border border-color cursor-pointer transition-colors"
-                      >
-                        View in History
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          clearActiveTx();
-                          onClose();
-                        }}
-                        className="flex-1 h-11 bg-brand hover:bg-brand-hover text-white text-xs font-semibold rounded-xl cursor-pointer transition-colors"
-                      >
-                        Done
-                      </button>
-                    </div>
-                  ) : withdrawProgress.step === 'FAILED' ? (
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => clearActiveTx()}
-                        className="flex-1 h-11 bg-tertiary hover:bg-hover text-primary text-xs font-semibold rounded-xl border border-color cursor-pointer"
-                      >
-                        Back
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleExecuteWithdraw}
-                        className="flex-1 h-11 bg-brand hover:bg-brand-hover text-white text-xs font-semibold rounded-xl cursor-pointer"
-                      >
-                        Retry
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      className="w-full py-1 text-xs text-secondary hover:text-primary transition-colors cursor-pointer text-center"
+          <div className="space-y-4">
+            {visiblePendingWithdrawals.length > 0 && !withdrawProgress && (
+              <div className="space-y-2">
+                {visiblePendingWithdrawals.slice(0, 3).map(w => {
+                  const isSettling = w.status === 'PROCESSING';
+                  const isSettled = w.status === 'CONFIRMED';
+                  const explorerBase = EVM_CHAINS[w.chainId]?.explorer;
+                  const feeVal = w.fee
+                    ? Number(w.fee)
+                    : isHyperliquid
+                      ? HYPERLIQUID_WITHDRAW_FEE_USDC
+                      : 0;
+                  const netEst =
+                    feeVal > 0 && Number(w.amount) > feeVal
+                      ? `${formatDisplayAmount(String(Number(w.amount) - feeVal))} ${w.asset} net`
+                      : null;
+                  return (
+                    <div
+                      key={w.id}
+                      className="p-2.5 bg-tertiary/90 border border-color rounded-xl space-y-1.5 text-[11px]"
                     >
-                      Close (Withdrawal will continue in background)
-                    </button>
-                  )}
-                </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {isSettling ? (
+                            <Loader2 size={13} className="animate-spin text-brand shrink-0" />
+                          ) : isSettled ? (
+                            <CheckCircle2
+                              size={13}
+                              className="text-emerald-500 dark:text-emerald-400 shrink-0"
+                            />
+                          ) : (
+                            <AlertCircle size={13} className="text-danger shrink-0" />
+                          )}
+                          <span className="text-primary font-medium truncate">
+                            {w.amount} {w.asset} → {w.chainName}
+                            {netEst ? ` (${netEst})` : ''}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-[9px] px-1.5 py-0.5 rounded font-semibold uppercase tracking-wider ${
+                              isSettled
+                                ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
+                                : isSettling
+                                  ? 'bg-brand/20 text-brand'
+                                  : 'bg-danger/20 text-danger'
+                            }`}
+                          >
+                            {isSettled ? 'Settled' : isSettling ? 'Settling' : 'Failed'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => removeWithdrawalRecord(w.id)}
+                            className="text-secondary hover:text-primary transition-colors p-0.5 cursor-pointer"
+                            title="Dismiss"
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-secondary leading-tight">
+                        {isSettling
+                          ? w.statusNote ||
+                            `${exchangeLabel} is dispatching funds to ${w.destination.slice(0, 6)}...${w.destination.slice(-4)} (usually 1–4 min).`
+                          : isSettled
+                            ? `Delivered to ${w.destination.slice(0, 6)}...${w.destination.slice(-4)} on ${w.chainName}.`
+                            : w.error || 'Withdrawal failed.'}
+                      </p>
+                      {w.txHash && explorerBase && (
+                        <div className="flex items-center justify-between pt-1 border-t border-color text-[10px]">
+                          <span className="font-mono text-secondary">
+                            Tx: {w.txHash.slice(0, 8)}...{w.txHash.slice(-6)}
+                          </span>
+                          <a
+                            href={`${explorerBase}/tx/${w.txHash}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-brand hover:underline flex items-center gap-1 font-medium cursor-pointer"
+                          >
+                            View on Explorer <ExternalLink size={10} />
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
+            )}
+
+            {withdrawProgress ? (
+              (() => {
+                const matchingWithdraw = activeTx?.id
+                  ? pendingWithdrawals.find(w => w.id === activeTx.id)
+                  : undefined;
+                const isWithdrawSettled =
+                  withdrawProgress.step === 'SUCCESS' && matchingWithdraw?.status === 'CONFIRMED';
+                const isWithdrawSettling =
+                  withdrawProgress.step === 'SUCCESS' && matchingWithdraw?.status === 'PROCESSING';
+                const settledTxHash = withdrawProgress.txHash || matchingWithdraw?.txHash;
+                const settledExplorer = EVM_CHAINS[selectedChainId]?.explorer;
+                return (
+                  <div className="space-y-6 pt-1">
+                    <div>
+                      <h4 className="text-sm font-semibold text-primary">
+                        Withdraw {selectedWithdrawAsset?.name || 'Asset'}
+                      </h4>
+                      <p className="text-xs text-secondary mt-0.5">
+                        {isWithdrawSettled
+                          ? 'Withdrawal settled on-chain.'
+                          : isWithdrawSettling
+                            ? `Queued on ${exchangeLabel}. Tracking on-chain settlement...`
+                            : withdrawProgress.step === 'SUCCESS'
+                              ? 'Withdrawal authorized and queued for settlement.'
+                              : withdrawProgress.step === 'FAILED'
+                                ? 'Withdrawal request rejected or failed.'
+                                : 'Sign the withdrawal authorization in your wallet to proceed.'}
+                      </p>
+                    </div>
+
+                    <div className="space-y-0">
+                      <div className="flex items-start gap-3">
+                        <div className="flex flex-col items-center">
+                          <div
+                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all ${
+                              withdrawProgress.step === 'CONFIRMING' ||
+                              withdrawProgress.step === 'SUCCESS'
+                                ? 'bg-emerald-500 border-emerald-500 text-white'
+                                : withdrawProgress.step === 'FAILED'
+                                  ? 'border-danger text-danger'
+                                  : 'border-brand'
+                            }`}
+                          >
+                            {withdrawProgress.step === 'CONFIRMING' ||
+                            withdrawProgress.step === 'SUCCESS' ? (
+                              <Check className="w-3 h-3 text-white stroke-[3]" />
+                            ) : withdrawProgress.step === 'FAILED' ? (
+                              <X className="w-3 h-3 text-danger" />
+                            ) : (
+                              <div className="w-2.5 h-2.5 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+                            )}
+                          </div>
+                          <div
+                            className={`w-0.5 h-12 my-1 transition-colors ${
+                              withdrawProgress.step === 'CONFIRMING' ||
+                              withdrawProgress.step === 'SUCCESS'
+                                ? 'bg-emerald-500'
+                                : 'bg-tertiary'
+                            }`}
+                          />
+                        </div>
+                        <div className="flex-1 pb-4 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-sm font-medium ${
+                                withdrawProgress.step === 'CONFIRMING' ||
+                                withdrawProgress.step === 'SUCCESS'
+                                  ? 'text-emerald-500 dark:text-emerald-400'
+                                  : 'text-primary'
+                              }`}
+                            >
+                              Wallet Authorization
+                            </span>
+                            {withdrawProgress.step === 'CONFIRMING' ||
+                            withdrawProgress.step === 'SUCCESS' ? (
+                              <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
+                                Signed
+                              </span>
+                            ) : withdrawProgress.step !== 'FAILED' ? (
+                              <span className="text-xs text-secondary">Awaiting signature...</span>
+                            ) : null}
+                          </div>
+                          <p className="text-xs text-secondary mt-0.5">
+                            EIP-712 cryptographic signature to authorize withdrawal
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-3">
+                        <div className="flex flex-col items-center">
+                          <div
+                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all ${
+                              withdrawProgress.step === 'SUCCESS'
+                                ? 'bg-emerald-500 border-emerald-500 text-white'
+                                : withdrawProgress.step === 'CONFIRMING'
+                                  ? 'border-brand'
+                                  : 'border-color'
+                            }`}
+                          >
+                            {withdrawProgress.step === 'SUCCESS' ? (
+                              <Check className="w-3 h-3 text-white stroke-[3]" />
+                            ) : withdrawProgress.step === 'CONFIRMING' ? (
+                              <div className="w-2.5 h-2.5 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+                            ) : null}
+                          </div>
+                          <div
+                            className={`w-0.5 h-12 my-1 transition-colors ${
+                              withdrawProgress.step === 'SUCCESS' ? 'bg-emerald-500' : 'bg-tertiary'
+                            }`}
+                          />
+                        </div>
+                        <div className="flex-1 pb-4 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-sm font-medium ${
+                                withdrawProgress.step === 'SUCCESS'
+                                  ? 'text-emerald-500 dark:text-emerald-400'
+                                  : 'text-primary'
+                              }`}
+                            >
+                              {exchangeLabel} Risk Verification
+                            </span>
+                            {withdrawProgress.step === 'SUCCESS' ? (
+                              <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
+                                Approved
+                              </span>
+                            ) : withdrawProgress.step === 'CONFIRMING' ? (
+                              <span className="text-xs text-secondary">Validating margin...</span>
+                            ) : null}
+                          </div>
+                          <p className="text-xs text-secondary mt-0.5">
+                            Verifying margin health ratio and remaining 24-hour limits
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-3">
+                        <div className="flex flex-col items-center">
+                          <div
+                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all ${
+                              isWithdrawSettled
+                                ? 'bg-emerald-500 border-emerald-500 text-white'
+                                : isWithdrawSettling
+                                  ? 'border-brand'
+                                  : withdrawProgress.step === 'SUCCESS'
+                                    ? 'bg-emerald-500 border-emerald-500 text-white'
+                                    : 'border-color'
+                            }`}
+                          >
+                            {isWithdrawSettled ||
+                            (withdrawProgress.step === 'SUCCESS' && !isWithdrawSettling) ? (
+                              <Check className="w-3 h-3 text-white stroke-[3]" />
+                            ) : isWithdrawSettling ? (
+                              <div className="w-2.5 h-2.5 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-sm font-medium ${
+                                isWithdrawSettled
+                                  ? 'text-emerald-500 dark:text-emerald-400'
+                                  : isWithdrawSettling
+                                    ? 'text-primary'
+                                    : withdrawProgress.step === 'SUCCESS'
+                                      ? 'text-emerald-500 dark:text-emerald-400'
+                                      : 'text-secondary'
+                              }`}
+                            >
+                              On-Chain Settlement
+                            </span>
+                            {isWithdrawSettled ? (
+                              <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
+                                Settled
+                              </span>
+                            ) : isWithdrawSettling ? (
+                              <span className="text-xs text-brand font-medium">Settling...</span>
+                            ) : withdrawProgress.step === 'SUCCESS' ? (
+                              <span className="text-xs font-semibold text-emerald-500 dark:text-emerald-400">
+                                Dispatched
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="text-xs text-secondary mt-0.5 leading-relaxed">
+                            {isWithdrawSettled
+                              ? `Delivered to your wallet on ${EVM_CHAINS[selectedChainId]?.name}.`
+                              : isWithdrawSettling
+                                ? `Usually takes 1–4 minutes. You can close this window — we'll notify you once it lands.`
+                                : 'Funds dispatched to destination address (settles in 1–3 min)'}
+                          </p>
+                          {settledTxHash && settledExplorer && (
+                            <a
+                              href={`${settledExplorer}/tx/${settledTxHash}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[11px] text-brand hover:underline inline-flex items-center gap-1 mt-1 font-mono"
+                            >
+                              Tx: {settledTxHash.slice(0, 8)}...{settledTxHash.slice(-6)}{' '}
+                              <ExternalLink size={10} />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {withdrawProgress.step === 'SUCCESS' && (
+                      <div
+                        className={`p-3 rounded-xl text-xs space-y-1 border ${
+                          isWithdrawSettling
+                            ? 'bg-brand/10 border-brand/30 text-brand'
+                            : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-semibold">
+                          {isWithdrawSettling ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <CheckCircle2 size={14} />
+                          )}
+                          <span>
+                            {isWithdrawSettled
+                              ? 'Withdrawal Completed'
+                              : isWithdrawSettling
+                                ? 'Withdrawal Queued — Tracking Live'
+                                : 'Withdrawal Accepted'}
+                          </span>
+                        </div>
+                        <p className="text-secondary text-[11px] leading-relaxed">
+                          {isWithdrawSettled
+                            ? `Your withdrawal from ${exchangeLabel} has been settled to ${destinationAddress.slice(0, 6)}...${destinationAddress.slice(-4)} on ${EVM_CHAINS[selectedChainId]?.name}.`
+                            : `${withdrawProgress.message || `Your withdrawal request has been accepted by ${exchangeLabel}. Settlement engines are dispatching the tokens to ${destinationAddress.slice(0, 6)}...${destinationAddress.slice(-4)} on ${EVM_CHAINS[selectedChainId]?.name}.`}`}
+                        </p>
+                      </div>
+                    )}
+
+                    {withdrawProgress.step === 'FAILED' && (
+                      <div className="p-3 bg-danger/10 border border-danger/30 rounded-xl text-xs text-danger">
+                        {withdrawProgress.message}
+                      </div>
+                    )}
+
+                    <div className="pt-2">
+                      {withdrawProgress.step === 'SUCCESS' ? (
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clearActiveTx();
+                              setActiveTab('history');
+                            }}
+                            className="flex-1 h-11 bg-tertiary hover:bg-hover text-primary text-xs font-semibold rounded-xl border border-color cursor-pointer transition-colors"
+                          >
+                            View in History
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clearActiveTx();
+                              onClose();
+                            }}
+                            className="flex-1 h-11 bg-brand hover:bg-brand-hover text-white text-xs font-semibold rounded-xl cursor-pointer transition-colors"
+                          >
+                            {isWithdrawSettling ? 'Close (Track in Background)' : 'Done'}
+                          </button>
+                        </div>
+                      ) : withdrawProgress.step === 'FAILED' ? (
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => clearActiveTx()}
+                            className="flex-1 h-11 bg-tertiary hover:bg-hover text-primary text-xs font-semibold rounded-xl border border-color cursor-pointer"
+                          >
+                            Back
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleExecuteWithdraw}
+                            className="flex-1 h-11 bg-brand hover:bg-brand-hover text-white text-xs font-semibold rounded-xl cursor-pointer"
+                          >
+                            Retry
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={onClose}
+                          className="w-full py-1 text-xs text-secondary hover:text-primary transition-colors cursor-pointer text-center"
+                        >
+                          Close (Withdrawal will continue in background)
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()
             ) : showWithdrawConfirm ? (
               <div className="space-y-4">
                 <div className="text-center py-1">
@@ -2082,7 +2440,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     [
                       'Fee',
                       currentExchange === 'hyperliquid'
-                        ? '1 USDC'
+                        ? `${HYPERLIQUID_WITHDRAW_FEE_USDC} USDC`
                         : `${chainWithdrawDetails.fee} ${selectedWithdrawAsset?.name}`,
                     ],
                   ].map(([label, val]) => (
@@ -2210,7 +2568,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     <Info size={14} className="shrink-0 text-muted mt-0.5" />
                     <span>
                       Withdrawals are bridged directly from Hyperliquid L1 to your Arbitrum address
-                      in USDC. Standard bridge fee is 1 USDC.
+                      in USDC. Standard bridge fee is {HYPERLIQUID_WITHDRAW_FEE_USDC} USDC.
                     </span>
                   </div>
                 ) : (
@@ -2238,7 +2596,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     </span>
                     <span className="text-primary font-mono font-medium">
                       {currentExchange === 'hyperliquid'
-                        ? '1 USDC'
+                        ? `${HYPERLIQUID_WITHDRAW_FEE_USDC} USDC`
                         : isLoadingWithdrawInfo
                           ? '...'
                           : `${chainWithdrawDetails.fee} ${selectedWithdrawAsset?.name || ''}`}
@@ -2300,7 +2658,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                         new BigNumber(withdrawAmount).isGreaterThan(maxWithdrawable) ||
                         new BigNumber(maxWithdrawable).isLessThanOrEqualTo(0) ||
                         (currentExchange === 'hyperliquid' &&
-                          new BigNumber(withdrawAmount).isLessThanOrEqualTo(1))
+                          new BigNumber(withdrawAmount).isLessThanOrEqualTo(
+                            HYPERLIQUID_WITHDRAW_FEE_USDC
+                          ))
                       }
                       className="w-full h-11 bg-brand hover:bg-brand-hover text-white font-semibold text-[13px] rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm flex items-center justify-center"
                     >
@@ -2310,8 +2670,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                           ? 'Amount Exceeds Available Balance'
                           : currentExchange === 'hyperliquid' &&
                               isPositiveNumber(withdrawAmount) &&
-                              new BigNumber(withdrawAmount).isLessThanOrEqualTo(1)
-                            ? 'Minimum withdrawal is > 1 USDC'
+                              new BigNumber(withdrawAmount).isLessThanOrEqualTo(
+                                HYPERLIQUID_WITHDRAW_FEE_USDC
+                              )
+                            ? `Minimum withdrawal is > ${HYPERLIQUID_WITHDRAW_FEE_USDC} USDC`
                             : `Withdraw ${selectedWithdrawAsset?.name || 'USDC'}`}
                     </button>
                   )

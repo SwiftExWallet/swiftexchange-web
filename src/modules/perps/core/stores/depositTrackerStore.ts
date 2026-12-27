@@ -1,12 +1,17 @@
+import { HttpTransport } from '@nktkas/hyperliquid';
+import { clearinghouseState, userNonFundingLedgerUpdates } from '@nktkas/hyperliquid/api/info';
 import type { Signer } from 'ethers';
 import { create } from 'zustand';
 
 import { useNotificationStore } from '../../../../store/notificationStore';
 import { getAccountInfo, getDepositWithdrawHistory } from '../../adapters/aster/api/account';
 import type { IAsterSigner } from '../../adapters/aster/types/signer';
+import { HYPERLIQUID_WITHDRAW_FEE_USDC } from '../../adapters/hyperliquid/api/withdraw';
 import { useAccountStore } from './accountStore';
 
 export type DepositTrackStatus = 'CONFIRMING_ON_CHAIN' | 'INDEXING' | 'CONFIRMED' | 'FAILED';
+export type TrackerExchange = 'aster' | 'hyperliquid';
+export type TrackerNetwork = 'mainnet' | 'testnet';
 
 export interface PendingDepositRecord {
   id: string;
@@ -19,6 +24,11 @@ export interface PendingDepositRecord {
   timestamp: number;
   status: DepositTrackStatus;
   error?: string;
+  statusNote?: string;
+  exchange?: TrackerExchange;
+  network?: TrackerNetwork;
+  userAddr?: string;
+  baselineBalance?: number;
 }
 
 export interface PendingWithdrawRecord {
@@ -26,12 +36,17 @@ export interface PendingWithdrawRecord {
   txHash?: string;
   asset: string;
   amount: string;
+  fee?: string;
   chainId: number;
   chainName: string;
   destination: string;
   timestamp: number;
   status: 'PROCESSING' | 'CONFIRMED' | 'FAILED';
   error?: string;
+  statusNote?: string;
+  exchange?: TrackerExchange;
+  network?: TrackerNetwork;
+  userAddr?: string;
 }
 
 export type AccountTxType = 'DEPOSIT' | 'WITHDRAW';
@@ -49,6 +64,8 @@ export interface ActiveAccountTransaction {
   destinationAddress?: string;
   message?: string;
   timestamp: number;
+  exchange?: TrackerExchange;
+  network?: TrackerNetwork;
 }
 
 interface DepositTrackerState {
@@ -62,11 +79,14 @@ interface DepositTrackerState {
 
   addDeposit: (deposit: Omit<PendingDepositRecord, 'id' | 'timestamp'>) => void;
   updateStatus: (txHash: string, status: DepositTrackStatus, error?: string) => void;
+  updateDepositNote: (txHash: string, statusNote: string) => void;
   removeDeposit: (txHash: string) => void;
   clearCompleted: () => void;
   hasActiveDeposits: () => boolean;
 
-  addWithdrawal: (withdraw: Omit<PendingWithdrawRecord, 'id' | 'timestamp'>) => void;
+  addWithdrawal: (withdraw: Omit<PendingWithdrawRecord, 'id' | 'timestamp'>) => string;
+  updateWithdrawalTxHash: (id: string, txHash: string, fee?: string) => void;
+  updateWithdrawalNote: (id: string, statusNote: string) => void;
   updateWithdrawalStatus: (
     idOrTx: string,
     status: 'PROCESSING' | 'CONFIRMED' | 'FAILED',
@@ -121,7 +141,12 @@ export const useDepositTrackerStore = create<DepositTrackerState>()((set, get) =
     set(state => ({
       pendingDeposits: state.pendingDeposits.map(d =>
         d.txHash.toLowerCase() === txHash.toLowerCase()
-          ? { ...d, status, ...(error ? { error } : {}) }
+          ? {
+              ...d,
+              status,
+              statusNote: status === 'CONFIRMED' ? undefined : d.statusNote,
+              ...(error ? { error } : {}),
+            }
           : d
       ),
       activeTransaction:
@@ -142,6 +167,14 @@ export const useDepositTrackerStore = create<DepositTrackerState>()((set, get) =
                   : state.activeTransaction.message),
             }
           : state.activeTransaction,
+    }));
+  },
+
+  updateDepositNote: (txHash, statusNote) => {
+    set(state => ({
+      pendingDeposits: state.pendingDeposits.map(d =>
+        d.txHash.toLowerCase() === txHash.toLowerCase() ? { ...d, statusNote } : d
+      ),
     }));
   },
 
@@ -184,13 +217,41 @@ export const useDepositTrackerStore = create<DepositTrackerState>()((set, get) =
         : state.pendingWithdrawals;
       return { pendingWithdrawals: [newRecord, ...filtered] };
     });
+    return id;
+  },
+
+  updateWithdrawalTxHash: (id, txHash, fee) => {
+    set(state => ({
+      pendingWithdrawals: state.pendingWithdrawals.map(w =>
+        w.id === id ? { ...w, txHash, ...(fee !== undefined ? { fee } : {}) } : w
+      ),
+      activeTransaction:
+        state.activeTransaction &&
+        state.activeTransaction.type === 'WITHDRAW' &&
+        state.activeTransaction.id === id
+          ? { ...state.activeTransaction, txHash }
+          : state.activeTransaction,
+    }));
+  },
+
+  updateWithdrawalNote: (id, statusNote) => {
+    set(state => ({
+      pendingWithdrawals: state.pendingWithdrawals.map(w =>
+        w.id === id ? { ...w, statusNote } : w
+      ),
+    }));
   },
 
   updateWithdrawalStatus: (idOrTx, status, error) => {
     set(state => ({
       pendingWithdrawals: state.pendingWithdrawals.map(w =>
         w.id === idOrTx || (w.txHash && w.txHash.toLowerCase() === idOrTx.toLowerCase())
-          ? { ...w, status, ...(error ? { error } : {}) }
+          ? {
+              ...w,
+              status,
+              statusNote: status === 'CONFIRMED' ? undefined : w.statusNote,
+              ...(error ? { error } : {}),
+            }
           : w
       ),
       activeTransaction:
@@ -432,4 +493,235 @@ export function stopDepositPolling() {
     clearInterval(pollingInterval);
     pollingInterval = null;
   }
+}
+
+let hlPollingInterval: NodeJS.Timeout | null = null;
+let hlWithdrawPollingInterval: NodeJS.Timeout | null = null;
+const HL_DEPOSIT_POLL_TIMEOUT_MS = 300_000;
+const HL_WITHDRAW_POLL_TIMEOUT_MS = 600_000;
+
+export function stopHyperliquidDepositPolling() {
+  if (hlPollingInterval) {
+    clearInterval(hlPollingInterval);
+    hlPollingInterval = null;
+  }
+}
+
+export function stopHyperliquidWithdrawPolling() {
+  if (hlWithdrawPollingInterval) {
+    clearInterval(hlWithdrawPollingInterval);
+    hlWithdrawPollingInterval = null;
+  }
+}
+
+export function ensureHyperliquidDepositPolling() {
+  if (hlPollingInterval) return;
+
+  const checkAllDeposits = async () => {
+    try {
+      const store = useDepositTrackerStore.getState();
+      const activeDeposits = store.pendingDeposits.filter(
+        d =>
+          d.exchange === 'hyperliquid' &&
+          (d.status === 'INDEXING' || d.status === 'CONFIRMING_ON_CHAIN') &&
+          Boolean(d.userAddr)
+      );
+
+      if (activeDeposits.length === 0) {
+        stopHyperliquidDepositPolling();
+        return;
+      }
+
+      const now = Date.now();
+      let hasUnexpired = false;
+
+      for (const dep of activeDeposits) {
+        const isTestnet = dep.network === 'testnet';
+        const transport = new HttpTransport({ isTestnet });
+        const userAddr = dep.userAddr!;
+
+        const [ledger, state] = await Promise.all([
+          userNonFundingLedgerUpdates(
+            { transport },
+            { user: userAddr as `0x${string}`, startTime: dep.timestamp - 60_000 }
+          ).catch(() => []),
+          clearinghouseState({ transport }, { user: userAddr as `0x${string}` }).catch(() => null),
+        ]);
+
+        const foundInLedger =
+          Array.isArray(ledger) &&
+          ledger.some(
+            (entry: any) =>
+              entry?.delta?.type === 'deposit' &&
+              entry?.hash?.toLowerCase() === dep.txHash.toLowerCase()
+          );
+
+        const currentAccountValue = Number(state?.marginSummary?.accountValue ?? '0');
+        const currentWithdrawable = Number(state?.withdrawable ?? '0');
+        const baselineBalance = dep.baselineBalance ?? 0;
+        const balanceIncreased =
+          Number.isFinite(currentAccountValue) &&
+          currentAccountValue > baselineBalance + Math.max(0.01, Number(dep.amount) * 0.5);
+
+        if (foundInLedger || (activeDeposits.length === 1 && balanceIncreased)) {
+          store.updateStatus(dep.txHash, 'CONFIRMED');
+          if (state && (currentAccountValue > 0 || currentWithdrawable > 0)) {
+            const total = state.marginSummary?.accountValue || String(currentAccountValue);
+            const available = state.withdrawable || String(currentWithdrawable);
+            const locked = state.marginSummary?.totalMarginUsed || '0';
+            useAccountStore.getState().setBalances(
+              [
+                {
+                  asset: 'USDC',
+                  total,
+                  available,
+                  locked,
+                  marginBalance: total,
+                  unrealizedPnl: '0',
+                  usdValue: total,
+                },
+              ],
+              {
+                totalWalletBalance: total,
+                totalMarginBalance: total,
+                availableBalance: available,
+                totalUnrealizedProfit: '0',
+              }
+            );
+          }
+          useNotificationStore.getState().showToast({
+            type: 'SYSTEM',
+            status: 'success',
+            title: 'Deposit Credited',
+            message: `${dep.amount} ${dep.asset} is now available on Hyperliquid.`,
+          });
+          continue;
+        }
+
+        if (now - dep.timestamp > HL_DEPOSIT_POLL_TIMEOUT_MS) {
+          store.updateDepositNote(
+            dep.txHash,
+            'Taking longer than usual. Check your Explorer link or History tab.'
+          );
+        } else {
+          hasUnexpired = true;
+        }
+      }
+
+      if (!hasUnexpired) {
+        stopHyperliquidDepositPolling();
+      }
+    } catch {
+      void 0;
+    }
+  };
+
+  checkAllDeposits();
+  hlPollingInterval = setInterval(checkAllDeposits, 8000);
+}
+
+export function ensureHyperliquidWithdrawPolling() {
+  if (hlWithdrawPollingInterval) return;
+
+  const checkAllWithdrawals = async () => {
+    try {
+      const store = useDepositTrackerStore.getState();
+      const activeWithdrawals = store.pendingWithdrawals.filter(
+        w => w.exchange === 'hyperliquid' && w.status === 'PROCESSING' && Boolean(w.userAddr)
+      );
+
+      if (activeWithdrawals.length === 0) {
+        stopHyperliquidWithdrawPolling();
+        return;
+      }
+
+      const claimedHashes = new Set(
+        store.pendingWithdrawals
+          .map(w => w.txHash?.toLowerCase())
+          .filter((h): h is string => Boolean(h))
+      );
+
+      const now = Date.now();
+      let hasUnexpired = false;
+
+      for (const w of activeWithdrawals) {
+        const isTestnet = w.network === 'testnet';
+        const transport = new HttpTransport({ isTestnet });
+        const userAddr = w.userAddr!;
+        const targetAmount = Number(w.amount);
+
+        const ledger = await userNonFundingLedgerUpdates(
+          { transport },
+          { user: userAddr as `0x${string}`, startTime: w.timestamp - 60_000 }
+        ).catch(() => []);
+
+        if (Array.isArray(ledger)) {
+          const match = ledger.find((entry: any) => {
+            const delta = entry?.delta || {};
+            if (delta.type !== 'withdraw') return false;
+            const entryHash = typeof entry?.hash === 'string' ? entry.hash.toLowerCase() : '';
+            if (entryHash && claimedHashes.has(entryHash)) return false;
+            const entryTime = Number(entry?.time || 0);
+            if (entryTime < w.timestamp - 60_000) return false;
+            const entryAmount = Number(delta.usdc ?? delta.amount ?? '0');
+            const entryFee = Number(delta.fee ?? HYPERLIQUID_WITHDRAW_FEE_USDC);
+            return (
+              !Number.isFinite(targetAmount) ||
+              Math.abs(entryAmount - targetAmount) < 0.05 ||
+              Math.abs(entryAmount + entryFee - targetAmount) < 0.05
+            );
+          });
+
+          const settledHash =
+            match?.hash &&
+            typeof match.hash === 'string' &&
+            /^0x[0-9a-fA-F]{64}$/.test(match.hash) &&
+            !/^0x0+$/.test(match.hash)
+              ? match.hash
+              : '';
+
+          if (settledHash) {
+            claimedHashes.add(settledHash.toLowerCase());
+            const deltaWithFee = match?.delta as { fee?: string | number } | undefined;
+            const feeRaw =
+              deltaWithFee?.fee !== undefined
+                ? String(deltaWithFee.fee)
+                : String(HYPERLIQUID_WITHDRAW_FEE_USDC);
+            const feeNum = Number(feeRaw);
+            store.updateWithdrawalTxHash(w.id, settledHash, feeRaw);
+            store.updateWithdrawalStatus(w.id, 'CONFIRMED');
+            const netVal =
+              Number.isFinite(targetAmount) && Number.isFinite(feeNum) && targetAmount > feeNum
+                ? Number((targetAmount - feeNum).toFixed(6)).toString()
+                : w.amount;
+            useNotificationStore.getState().showToast({
+              type: 'SYSTEM',
+              status: 'success',
+              title: 'Withdrawal Settled',
+              message: `${netVal} ${w.asset} delivered on ${w.chainName} (fee: ${feeRaw} ${w.asset}).`,
+            });
+            continue;
+          }
+        }
+
+        if (now - w.timestamp > HL_WITHDRAW_POLL_TIMEOUT_MS) {
+          store.updateWithdrawalNote(
+            w.id,
+            'Still settling on Arbitrum. Check History tab or your wallet balance.'
+          );
+        } else {
+          hasUnexpired = true;
+        }
+      }
+
+      if (!hasUnexpired) {
+        stopHyperliquidWithdrawPolling();
+      }
+    } catch {
+      void 0;
+    }
+  };
+
+  checkAllWithdrawals();
+  hlWithdrawPollingInterval = setInterval(checkAllWithdrawals, 8000);
 }

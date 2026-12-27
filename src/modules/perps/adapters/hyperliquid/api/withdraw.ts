@@ -1,6 +1,8 @@
 import { HttpTransport } from '@nktkas/hyperliquid';
 import { withdraw3 } from '@nktkas/hyperliquid/api/exchange';
 
+export const HYPERLIQUID_WITHDRAW_FEE_USDC = 1;
+
 /**
  * Initiates a withdrawal request from the Hyperliquid L1 AppChain back to Arbitrum L1.
  * This requires the user to sign an EIP-712 payload with their main L1 wallet.

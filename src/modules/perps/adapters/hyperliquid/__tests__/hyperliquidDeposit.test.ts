@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useExchangeManager } from '../../../core/ExchangeManager';
 import { getHyperliquidConfig } from '../../../core/config/networks';
 import { depositToHyperliquid } from '../api/deposit';
 
-// Mock ethers classes
+const transferMock = vi.fn();
+
 vi.mock('ethers', async importOriginal => {
   const actual = await importOriginal<typeof import('ethers')>();
 
@@ -23,6 +24,20 @@ vi.mock('ethers', async importOriginal => {
         chainId: BigInt(this.provider?._mockChainId ?? 42161),
       };
     }
+    async getFeeData() {
+      return (
+        this.provider?._mockFeeData ?? {
+          maxFeePerGas: 20_000_000n,
+          maxPriorityFeePerGas: 0n,
+          gasPrice: 20_000_000n,
+        }
+      );
+    }
+    async getBlock() {
+      return {
+        baseFeePerGas: this.provider?._mockBaseFee ?? 20_002_000n,
+      };
+    }
   }
 
   class MockContract {
@@ -34,11 +49,8 @@ vi.mock('ethers', async importOriginal => {
       this.abi = abi;
       this.signer = signer;
     }
-    async transfer() {
-      return {
-        hash: '0xmockedtxhash123',
-        wait: async () => ({ status: 1 }),
-      };
+    async transfer(...args: any[]) {
+      return transferMock(...args);
     }
   }
 
@@ -50,6 +62,13 @@ vi.mock('ethers', async importOriginal => {
 });
 
 describe('Hyperliquid Deposit & Network Configuration', () => {
+  beforeEach(() => {
+    transferMock.mockReset();
+    transferMock.mockResolvedValue({
+      hash: '0xmockedtxhash123',
+      wait: async () => ({ status: 1 }),
+    });
+  });
   it('correctly returns mainnet Arbitrum One bridge and USDC configurations', () => {
     const config = getHyperliquidConfig('mainnet');
 
@@ -119,12 +138,43 @@ describe('Hyperliquid Deposit & Network Configuration', () => {
     useExchangeManager.setState({ currentNetwork: 'mainnet' });
 
     const mockProviderOnMainnet = { _mockChainId: 42161 };
+    const steps: string[] = [];
 
-    const res = await depositToHyperliquid(mockProviderOnMainnet, '100');
+    const res = await depositToHyperliquid(mockProviderOnMainnet, '100', p => {
+      steps.push(p.step);
+    });
 
     expect(res.txHash).toBe('0xmockedtxhash123');
     expect(res.amount).toBe('100');
     expect(res.asset).toBe('USDC');
     expect(res.chainId).toBe(42161);
+    expect(steps[0]).toBe('APPROVING');
+    expect(steps).toContain('DEPOSITING');
+    const overrides = transferMock.mock.calls[0]?.[2];
+    expect(overrides?.maxFeePerGas).toBeGreaterThan(20_002_000n);
+    expect(overrides?.maxPriorityFeePerGas).toBeGreaterThanOrEqual(1_000_000n);
+  });
+
+  it('retries once with a higher gas buffer on baseFee spike', async () => {
+    useExchangeManager.setState({ currentNetwork: 'mainnet' });
+    transferMock
+      .mockRejectedValueOnce(
+        new Error(
+          'max fee per gas less than block base fee: maxFeePerGas: 20000000 baseFee: 20002000'
+        )
+      )
+      .mockResolvedValueOnce({
+        hash: '0xretryhash456',
+        wait: async () => ({ status: 1 }),
+      });
+
+    const mockProviderOnMainnet = { _mockChainId: 42161 };
+    const res = await depositToHyperliquid(mockProviderOnMainnet, '5');
+
+    expect(res.txHash).toBe('0xretryhash456');
+    expect(transferMock).toHaveBeenCalledTimes(2);
+    expect(transferMock.mock.calls[1]?.[2]?.maxFeePerGas).toBeGreaterThan(
+      transferMock.mock.calls[0]?.[2]?.maxFeePerGas
+    );
   });
 });
