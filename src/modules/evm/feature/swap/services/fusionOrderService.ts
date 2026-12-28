@@ -1,6 +1,6 @@
 import { fetchApiResponseFromProxy } from '../../../../../service/apiService';
 import { getChainById } from '../../../utils/Chainregistry';
-import type { BuildFusionOrderRequest } from '../types/swap.types';
+import type { BuildFusionOrderRequest, FusionPermit2PrepareResponse } from '../types/swap.types';
 
 /**
  * Resolves the chain symbol used by 1inch APIs.
@@ -93,6 +93,34 @@ export async function get1InchFusionQuote(
   return data;
 }
 
+/**
+ * Calls `POST /swap/1inch/fusion/permit2` to determine whether a same-chain Fusion swap
+ * can use EIP-2612 / Permit2 off-chain signatures (0 gas) instead of an on-chain approve().
+ * Returns `null` if unavailable so callers fall back to the standard allowance check.
+ */
+export async function prepare1InchFusionPermit2(params: {
+  chain: string;
+  tokenIn: string;
+  amount: string;
+  walletAddress: string;
+}): Promise<FusionPermit2PrepareResponse | null> {
+  try {
+    const res = await fetchApiResponseFromProxy<FusionPermit2PrepareResponse>(
+      '/swap/1inch/fusion/permit2',
+      'POST',
+      params
+    );
+    const data = ((res.data as unknown as Record<string, unknown>)?.data || res.data) as
+      FusionPermit2PrepareResponse | undefined;
+    if (data && typeof data.mode === 'string') {
+      return data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function build1InchFusionOrder(
   request: BuildFusionOrderRequest & { isNative?: boolean }
 ): Promise<any> {
@@ -139,6 +167,9 @@ export async function build1InchFusionOrder(
       amount: request.amount,
       walletAddress: request.walletAddress,
       chain: request.chain,
+      ...(request.usePermit2 ? { usePermit2: true } : {}),
+      ...(request.permit2 ? { permit2: request.permit2 } : {}),
+      ...(request.eip2612 ? { eip2612: request.eip2612 } : {}),
     };
   }
 

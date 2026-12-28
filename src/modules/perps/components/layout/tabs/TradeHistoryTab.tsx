@@ -327,10 +327,10 @@ export const TradeHistoryTab: React.FC<Props> = ({
                     : isBuy
                       ? 'Buy'
                       : 'Sell');
-                const isLongDir = dirText.includes('Long') || (!dirText.includes('Short') && isBuy);
 
                 if (currentExchange === 'hyperliquid') {
                   const feeVal = Math.abs(parseFloat(t.commission || (t as any).fee || '0'));
+                  const pnlMaxDecimals = Math.abs(pnlNum) > 0 && Math.abs(pnlNum) < 0.01 ? 4 : 2;
                   return (
                     <tr
                       key={t.id}
@@ -350,7 +350,7 @@ export const TradeHistoryTab: React.FC<Props> = ({
                       <td className="px-2.5 py-2 text-primary font-medium">{symInfo.base}</td>
 
                       <td
-                        className={`px-2.5 py-2 font-medium ${isLongDir ? 'text-success' : 'text-danger'}`}
+                        className={`px-2.5 py-2 font-medium ${isBuy ? 'text-success' : 'text-danger'}`}
                       >
                         {dirText}
                       </td>
@@ -383,7 +383,7 @@ export const TradeHistoryTab: React.FC<Props> = ({
                             }`}
                           >
                             {isPnlPositive ? '+' : ''}
-                            {formatNum(pnlNum, 2, 2)} USDC
+                            {formatNum(pnlNum, 2, pnlMaxDecimals)} USDC
                           </span>
                           <button
                             onClick={() => setActiveShareTrade(t)}

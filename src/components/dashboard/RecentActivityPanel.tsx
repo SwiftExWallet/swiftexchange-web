@@ -19,6 +19,10 @@ import {
   isStellarChainId,
 } from '@/modules/evm/utils/Chainregistry';
 import { useWalletStore } from '@/modules/walletconnect/store/walletConnectStore';
+import {
+  CCTP_SUPPORTED_EVM_CHAINS,
+  type CctpBridgeTransfer,
+} from '@/service/evmToStellarCctpService';
 
 const MAX_RECENT_ITEMS = 6;
 const CACHE_TTL_MS = 60_000;
@@ -172,6 +176,56 @@ function mapOrder(order: SwapOrder, network: string): RecentActivityItem {
   };
 }
 
+function resolveBridgeEvmChain(
+  bt: CctpBridgeTransfer,
+  network: 'mainnet' | 'testnet'
+): { symbol: string; name: string; logo: string } {
+  const key = (bt.direction === 'STELLAR_TO_EVM' ? bt.destinationChain : bt.sourceChain) || '';
+  const lower = key.toLowerCase();
+  const match = CCTP_SUPPORTED_EVM_CHAINS.find(
+    c =>
+      c.mainnet.sourceChainKey === lower ||
+      c.testnet.sourceChainKey === lower ||
+      c.id === lower ||
+      (bt.sourceChainId &&
+        (c.mainnet.chainId === Number(bt.sourceChainId) ||
+          c.testnet.chainId === Number(bt.sourceChainId)))
+  );
+  if (match) {
+    return {
+      symbol: match.symbol,
+      name: match[network].displayName || match.name,
+      logo: match.logo,
+    };
+  }
+  return { symbol: 'ETH', name: key || 'EVM', logo: '' };
+}
+
+function mapBridgeTransfer(
+  bt: CctpBridgeTransfer,
+  network: 'mainnet' | 'testnet'
+): RecentActivityItem {
+  const isEvmSource = bt.direction !== 'STELLAR_TO_EVM';
+  const evm = resolveBridgeEvmChain(bt, network);
+  const fromLabel = isEvmSource ? evm.name : 'Stellar';
+  const toLabel = isEvmSource ? 'Stellar' : evm.name;
+  const amt = formatNumericAmount(bt.amount);
+
+  return {
+    hash: bt.sourceTxHash || bt.id,
+    title: 'Bridge USDC',
+    subtitle: `CCTP · ${fromLabel} → ${toLabel}`,
+    amountLabel: amt ? `${amt} USDC` : undefined,
+    fromToken: 'USDC',
+    toToken: 'USDC',
+    fromChainLogo: isEvmSource ? evm.logo : STELLAR_LOGO,
+    toChainLogo: isEvmSource ? STELLAR_LOGO : evm.logo,
+    showDualIcon: true,
+    status: normalizeStatus(bt.status),
+    timestamp: bt.createdAt ? new Date(bt.createdAt).getTime() : Date.now(),
+  };
+}
+
 function mapLocalTx(tx: LocalTransaction, network: string): RecentActivityItem {
   const desc = tx.description || '';
   const typeLabel = tx.type ? tx.type.charAt(0).toUpperCase() + tx.type.slice(1) : 'Transaction';
@@ -315,6 +369,11 @@ const RecentActivityPanel = () => {
         responses.forEach(res => {
           if (res?.data && Array.isArray(res.data)) {
             res.data.forEach(order => remoteItems.push(mapOrder(order, network)));
+          }
+          if (res?.bridgeTransfers?.data && Array.isArray(res.bridgeTransfers.data)) {
+            res.bridgeTransfers.data.forEach(bt =>
+              remoteItems.push(mapBridgeTransfer(bt, network))
+            );
           }
         });
 

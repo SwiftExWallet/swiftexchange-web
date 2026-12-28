@@ -147,7 +147,13 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   } | null>(null);
   const [isGasStationEstimating, setIsGasStationEstimating] = useState(false);
   const [isGasStationInfoOpen, setIsGasStationInfoOpen] = useState(false);
-  const [swapTab, setSwapTab] = useState<'swap' | 'cctp'>('swap');
+  const [swapTab, setSwapTab] = useState<'swap' | 'cctp'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('tab') === 'cctp') return 'cctp';
+    }
+    return 'swap';
+  });
   const [maxGasNotice, setMaxGasNotice] = useState<string | null>(null);
 
   const rwa = useRwaSwapIntegration({

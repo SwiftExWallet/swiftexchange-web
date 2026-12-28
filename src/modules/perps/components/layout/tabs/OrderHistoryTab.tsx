@@ -382,7 +382,6 @@ export const OrderHistoryTab: React.FC<Props> = ({
                       : isBuy
                         ? 'Long'
                         : 'Short');
-                  const isLongDir = dirText.includes('Long');
                   const rawType = (o as any).rawOrderType || typeInfo.line1;
                   const trigCond =
                     (o as any).triggerCondition && (o as any).triggerCondition !== 'N/A'
@@ -390,6 +389,14 @@ export const OrderHistoryTab: React.FC<Props> = ({
                       : triggerPriceNum > 0
                         ? `Price >= ${formatNum(triggerPriceNum, 2, 2)}`
                         : 'N/A';
+                  const displaySize = origQtyNum > 0 ? origQtyNum : execQtyNum;
+                  const displayValue = isMarket
+                    ? filledValueNum > 0
+                      ? filledValueNum
+                      : totalValueNum
+                    : totalValueNum > 0
+                      ? totalValueNum
+                      : filledValueNum;
 
                   return (
                     <tr
@@ -410,7 +417,7 @@ export const OrderHistoryTab: React.FC<Props> = ({
                       <td className="px-2.5 py-2 text-primary font-medium">{symInfo.base}</td>
 
                       <td
-                        className={`px-2.5 py-2 font-medium ${isLongDir ? 'text-success' : 'text-danger'}`}
+                        className={`px-2.5 py-2 font-medium ${isBuy ? 'text-success' : 'text-danger'}`}
                       >
                         {dirText}
                       </td>
@@ -418,9 +425,7 @@ export const OrderHistoryTab: React.FC<Props> = ({
                       <td className="px-2.5 py-2 text-primary">{rawType}</td>
 
                       <td className="px-2.5 py-2 text-secondary font-mono-tabular">
-                        {o.status === 'FILLED'
-                          ? '--'
-                          : `${formatNum(origQtyNum, 2, 6)} ${symInfo.base}`}
+                        {displaySize > 0 ? `${formatNum(displaySize, 2, 6)} ${symInfo.base}` : '--'}
                       </td>
 
                       <td className="px-2.5 py-2 text-primary font-mono-tabular">
@@ -430,7 +435,7 @@ export const OrderHistoryTab: React.FC<Props> = ({
                       </td>
 
                       <td className="px-2.5 py-2 text-secondary font-mono-tabular">
-                        {isMarket ? '--' : `${formatNum(totalValueNum, 2, 2)} USDC`}
+                        {displayValue > 0 ? `${formatNum(displayValue, 2, 2)} USDC` : '--'}
                       </td>
 
                       <td className="px-2.5 py-2 text-primary font-mono-tabular">

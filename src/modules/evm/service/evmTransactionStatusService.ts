@@ -1,4 +1,5 @@
 import { fetchApiResponseFromProxy } from '../../../service/apiService';
+import type { CctpBridgeTransfer } from '../../../service/evmToStellarCctpService';
 import { parseSwapError } from '../utils/swapErrorHandler';
 
 export interface TransactionStatusRequest {
@@ -106,6 +107,16 @@ export interface SwapOrder {
   txType?: string;
 }
 
+export interface BridgeTransfersPage {
+  data: CctpBridgeTransfer[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasNext: boolean;
+  hasPrev: boolean;
+}
+
 export interface SwapOrdersResponse {
   data: SwapOrder[];
 
@@ -118,6 +129,8 @@ export interface SwapOrdersResponse {
 
   hasNext: boolean;
   hasPrev: boolean;
+
+  bridgeTransfers?: BridgeTransfersPage;
 }
 
 // Chain alias mapping
@@ -189,6 +202,8 @@ export async function storeSwapOrder(
         'txHash',
         'provider',
         'walletAddress',
+        'fromAddress',
+        'toAddress',
         'fromChain',
         'toChain',
         'fromToken',
@@ -200,6 +215,7 @@ export async function storeSwapOrder(
         'encryptedFusionSecrets',
         'memo',
         'usdValue',
+        'depositAddress',
       ]);
 
       const sanitizedPayload: any = {};

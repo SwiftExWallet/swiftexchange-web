@@ -1,13 +1,24 @@
 import { Clock, ExternalLink, Loader2, RefreshCw, SearchX } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import PageLayout from '../../../components/layout/PageLayout';
+import { ROUTES } from '../../../constants/routes';
+import {
+  CCTP_SUPPORTED_EVM_CHAINS,
+  type CctpBridgeTransfer,
+  getCctpBridgeTransfer,
+} from '../../../service/evmToStellarCctpService';
 import AllTransactionsUI from '../../stellar/components/AllTransactionsUI';
 import { WalletType } from '../../walletconnect/constants/Wallet';
 import { useWalletConnect } from '../../walletconnect/hooks/useWalletConnect';
 import { useWalletStore } from '../../walletconnect/store/walletConnectStore';
+import {
+  CctpTrackingModal,
+  CctpTransferDetailsView,
+} from '../feature/swap/components/CctpTrackingModal';
+import { getCctpStatusMeta } from '../feature/swap/components/cctpStatusMeta';
 import { useEvmTransaction } from '../hook/useEvmTransaction';
 import {
   type LocalTransactionWithStatus,
@@ -90,8 +101,45 @@ const isBypassedProvider = (provider: string | undefined | null): boolean => {
     p === 'ONEINCH' ||
     p === 'ONEINCH_FUSION' ||
     p === 'ONEINCH_FUSION_PLUS' ||
-    p === 'RANGO'
+    p === 'RANGO' ||
+    p === 'NEARINTENT' ||
+    p === 'STELLAR' ||
+    p === 'CCTP'
   );
+};
+
+const resolveCctpEvmMeta = (
+  bt: CctpBridgeTransfer,
+  network: 'mainnet' | 'testnet'
+): { chainId: number; symbol: string; name: string; logo: string; explorerUrl: string } => {
+  const key = (bt.direction === 'STELLAR_TO_EVM' ? bt.destinationChain : bt.sourceChain) || '';
+  const lower = key.toLowerCase();
+  const match = CCTP_SUPPORTED_EVM_CHAINS.find(
+    c =>
+      c.mainnet.sourceChainKey === lower ||
+      c.testnet.sourceChainKey === lower ||
+      c.id === lower ||
+      (bt.sourceChainId &&
+        (c.mainnet.chainId === Number(bt.sourceChainId) ||
+          c.testnet.chainId === Number(bt.sourceChainId)))
+  );
+  if (match) {
+    return {
+      chainId: match[network].chainId,
+      symbol: match.symbol,
+      name: match[network].displayName || match.name,
+      logo: match.logo,
+      explorerUrl: match[network].explorerUrl,
+    };
+  }
+  const fallback = CCTP_SUPPORTED_EVM_CHAINS[0];
+  return {
+    chainId: fallback[network].chainId,
+    symbol: fallback.symbol,
+    name: key || fallback[network].displayName,
+    logo: fallback.logo,
+    explorerUrl: fallback[network].explorerUrl,
+  };
 };
 
 const resolveChainLogoUrl = (cId: string | number): string => {
@@ -129,25 +177,12 @@ const EmptyState: React.FC<{
   </div>
 );
 
-const ElapsedTime = ({ startTime }: { startTime: number }) => {
-  const [elapsed, setElapsed] = useState(Date.now() - startTime);
-  useEffect(() => {
-    const interval = setInterval(() => setElapsed(Date.now() - startTime), 1000);
-    return () => clearInterval(interval);
-  }, [startTime]);
-  const mins = Math.floor(elapsed / 60000);
-  const secs = Math.floor((elapsed % 60000) / 1000);
-  return (
-    <span>
-      {mins}:{secs.toString().padStart(2, '0')}
-    </span>
-  );
-};
-
 const EvmTransactionHistory: React.FC = () => {
   const { t } = useTranslation('trading');
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const txHashFromUrl = searchParams.get('hash');
+  const bridgeIdFromUrl = searchParams.get('bridgeId');
 
   const { openModal } = useWalletConnect();
   const connectedWallets = useWalletStore(state => state.connectedWallets);
@@ -191,7 +226,23 @@ const EvmTransactionHistory: React.FC = () => {
   >({});
   const [showPendingOnly, setShowPendingOnly] = useState(false);
   const [isAutoRefreshing, setIsAutoRefreshing] = useState(false);
+  const [selectedBridgeTransfer, setSelectedBridgeTransfer] = useState<CctpBridgeTransfer | null>(
+    null
+  );
+  const [isBridgeModalOpen, setIsBridgeModalOpen] = useState(false);
+  const [bridgeRefreshing, setBridgeRefreshing] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+  const dismissedBridgeIdRef = useRef<string | null>(null);
+  const handledBridgeUrlIdRef = useRef<string | null>(null);
   const isRefreshingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const onResize = () => setIsDesktopViewport(window.innerWidth >= 1024);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     if (!hasEvm && hasStellar && selectedView !== 'stellar') {
@@ -231,8 +282,17 @@ const EvmTransactionHistory: React.FC = () => {
       return resolvedStatus === 'pending';
     });
 
-    return Boolean(hasLocalPending || hasBackendPending);
-  }, [localTransactions, backendOrders?.data, liveStatusOverrides]);
+    const hasBridgePending = backendOrders?.bridgeTransfers?.data?.some(
+      bt => resolveOrderStatus(bt.status) === 'pending'
+    );
+
+    return Boolean(hasLocalPending || hasBackendPending || hasBridgePending);
+  }, [
+    localTransactions,
+    backendOrders?.data,
+    backendOrders?.bridgeTransfers?.data,
+    liveStatusOverrides,
+  ]);
 
   useEffect(() => {
     if (!hasPending) {
@@ -249,8 +309,11 @@ const EvmTransactionHistory: React.FC = () => {
     const mergedMap = new Map<
       string,
       LocalTransactionWithStatus & {
+        rawStatus?: string;
         provider?: string;
         isBackendOrder?: boolean;
+        isBridgeTransfer?: boolean;
+        bridgeTransfer?: CctpBridgeTransfer;
         fromChainSymbol?: string;
         toChainSymbol?: string;
         amountIn?: string;
@@ -310,6 +373,39 @@ const EvmTransactionHistory: React.FC = () => {
       mergedMap.set(order.txHash.toLowerCase(), normalized);
     });
 
+    backendOrders?.bridgeTransfers?.data?.forEach((bt: CctpBridgeTransfer) => {
+      if (!bt?.id) return;
+      const evmMeta = resolveCctpEvmMeta(bt, currentNetwork);
+      const isEvmSource = bt.direction !== 'STELLAR_TO_EVM';
+      const fromChainId = isEvmSource ? evmMeta.chainId : 'STR';
+      const fromChainSymbol = isEvmSource ? evmMeta.symbol : 'STR';
+      const toChainSymbol = isEvmSource ? 'STR' : evmMeta.symbol;
+      const displayHash = bt.sourceTxHash || bt.id;
+      const key = `cctp:${bt.id}`;
+
+      mergedMap.set(key, {
+        hash: displayHash,
+        chainId: fromChainId,
+        type: 'bridge',
+        timestamp: bt.createdAt ? new Date(bt.createdAt).getTime() : Date.now(),
+        description: 'Bridge',
+        status: resolveOrderStatus(bt.status),
+        rawStatus: bt.status,
+        from: isEvmSource ? bt.evmAddress || '' : bt.stellarAddress || '',
+        network: currentNetwork,
+        provider: 'CCTP',
+        isBackendOrder: false,
+        isBridgeTransfer: true,
+        bridgeTransfer: bt,
+        fromChainSymbol,
+        toChainSymbol,
+        amountIn: bt.amount,
+        amountOut: bt.minimumReceived || bt.amount,
+        fromToken: 'USDC',
+        toToken: 'USDC',
+      });
+    });
+
     return Array.from(mergedMap.values()).sort((a, b) => {
       const aPending = a.status === 'pending' ? 1 : 0;
       const bPending = b.status === 'pending' ? 1 : 0;
@@ -318,7 +414,13 @@ const EvmTransactionHistory: React.FC = () => {
       }
       return (b.timestamp || 0) - (a.timestamp || 0);
     });
-  }, [localTransactions, backendOrders?.data, liveStatusOverrides, currentNetwork]);
+  }, [
+    localTransactions,
+    backendOrders?.data,
+    backendOrders?.bridgeTransfers?.data,
+    liveStatusOverrides,
+    currentNetwork,
+  ]);
 
   const pendingTransactions = useMemo(
     () => combinedRecent.filter(tx => tx.status === 'pending'),
@@ -757,9 +859,12 @@ const EvmTransactionHistory: React.FC = () => {
   const handleTxClick = (tx: TransactionItem) => {
     setSelectedTx(tx);
     setSelectedLocalTx(null);
+    setSelectedBridgeTransfer(null);
+    setIsBridgeModalOpen(false);
     setSearchParams(
       prev => {
         const next = new URLSearchParams(prev);
+        next.delete('bridgeId');
         next.set('hash', tx.hash);
         return next;
       },
@@ -768,18 +873,150 @@ const EvmTransactionHistory: React.FC = () => {
     if (window.innerWidth < 1024) setIsSheetOpen(true);
   };
 
+  const handleCloseBridgeModal = useCallback(() => {
+    if (selectedBridgeTransfer?.id) {
+      dismissedBridgeIdRef.current = selectedBridgeTransfer.id;
+    } else if (bridgeIdFromUrl) {
+      dismissedBridgeIdRef.current = bridgeIdFromUrl;
+    }
+    setIsBridgeModalOpen(false);
+    setSelectedBridgeTransfer(null);
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev);
+        next.delete('bridgeId');
+        return next;
+      },
+      { replace: true }
+    );
+  }, [selectedBridgeTransfer?.id, bridgeIdFromUrl, setSearchParams]);
+
+  const refreshSelectedBridgeTransfer = useCallback(async (id: string) => {
+    if (!id) return;
+    setBridgeRefreshing(true);
+    try {
+      const fresh = await getCctpBridgeTransfer(id);
+      if (fresh?.id && dismissedBridgeIdRef.current !== fresh.id) {
+        setSelectedBridgeTransfer(fresh);
+      }
+    } catch (err) {
+      console.error('Failed to refresh CCTP bridge transfer:', err);
+    } finally {
+      setBridgeRefreshing(false);
+    }
+  }, []);
+
+  // Open CCTP transfer from ?bridgeId=... URL query once (never re-open right after closing!)
+  useEffect(() => {
+    if (!bridgeIdFromUrl) {
+      handledBridgeUrlIdRef.current = null;
+      dismissedBridgeIdRef.current = null;
+      return;
+    }
+    if (dismissedBridgeIdRef.current === bridgeIdFromUrl) return;
+    if (handledBridgeUrlIdRef.current === bridgeIdFromUrl) return;
+
+    const found = backendOrders?.bridgeTransfers?.data?.find(bt => bt.id === bridgeIdFromUrl);
+    if (found) {
+      handledBridgeUrlIdRef.current = found.id;
+      const meta = getCctpStatusMeta(found.status, Boolean(found.sourceTxHash));
+      setSelectedTx(null);
+      setSelectedLocalTx(null);
+      setSelectedBridgeTransfer(found);
+      setIsBridgeModalOpen(!meta.isTerminal || window.innerWidth < 1024);
+      if (!meta.isTerminal) {
+        void refreshSelectedBridgeTransfer(found.id);
+      }
+    } else if (walletAddress && !ordersLoading) {
+      handledBridgeUrlIdRef.current = bridgeIdFromUrl;
+      void (async () => {
+        try {
+          const fresh = await getCctpBridgeTransfer(bridgeIdFromUrl);
+          if (fresh?.id && dismissedBridgeIdRef.current !== fresh.id) {
+            const meta = getCctpStatusMeta(fresh.status, Boolean(fresh.sourceTxHash));
+            setSelectedTx(null);
+            setSelectedLocalTx(null);
+            setSelectedBridgeTransfer(fresh);
+            setIsBridgeModalOpen(!meta.isTerminal || window.innerWidth < 1024);
+          }
+        } catch (err) {
+          console.error('Failed to load CCTP bridge transfer from URL:', err);
+        }
+      })();
+    }
+  }, [
+    bridgeIdFromUrl,
+    backendOrders?.bridgeTransfers?.data,
+    ordersLoading,
+    walletAddress,
+    refreshSelectedBridgeTransfer,
+  ]);
+
+  // Poll live bridge transfer while selected & non-terminal
+  useEffect(() => {
+    if (!selectedBridgeTransfer?.id) return;
+    const meta = getCctpStatusMeta(
+      selectedBridgeTransfer.status,
+      Boolean(selectedBridgeTransfer.sourceTxHash)
+    );
+    if (meta.isTerminal) return;
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshSelectedBridgeTransfer(selectedBridgeTransfer.id);
+      }
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [
+    selectedBridgeTransfer?.id,
+    selectedBridgeTransfer?.status,
+    selectedBridgeTransfer?.sourceTxHash,
+    refreshSelectedBridgeTransfer,
+  ]);
+
   const handleLocalTxClick = (
     tx: LocalTransactionWithStatus & {
       provider?: string;
       isBackendOrder?: boolean;
+      isBridgeTransfer?: boolean;
+      bridgeTransfer?: CctpBridgeTransfer;
       fromChainSymbol?: string;
     }
   ) => {
+    if (tx.isBridgeTransfer && tx.bridgeTransfer) {
+      const bt = tx.bridgeTransfer;
+      const meta = getCctpStatusMeta(bt.status, Boolean(bt.sourceTxHash));
+      dismissedBridgeIdRef.current = null;
+      handledBridgeUrlIdRef.current = bt.id;
+      setSelectedTx(null);
+      setSelectedLocalTx(null);
+      setSelectedBridgeTransfer(bt);
+      // Terminal (completed/failed/cancelled) displays in sidebar on desktop, sheet on mobile.
+      // Only active/in-progress approval tracking opens the modal on desktop.
+      setIsBridgeModalOpen(!meta.isTerminal || window.innerWidth < 1024);
+      setSearchParams(
+        prev => {
+          const next = new URLSearchParams(prev);
+          next.delete('hash');
+          next.set('bridgeId', bt.id);
+          return next;
+        },
+        { replace: true }
+      );
+      if (!meta.isTerminal) {
+        void refreshSelectedBridgeTransfer(bt.id);
+      }
+      return;
+    }
+
+    setSelectedBridgeTransfer(null);
+    setIsBridgeModalOpen(false);
     setSelectedLocalTx(tx);
     setSelectedTx(null);
     setSearchParams(
       prev => {
         const next = new URLSearchParams(prev);
+        next.delete('bridgeId');
         next.set('hash', tx.hash);
         return next;
       },
@@ -862,10 +1099,13 @@ const EvmTransactionHistory: React.FC = () => {
     setSelectedView(view);
     setSelectedTx(null);
     setSelectedLocalTx(null);
+    setSelectedBridgeTransfer(null);
+    setIsBridgeModalOpen(false);
     setSearchParams(
       prev => {
         const next = new URLSearchParams(prev);
         next.delete('hash');
+        next.delete('bridgeId');
         next.set('tab', String(view));
         return next;
       },
@@ -1006,11 +1246,21 @@ const EvmTransactionHistory: React.FC = () => {
         cancelled: t('transactions.statusCancelled'),
         refunded: t('transactions.statusRefunded'),
       };
-      const statusLabel = statusLabelMap[rawStatusLower] || statusLabelMap[tx.status] || tx.status;
+      const isBridgeTransferRow = Boolean(
+        (tx as any).isBridgeTransfer && (tx as any).bridgeTransfer
+      );
+      const bridgeRowMeta = isBridgeTransferRow
+        ? getCctpStatusMeta(
+            (tx as any).bridgeTransfer.status,
+            Boolean((tx as any).bridgeTransfer.sourceTxHash)
+          )
+        : null;
+      const statusLabel = bridgeRowMeta
+        ? bridgeRowMeta.label
+        : statusLabelMap[rawStatusLower] || statusLabelMap[tx.status] || tx.status;
 
       const txProvider = ((tx as any).provider || '').toUpperCase();
       const isFusion = txProvider === 'ONEINCH_FUSION' || txProvider === 'ONEINCH_FUSION_PLUS';
-      const isAllbridge = false;
       const isNearIntent = txProvider === 'NEARINTENT';
 
       const rawLabel =
@@ -1020,7 +1270,7 @@ const EvmTransactionHistory: React.FC = () => {
 
       let topAmount = '';
       let bottomToken = '';
-      if ((tx as any).isBackendOrder) {
+      if ((tx as any).isBackendOrder || isBridgeTransferRow) {
         const num = Number((tx as any).amountIn);
         topAmount = isNaN(num)
           ? (tx as any).amountIn || ''
@@ -1056,7 +1306,7 @@ const EvmTransactionHistory: React.FC = () => {
       let fromChainId: string | number = tx.chainId;
       let toChainId: string | number | undefined = undefined;
 
-      if ((tx as any).isBackendOrder) {
+      if ((tx as any).isBackendOrder || isBridgeTransferRow) {
         fromAssetSymbol = (tx as any).fromToken || '';
         toAssetSymbol = (tx as any).toToken || '';
         fromChainId = resolveChainId((tx as any).fromChainSymbol, currentNetwork);
@@ -1117,11 +1367,14 @@ const EvmTransactionHistory: React.FC = () => {
       );
 
       return (
-        <React.Fragment key={tx.hash}>
+        <React.Fragment
+          key={isBridgeTransferRow ? `cctp:${(tx as any).bridgeTransfer.id}` : tx.hash}
+        >
           <div
             onClick={() => handleLocalTxClick(tx)}
             className={`w-full px-3 py-2.5 rounded-xl cursor-pointer transition-all select-none ${
-              isSelected
+              isSelected ||
+              (isBridgeTransferRow && selectedBridgeTransfer?.id === (tx as any).bridgeTransfer.id)
                 ? 'bg-secondary border border-color shadow-sm'
                 : isPending
                   ? 'bg-primary border border-yellow-500/20 hover:border-yellow-500/40 shadow-sm shadow-yellow-500/5'
@@ -1213,15 +1466,7 @@ const EvmTransactionHistory: React.FC = () => {
                       : fromChainName}
                   </span>
                   <span className="opacity-50 shrink-0">·</span>
-                  <span className="shrink-0">
-                    {isPending && isAllbridge ? (
-                      <>
-                        ~2m (<ElapsedTime startTime={tx.timestamp} />)
-                      </>
-                    ) : (
-                      formatRecentTime(tx.timestamp)
-                    )}
-                  </span>
+                  <span className="shrink-0">{formatRecentTime(tx.timestamp)}</span>
                 </div>
               </div>
 
@@ -1245,7 +1490,9 @@ const EvmTransactionHistory: React.FC = () => {
                     <button
                       onClick={async e => {
                         e.stopPropagation();
-                        if ((tx as any).isBackendOrder) {
+                        if (isBridgeTransferRow) {
+                          void refreshSelectedBridgeTransfer((tx as any).bridgeTransfer.id);
+                        } else if ((tx as any).isBackendOrder && !isBypassedProvider(txProvider)) {
                           try {
                             await getTransactionStatus({
                               walletType: (tx as any).fromChainSymbol || 'ETH',
@@ -1264,28 +1511,29 @@ const EvmTransactionHistory: React.FC = () => {
                       <RefreshCw size={11} className={ordersLoading ? 'animate-spin' : ''} />
                     </button>
                   )}
-                  {!isFusion && (
-                    <a
-                      href={
-                        isNearIntent
-                          ? `https://explorer.near-intents.org/transactions/${tx.hash}`
-                          : getExplorerUrl(
-                              isStellarChainId(tx.chainId) && tx.network === 'testnet'
-                                ? 'TESTNET'
-                                : tx.chainId,
-                              'tx',
-                              tx.hash
-                            )
-                      }
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={e => e.stopPropagation()}
-                      className="p-0.5 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors flex items-center justify-center"
-                      title={isNearIntent ? 'View on NEAR Intents Explorer' : 'View on Explorer'}
-                    >
-                      <ExternalLink size={11} />
-                    </a>
-                  )}
+                  {!isFusion &&
+                    (!isBridgeTransferRow || Boolean((tx as any).bridgeTransfer.sourceTxHash)) && (
+                      <a
+                        href={
+                          isNearIntent
+                            ? `https://explorer.near-intents.org/transactions/${tx.hash}`
+                            : getExplorerUrl(
+                                isStellarChainId(tx.chainId) && tx.network === 'testnet'
+                                  ? 'TESTNET'
+                                  : tx.chainId,
+                                'tx',
+                                tx.hash
+                              )
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={e => e.stopPropagation()}
+                        className="p-0.5 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors flex items-center justify-center"
+                        title={isNearIntent ? 'View on NEAR Intents Explorer' : 'View on Explorer'}
+                      >
+                        <ExternalLink size={11} />
+                      </a>
+                    )}
                 </div>
                 <span className="text-sm text-muted/50 font-mono">
                   {tx.hash.slice(0, 5)}…{tx.hash.slice(-3)}
@@ -1654,7 +1902,46 @@ const EvmTransactionHistory: React.FC = () => {
 
         {!isStellarView && (
           <div className="hidden lg:block lg:col-span-5 xl:col-span-4 sticky top-0 lg:max-h-[calc(100vh-165px)] overflow-y-auto custom-scrollbar">
-            {selectedView === 'recent' && selectedLocalTx ? (
+            {selectedView === 'recent' &&
+            selectedBridgeTransfer &&
+            getCctpStatusMeta(
+              selectedBridgeTransfer.status,
+              Boolean(selectedBridgeTransfer.sourceTxHash)
+            ).isTerminal ? (
+              (() => {
+                const evmMeta = resolveCctpEvmMeta(selectedBridgeTransfer, currentNetwork);
+                const stellarExplorerBase =
+                  currentNetwork === 'testnet'
+                    ? 'https://stellar.expert/explorer/testnet/tx'
+                    : 'https://stellar.expert/explorer/public/tx';
+                return (
+                  <div className="h-full animate-in fade-in slide-in-from-right-4 duration-300">
+                    <CctpTransferDetailsView
+                      transfer={selectedBridgeTransfer}
+                      status={selectedBridgeTransfer.status}
+                      evmChainName={evmMeta.name}
+                      evmChainLogo={evmMeta.logo}
+                      evmExplorerUrl={evmMeta.explorerUrl}
+                      stellarExplorerBase={stellarExplorerBase}
+                      stellarAddress={stellarWallet?.address}
+                      loading={bridgeRefreshing}
+                      variant="sidebar"
+                      onClose={handleCloseBridgeModal}
+                      onRefresh={() => {
+                        void refreshSelectedBridgeTransfer(selectedBridgeTransfer.id);
+                        if (activeAddresses.length > 0) {
+                          void refreshOrders(activeAddresses, 1, 10, false);
+                        }
+                      }}
+                      onOpenInBridge={() => {
+                        handleCloseBridgeModal();
+                        navigate(`${ROUTES.TRADING_EVM_SWAP}?tab=cctp`);
+                      }}
+                    />
+                  </div>
+                );
+              })()
+            ) : selectedView === 'recent' && selectedLocalTx ? (
               <div className="h-full animate-in fade-in slide-in-from-right-4 duration-300">
                 <TransactionDetailsView
                   transaction={selectedLocalTx}
@@ -1798,6 +2085,48 @@ const EvmTransactionHistory: React.FC = () => {
           backendStatus={statusData}
         />
       )}
+      {selectedBridgeTransfer &&
+        (() => {
+          const bridgeMeta = getCctpStatusMeta(
+            selectedBridgeTransfer.status,
+            Boolean(selectedBridgeTransfer.sourceTxHash)
+          );
+          // Desktop terminal (completed/failed/cancelled) renders cleanly in the right sidebar.
+          // Modal opens only for active/in-progress approval tracking (or as a mobile bottom sheet).
+          const shouldOpenModal =
+            isBridgeModalOpen && (!bridgeMeta.isTerminal || !isDesktopViewport);
+          if (!shouldOpenModal) return null;
+
+          const evmMeta = resolveCctpEvmMeta(selectedBridgeTransfer, currentNetwork);
+          const stellarExplorerBase =
+            currentNetwork === 'testnet'
+              ? 'https://stellar.expert/explorer/testnet/tx'
+              : 'https://stellar.expert/explorer/public/tx';
+          return (
+            <CctpTrackingModal
+              isOpen={shouldOpenModal}
+              onClose={handleCloseBridgeModal}
+              transfer={selectedBridgeTransfer}
+              status={selectedBridgeTransfer.status}
+              evmChainName={evmMeta.name}
+              evmChainLogo={evmMeta.logo}
+              evmExplorerUrl={evmMeta.explorerUrl}
+              stellarExplorerBase={stellarExplorerBase}
+              stellarAddress={stellarWallet?.address}
+              loading={bridgeRefreshing}
+              onRefresh={() => {
+                void refreshSelectedBridgeTransfer(selectedBridgeTransfer.id);
+                if (activeAddresses.length > 0) {
+                  void refreshOrders(activeAddresses, 1, 10, false);
+                }
+              }}
+              onOpenInBridge={() => {
+                handleCloseBridgeModal();
+                navigate(`${ROUTES.TRADING_EVM_SWAP}?tab=cctp`);
+              }}
+            />
+          );
+        })()}
     </PageLayout>
   );
 };

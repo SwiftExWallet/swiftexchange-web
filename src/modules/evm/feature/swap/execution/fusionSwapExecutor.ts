@@ -5,6 +5,12 @@ import { WalletType } from '../../../../walletconnect/constants/Wallet';
 import { getChainById } from '../../../utils/Chainregistry';
 import { parseRawChainId, switchOrAddChain } from '../../../utils/evmChainUtils';
 import { AGGREGATOR_NATIVE_ADDRESS, LIMIT_ORDER_PROTOCOL } from '../constants/swap.constants';
+import { prepare1InchFusionPermit2 } from '../services/fusionOrderService';
+import type {
+  FusionEip2612Payload,
+  FusionPermit2Payload,
+  FusionPermit2PrepareResponse,
+} from '../types/swap.types';
 import { formatAmount } from '../utils/swapAmountUtils';
 import { parseSwapError } from '../utils/swapErrorHandler';
 import { ensureFusionAllowance, readAllowance } from './approvalExecutor';
@@ -16,6 +22,41 @@ export interface ExecuteFusionSwapDependencies {
   build1InchFusionOrder: (params: any) => Promise<any>;
   submit1InchFusionOrder: (payload: any, isCrossChain: boolean, isNative: boolean) => Promise<any>;
   getProvider: (type: WalletType) => any;
+  preparePermit2?: (params: {
+    chain: string;
+    tokenIn: string;
+    amount: string;
+    walletAddress: string;
+  }) => Promise<FusionPermit2PrepareResponse | null>;
+}
+
+async function signTypedDataWithFallback(
+  provider: any,
+  senderAddress: string,
+  typedData: unknown
+): Promise<string> {
+  try {
+    return await provider.request({
+      method: 'eth_signTypedData_v4',
+      params: [senderAddress, JSON.stringify(typedData)],
+    });
+  } catch (err1: any) {
+    if (!isUnsupportedMethodError(err1)) {
+      throw err1;
+    }
+    try {
+      return await provider.request({
+        method: 'eth_signTypedData',
+        params: [senderAddress, JSON.stringify(typedData)],
+      });
+    } catch (err2: any) {
+      if (!isUnsupportedMethodError(err2)) throw err2;
+      throw new Error(
+        'Your wallet does not support EIP-712 message signing (eth_signTypedData). ' +
+          'Please use a wallet that supports this feature (e.g., MetaMask, Rabby).'
+      );
+    }
+  }
 }
 function isUnsupportedMethodError(e: any): boolean {
   if (e instanceof TypeError) return true;
@@ -107,38 +148,108 @@ export async function execute1InchFusionSwap(
     );
   }
 
-  //Check / grant allowance
-  const currentAllowance = sellAsset.isNative
-    ? amountBN
-    : await readAllowance(
-        sellAsset.address,
-        senderAddress,
-        LIMIT_ORDER_PROTOCOL,
-        chainId,
-        provider
-      );
-  const requiresApproval = currentAllowance < amountBN;
+  const isSourceNative = sellAsset.isNative || isNativeAddress(sellAsset.address);
 
-  if (requiresApproval && onProgress) {
-    onProgress('approving');
+  // Check / grant allowance — for same-chain ERC-20 Fusion swaps, prefer off-chain
+  // EIP-2612 / Permit2 signatures (0 gas) before falling back to on-chain approve().
+  let usePermit2 = false;
+  let permit2Payload: FusionPermit2Payload | undefined;
+  let eip2612Payload: FusionEip2612Payload | undefined;
+  let permitHandled = false;
+
+  if (!isCrossChain && !isSourceNative) {
+    const permitChecker = deps.preparePermit2 ?? prepare1InchFusionPermit2;
+    const permitPlan = await permitChecker({
+      chain: chainSymbol,
+      tokenIn: sellAsset.address,
+      amount: amountBN.toString(),
+      walletAddress: senderAddress,
+    });
+
+    if (permitPlan?.mode === 'native' || permitPlan?.mode === 'router') {
+      permitHandled = true;
+    } else if (permitPlan?.mode === 'eip2612' && permitPlan.typedData) {
+      if (onProgress) onProgress('signing');
+      onBeforeWalletSign?.();
+      const permitSig = await signTypedDataWithFallback(
+        provider,
+        senderAddress,
+        permitPlan.typedData
+      );
+      if (!permitSig) {
+        throw new Error('Permit signature cancelled or empty — please try again');
+      }
+      const msg = (permitPlan.typedData.message || {}) as Record<string, unknown>;
+      eip2612Payload = {
+        signature: permitSig,
+        value: String(msg.value ?? amountBN.toString()),
+        nonce: String(msg.nonce ?? '0'),
+        deadline: String(msg.deadline ?? '0'),
+      };
+      permitHandled = true;
+    } else if (permitPlan?.mode === 'permit2') {
+      if (permitPlan.signatureRequired === false) {
+        usePermit2 = true;
+        permitHandled = true;
+      } else if (permitPlan.typedData) {
+        if (onProgress) onProgress('signing');
+        onBeforeWalletSign?.();
+        const permitSig = await signTypedDataWithFallback(
+          provider,
+          senderAddress,
+          permitPlan.typedData
+        );
+        if (!permitSig) {
+          throw new Error('Permit2 signature cancelled or empty — please try again');
+        }
+        const msg = (permitPlan.typedData.message || {}) as Record<string, unknown>;
+        const details = (msg.details || {}) as Record<string, unknown>;
+        usePermit2 = true;
+        permit2Payload = {
+          signature: permitSig,
+          amount: String(details.amount ?? amountBN.toString()),
+          expiration: String(details.expiration ?? '0'),
+          nonce: String(details.nonce ?? '0'),
+          sigDeadline: String(msg.sigDeadline ?? '0'),
+        };
+        permitHandled = true;
+      }
+    }
   }
 
-  const { useUnlimitedApproval } = useSwapStore.getState();
-  await ensureFusionAllowance(
-    sellAsset.address,
-    senderAddress,
-    amountBN,
-    provider,
-    chainId,
-    onBeforeWalletSign,
-    useUnlimitedApproval,
-    currentAllowance,
-    onApprovalTxHash
-  );
+  if (!permitHandled) {
+    const currentAllowance = isSourceNative
+      ? amountBN
+      : await readAllowance(
+          sellAsset.address,
+          senderAddress,
+          LIMIT_ORDER_PROTOCOL,
+          chainId,
+          provider
+        );
+    const requiresApproval = currentAllowance < amountBN;
 
-  // Allowance is now confirmed on-chain. Transition step to signing.
-  if (requiresApproval && onProgress) {
-    onProgress('signing');
+    if (requiresApproval && onProgress) {
+      onProgress('approving');
+    }
+
+    const { useUnlimitedApproval } = useSwapStore.getState();
+    await ensureFusionAllowance(
+      sellAsset.address,
+      senderAddress,
+      amountBN,
+      provider,
+      chainId,
+      onBeforeWalletSign,
+      useUnlimitedApproval,
+      currentAllowance,
+      onApprovalTxHash
+    );
+
+    // Allowance is now confirmed on-chain. Transition step to signing.
+    if (requiresApproval && onProgress) {
+      onProgress('signing');
+    }
   }
 
   //Pre-flight simulation
@@ -166,7 +277,6 @@ export async function execute1InchFusionSwap(
 
   const secretCount =
     quote.presets?.[preset]?.secretsCount || quote.presets?.[preset]?.secretCount || 1;
-  const isSourceNative = sellAsset.isNative || isNativeAddress(sellAsset.address);
 
   const fusionOrder = await deps.build1InchFusionOrder({
     quote,
@@ -175,8 +285,9 @@ export async function execute1InchFusionSwap(
     amount: amountBN.toString(),
     walletAddress: senderAddress,
     chain: chainSymbol,
-    // preset,
-    // permit: '',
+    ...(usePermit2 ? { usePermit2: true } : {}),
+    ...(permit2Payload ? { permit2: permit2Payload } : {}),
+    ...(eip2612Payload ? { eip2612: eip2612Payload } : {}),
     toChain: isCrossChain
       ? (() => {
           const chainInfo = getChainById(toChainId);
@@ -253,31 +364,7 @@ export async function execute1InchFusionSwap(
 
     if (onProgress) onProgress('signing');
     onBeforeWalletSign?.();
-    let signature: string | undefined;
-
-    try {
-      signature = await provider.request({
-        method: 'eth_signTypedData_v4',
-        params: [senderAddress, JSON.stringify(typedData)],
-      });
-    } catch (err1: any) {
-      if (!isUnsupportedMethodError(err1)) {
-        throw err1;
-      }
-      console.warn('[FusionExecutor] eth_signTypedData_v4 not supported, trying v3…');
-      try {
-        signature = await provider.request({
-          method: 'eth_signTypedData',
-          params: [senderAddress, JSON.stringify(typedData)],
-        });
-      } catch (err2: any) {
-        if (!isUnsupportedMethodError(err2)) throw err2;
-        throw new Error(
-          'Your wallet does not support EIP-712 message signing (eth_signTypedData). ' +
-            'Please use a wallet that supports this feature (e.g., MetaMask, Rabby).'
-        );
-      }
-    }
+    const signature = await signTypedDataWithFallback(provider, senderAddress, typedData);
 
     if (!signature) throw new Error('Signature cancelled or empty — please try again');
 

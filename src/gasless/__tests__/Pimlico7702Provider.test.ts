@@ -7,7 +7,6 @@ import {
   buildErc20ApproveCall,
   computeGasServiceFeeBreakdown,
   getPimlicoProxyUrl,
-  getWalletPaymasterUrl,
   isAllowed7702Delegation,
 } from '../pimlico';
 import type { Eip1193Provider, GaslessQuote, GaslessTokenInfo, WalletCapabilities } from '../types';
@@ -113,9 +112,29 @@ describe('Pimlico7702Provider', () => {
   });
 
   it('quotes and builds a signing request for batched approve + swap calls on Sepolia', async () => {
+    mockReadContract.mockResolvedValue(2_000_000n); // 2 USDC balance & allowance
     const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
       const body = init?.body ? JSON.parse(String(init.body)) : {};
-      const result = body.method === 'pimlico_getSupportedTokens' ? [] : { quotes: [] };
+      let result: unknown = { quotes: [] };
+      if (body.method === 'pimlico_getTokenQuotes') {
+        result = {
+          quotes: [
+            {
+              paymaster: TEST_PAYMASTER,
+              token: TEST_TOKEN.address,
+              postOpGas: '0x4a2e',
+              exchangeRate: '0x645f30',
+              exchangeRateNativeToUsd: '0x5b3a40',
+            },
+          ],
+        };
+      } else if (body.method === 'pimlico_getUserOperationGasPrice') {
+        result = {
+          slow: { maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x59682f00' },
+          standard: { maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x59682f00' },
+          fast: { maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x59682f00' },
+        };
+      }
       return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id ?? 1, result }), {
         headers: { 'Content-Type': 'application/json' },
       });
@@ -144,7 +163,8 @@ describe('Pimlico7702Provider', () => {
         calls: [approveCall],
       });
 
-      expect(quote.feeDisplay).toContain('$0.00');
+      expect(quote.feeDisplay).toContain('USDC');
+      expect(quote.feeDisplay).not.toContain('Sponsored');
 
       const signingReq = await pimlico.buildSigningRequest(
         quote,
@@ -172,13 +192,43 @@ describe('Pimlico7702Provider', () => {
     }
   });
 
-  it('gives the wallet a deployed https paymaster url when the override is set', () => {
-    vi.stubEnv('VITE_GASLESS_PAYMASTER_ORIGIN', 'https://site.example/');
-    expect(getWalletPaymasterUrl(8453)).toBe(
-      'https://site.example/api/gasless/pimlico?chainId=8453'
-    );
-    vi.stubEnv('VITE_GASLESS_PAYMASTER_ORIGIN', '');
-    expect(getWalletPaymasterUrl(8453)).toBe(getPimlicoProxyUrl(8453));
+  it('rejects quote upfront when no supported gas token is available instead of showing $0.00 Sponsored', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const result = body.method === 'pimlico_getSupportedTokens' ? [] : { quotes: [] };
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id ?? 1, result }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const pimlico = new Pimlico7702Provider();
+      await expect(
+        pimlico.quote({
+          fromChainId: 11155111,
+          toChainId: 11155111,
+          sellToken: { ...TEST_TOKEN, address: '0x0000000000000000000000000000000000000001' },
+          buyToken: { ...TEST_TOKEN, address: '0x0000000000000000000000000000000000000002' },
+          amount: '1000000',
+          humanAmount: '1',
+          senderAddress: TEST_SENDER,
+          calls: [
+            buildErc20ApproveCall(TEST_TOKEN.address as `0x${string}`, TEST_ROUTER, 1_000_000n),
+          ],
+        })
+      ).rejects.toMatchObject({
+        message: expect.stringContaining('Hold a supported gas token'),
+        fallbackToNormal: true,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('sends Pimlico calls to our backend, which holds the key', () => {
+    vi.stubEnv('VITE_BASE_SERVER_URL_TEST', 'https://api.example/api/v1/');
+    vi.stubEnv('VITE_BASE_SERVER_URL_PROD', 'https://api.example/api/v1/');
+    expect(getPimlicoProxyUrl(8453)).toBe('https://api.example/api/v1/gasless/rpc/8453');
     vi.unstubAllEnvs();
   });
 
@@ -356,7 +406,7 @@ describe('Pimlico7702Provider', () => {
     const sendCallsWithToken = buildWalletSendCallsRequest(TEST_SENDER, withGasToken);
     expect(sendCallsWithToken.method).toBe('wallet_sendCalls');
     expect(sendCallsWithToken.params[0].capabilities.paymasterService).toEqual({
-      url: expect.stringContaining('/api/gasless/pimlico?chainId=8453'),
+      url: expect.stringContaining('/gasless/rpc/8453'),
       context: { token: getAddress(TEST_TOKEN.address) },
     });
 
@@ -371,7 +421,7 @@ describe('Pimlico7702Provider', () => {
     );
     const sendCallsNoToken = buildWalletSendCallsRequest(TEST_SENDER, withoutGasToken);
     expect(sendCallsNoToken.params[0].capabilities.paymasterService).toEqual({
-      url: expect.stringContaining('/api/gasless/pimlico?chainId=8453'),
+      url: expect.stringContaining('/gasless/rpc/8453'),
     });
     expect(sendCallsNoToken.params[0].capabilities.paymasterService).not.toHaveProperty('context');
   });

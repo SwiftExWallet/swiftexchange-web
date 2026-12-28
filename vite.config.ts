@@ -3,55 +3,11 @@ import react from '@vitejs/plugin-react';
 
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
-import { type Plugin, defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import removeConsole from 'vite-plugin-remove-console';
 
-function pimlicoDevProxyPlugin(apiKey: string): Plugin {
-  return {
-    name: 'pimlico-dev-proxy',
-    configureServer(server) {
-      server.middlewares.use('/api/gasless/pimlico', async (req, res) => {
-        if (req.method !== 'POST') {
-          res.statusCode = 405;
-          res.end(JSON.stringify({ error: 'Method not allowed' }));
-          return;
-        }
-        if (!apiKey) {
-          res.statusCode = 503;
-          res.end(JSON.stringify({ error: 'PIMLICO_API_KEY not set in env' }));
-          return;
-        }
-        const url = new URL(req.url || '', 'http://localhost');
-        const chainId = url.searchParams.get('chainId');
-        const chunks: Buffer[] = [];
-        req.on('data', chunk => chunks.push(chunk));
-        req.on('end', async () => {
-          try {
-            const upstream = await fetch(
-              `https://api.pimlico.io/v2/${chainId}/rpc?apikey=${encodeURIComponent(apiKey)}`,
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: Buffer.concat(chunks).toString('utf8'),
-              }
-            );
-            const text = await upstream.text();
-            res.statusCode = upstream.status;
-            res.setHeader('Content-Type', 'application/json');
-            res.end(text);
-          } catch {
-            res.statusCode = 502;
-            res.end(JSON.stringify({ error: 'Failed to reach Pimlico' }));
-          }
-        });
-      });
-    },
-  };
-}
-
-export default defineConfig(({ command, mode }) => {
-  const env = loadEnv(mode, process.cwd(), '');
+export default defineConfig(({ command }) => {
   return {
     define: {
       ...(process.env.VITEST ? {} : { global: 'globalThis' }),
@@ -100,7 +56,6 @@ export default defineConfig(({ command, mode }) => {
     },
 
     plugins: [
-      pimlicoDevProxyPlugin(env.PIMLICO_API_KEY || ''),
       react(),
       tailwindcss(),
       command === 'build' &&
