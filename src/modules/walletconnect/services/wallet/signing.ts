@@ -128,6 +128,48 @@ function normalizeUserRejection(err: unknown): WalletSignError | null {
 // SIWE (EIP-4361) personal_sign — multi-fallback with strict timeout & abort
 // ---------------------------------------------------------------------------
 
+function isPersonalSignParamError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: number | string; message?: string; isTimeout?: boolean };
+  if (e.isTimeout || e.code === 'TIMEOUT' || e.code === 'USER_CANCELLED' || e.code === -32002) {
+    return false;
+  }
+  if (e.code === -32602) return true;
+  const msg = String(e.message || '').toLowerCase();
+  if (msg.includes('timeout') || msg.includes('timed out') || msg.includes('pending')) return false;
+  return /invalid param|invalid argument|checksum|invalid address|bad address|expected.*address|expected.*string|wrong.*order|invalid type|malformed|parsing/.test(
+    msg
+  );
+}
+
+async function tryPersonalSignVariants(
+  dispatch: (params: unknown[]) => Promise<string>,
+  hexMsg: string,
+  lowerAddr: string,
+  checksumAddr: string
+): Promise<string> {
+  const variants: unknown[][] = [[hexMsg, lowerAddr]];
+  if (checksumAddr !== lowerAddr) {
+    variants.push([hexMsg, checksumAddr]);
+  }
+  variants.push([lowerAddr, hexMsg]);
+
+  let lastErr: unknown;
+  for (let i = 0; i < variants.length; i++) {
+    try {
+      return await dispatch(variants[i]);
+    } catch (err) {
+      const rej = normalizeUserRejection(err);
+      if (rej) throw rej;
+      lastErr = err;
+      if (!isPersonalSignParamError(err)) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
+}
+
 export async function signSiweMessage(
   evmAddress: string,
   provider: unknown,
@@ -173,6 +215,7 @@ export async function signSiweMessage(
     };
 
     if (wcProvider?.client && wcProvider?.session?.topic) {
+      const wcClient = wcProvider.client;
       await ensureRelayerTransportOpen(wcProvider);
       const topic = wcProvider.session.topic;
       const sessionChains: string[] = wcProvider.session.namespaces?.eip155?.chains || [];
@@ -187,48 +230,20 @@ export async function signSiweMessage(
           ? requestedChain
           : defaultChain;
 
-      try {
-        const signature = await wcProvider.client.request({
-          topic,
-          chainId: targetChain,
-          request: {
-            method: 'personal_sign',
-            params: [hexMsg, lowerAddr],
-          },
-        });
-        return signature;
-      } catch (err1) {
-        const rej = normalizeUserRejection(err1);
-        if (rej) throw rej;
-        try {
-          const signature = await wcProvider.client.request({
+      return tryPersonalSignVariants(
+        params =>
+          wcClient.request({
             topic,
             chainId: targetChain,
             request: {
               method: 'personal_sign',
-              params: [hexMsg, checksumAddr],
+              params,
             },
-          });
-          return signature;
-        } catch (err2) {
-          const rej2 = normalizeUserRejection(err2);
-          if (rej2) throw rej2;
-          try {
-            const signature = await wcProvider.client.request({
-              topic,
-              chainId: targetChain,
-              request: {
-                method: 'personal_sign',
-                params: [lowerAddr, hexMsg],
-              },
-            });
-            return signature;
-          } catch (err3) {
-            const rej3 = normalizeUserRejection(err3);
-            if (rej3) throw rej3;
-          }
-        }
-      }
+          }),
+        hexMsg,
+        lowerAddr,
+        checksumAddr
+      );
     }
 
     // 2. Standard EIP-1193 / Injected provider dispatch
@@ -237,36 +252,17 @@ export async function signSiweMessage(
     };
 
     if (injected && typeof injected.request === 'function') {
-      try {
-        const signature = await injected.request({
-          method: 'personal_sign',
-          params: [hexMsg, lowerAddr],
-        });
-        return signature;
-      } catch (err1) {
-        const rej = normalizeUserRejection(err1);
-        if (rej) throw rej;
-        try {
-          const signature = await injected.request({
+      const injectedRequest = injected.request.bind(injected);
+      return tryPersonalSignVariants(
+        params =>
+          injectedRequest({
             method: 'personal_sign',
-            params: [hexMsg, checksumAddr],
-          });
-          return signature;
-        } catch (err2) {
-          const rej2 = normalizeUserRejection(err2);
-          if (rej2) throw rej2;
-          try {
-            const signature = await injected.request({
-              method: 'personal_sign',
-              params: [lowerAddr, hexMsg],
-            });
-            return signature;
-          } catch (err3) {
-            const rej3 = normalizeUserRejection(err3);
-            if (rej3) throw rej3;
-          }
-        }
-      }
+            params,
+          }),
+        hexMsg,
+        lowerAddr,
+        checksumAddr
+      );
     }
 
     // 3. Fallback to ethers BrowserProvider

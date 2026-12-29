@@ -135,12 +135,18 @@ async function restoreSession(
   if (Date.now() / 1000 > expiry) {
     console.warn(`[WalletService] Restored session for '${providerKey}' is expired`);
     try {
-      await provider.disconnect();
+      const connector = (provider as any).__universalConnector;
+      if (connector?.disconnect) {
+        await connector.disconnect();
+      } else {
+        await provider.disconnect();
+      }
     } catch (err) {
       console.error('Disconnect error:', err);
     }
     await destroyProvider(provider);
     ctx.providers.delete(providerKey);
+    ctx.connectors?.delete(providerKey);
     ctx.sessions.delete(type);
     return null;
   }

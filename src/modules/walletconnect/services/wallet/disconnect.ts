@@ -57,6 +57,7 @@ export async function disconnect(ctx: WalletServiceContext, type: WalletType): P
     for (const [key, p] of Array.from(ctx.providers.entries())) {
       if (p === provider) {
         ctx.providers.delete(key);
+        ctx.connectors?.delete(key);
         // Also clear pending-init cache for this key so a fresh Core is created
         clearPendingProviderInit(key);
       }
@@ -66,9 +67,13 @@ export async function disconnect(ctx: WalletServiceContext, type: WalletType): P
   for (const t of sharedTypes) {
     ctx.isSignRequestInFlight.set(t, false);
     ctx.providers.delete(t);
+    ctx.connectors?.delete(t);
     clearPendingProviderInit(t);
   }
   // Also clear the 'unified' key in case this was a unified session
+  if (isUnifiedProvider) {
+    ctx.connectors?.delete('unified');
+  }
   clearPendingProviderInit('unified');
 
   for (const t of sharedTypes) {

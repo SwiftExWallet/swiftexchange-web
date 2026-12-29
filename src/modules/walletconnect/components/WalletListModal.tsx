@@ -65,7 +65,6 @@ const WalletListModalContent: React.FC = () => {
     connectedWallets,
     isModalOpen,
     closeModal,
-    cancelConnection,
     connectWallet,
     connectUnified,
     disconnect,
@@ -81,7 +80,6 @@ const WalletListModalContent: React.FC = () => {
       connectedWallets: s.connectedWallets,
       isModalOpen: s.isModalOpen,
       closeModal: s.closeModal,
-      cancelConnection: s.cancelConnection,
       connectWallet: s.connectWallet,
       connectUnified: s.connectUnified,
       disconnect: s.disconnect,
@@ -104,11 +102,17 @@ const WalletListModalContent: React.FC = () => {
   const [disconnectingType, setDisconnectingType] = useState<WalletType | null>(null);
   const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
 
+  const copyTimerRef = useRef<number | null>(null);
+
   const handleCopyAddress = useCallback((address: string) => {
     if (!address || !navigator?.clipboard) return;
     navigator.clipboard.writeText(address).catch(() => undefined);
     setCopiedAddress(address);
-    window.setTimeout(() => setCopiedAddress(prev => (prev === address ? null : prev)), 1600);
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedAddress(prev => (prev === address ? null : prev));
+      copyTimerRef.current = null;
+    }, 1600);
   }, []);
   const [viewMode, setViewMode] = useState<'onboarding' | 'wallets'>(() => {
     const state = useWalletStore.getState();
@@ -256,6 +260,7 @@ const WalletListModalContent: React.FC = () => {
     return () => {
       if (connectTimeoutRef.current) window.clearTimeout(connectTimeoutRef.current);
       if (errorTimeoutRef.current) window.clearTimeout(errorTimeoutRef.current);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
 
@@ -441,7 +446,6 @@ const WalletListModalContent: React.FC = () => {
       connectWallet,
       connectingWallet,
       disconnectingType,
-      handleComplete,
       clearConnectTimeout,
       startConnectTimeout,
       showError,
@@ -472,15 +476,15 @@ const WalletListModalContent: React.FC = () => {
     )
       return;
     clearConnectTimeout();
+    clearErrorTimeout();
     setConnectingWallet(null);
     setError(null);
     setViewMode('wallets');
-    cancelConnection();
     closeModal();
   }, [
     activeAgent.deriveState,
-    cancelConnection,
     clearConnectTimeout,
+    clearErrorTimeout,
     closeModal,
     connectionStatus.evm?.state,
     disconnectingType,

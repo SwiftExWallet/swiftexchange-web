@@ -261,25 +261,57 @@ export function handleSessionUpdate(
   const session = ctx.sessions.get(type);
   if (!session) return;
 
+  const prevAddress = type === 'evm' ? session.evmAddress : session.stellarAddress;
+  let newAddress: string | undefined;
+
   if (type === 'evm' && namespaces.eip155) {
     const account: string | undefined = namespaces.eip155.accounts?.[0];
-    if (account) {
-      const [, chainIdStr, address] = account.split(':');
-      session.evmAddress = address;
-      session.evmChainId = parseInt(chainIdStr, 10);
+    if (typeof account === 'string') {
+      const parts = account.split(':');
+      if (parts.length >= 3) {
+        const [, chainIdStr, address] = parts;
+        const parsedChainId = parseInt(chainIdStr, 10);
+        if (address && address.startsWith('0x') && address.length >= 8) {
+          session.evmAddress = address;
+          newAddress = address;
+          if (Number.isFinite(parsedChainId)) {
+            session.evmChainId = parsedChainId;
+          }
+        }
+      }
     }
   } else if (type === 'stellar' && namespaces.stellar) {
     const account: string | undefined = namespaces.stellar.accounts?.[0];
-    if (account) {
-      const [, chainId, address] = account.split(':');
-      session.stellarAddress = address;
-      session.stellarChainId = chainId;
+    if (typeof account === 'string') {
+      const parts = account.split(':');
+      if (parts.length >= 3) {
+        const [, chainId, address] = parts;
+        if (
+          address &&
+          (address.startsWith('G') || address.startsWith('C') || /^[A-Z0-9]+$/i.test(address)) &&
+          address.length >= 20
+        ) {
+          session.stellarAddress = address;
+          session.stellarChainId = chainId;
+          newAddress = address;
+        }
+      }
     }
   }
 
   ctx.sessions.set(type, session);
   ctx.saveSession();
   ctx.emitState(type, 'connected');
+
+  if (
+    newAddress &&
+    prevAddress &&
+    (type === 'evm'
+      ? newAddress.toLowerCase() !== prevAddress.toLowerCase()
+      : newAddress !== prevAddress)
+  ) {
+    ctx.onAccountChanged?.(type, newAddress, prevAddress);
+  }
 }
 
 export function handleDisconnect(ctx: WalletServiceContext, type: WalletType): void {

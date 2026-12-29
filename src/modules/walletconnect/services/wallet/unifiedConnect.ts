@@ -98,6 +98,20 @@ export async function connectUnified(
       ctx.emitState('stellar', 'idle');
     }
 
+    if (!result.evm && !result.stellar) {
+      try {
+        const connector = (provider as any).__universalConnector;
+        if (connector?.disconnect) {
+          await connector.disconnect();
+        } else {
+          await provider.disconnect?.();
+        }
+      } catch {
+        // ignore
+      }
+      throw new Error('Wallet approved session without any supported EVM or Stellar accounts');
+    }
+
     console.info(`[WalletConnect:${networkTag}] ✓ Unified session established:`, {
       peer: meta.peerName,
       evm: result.evm ? `${result.evm.evmAddress} (Chain ${result.evm.evmChainId})` : 'none',

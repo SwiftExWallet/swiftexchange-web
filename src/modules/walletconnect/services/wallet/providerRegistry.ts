@@ -817,12 +817,14 @@ export async function connectWithReownModal(options: {
   ctx.modals.set(key, modalHandle);
 
   return new Promise((resolve, reject) => {
+    let settled = false;
     let sessionResolved = false;
     let modalOpened = false;
     let unsubscribeAppKit: (() => void) | undefined;
     let closeCheckTimer: ReturnType<typeof setTimeout> | undefined;
 
     const onDisplayUri = (uri: string) => {
+      if (settled) return;
       console.info(`${logTag} WC URI generated — opening Reown modal/deeplink`);
       ctx.openMobileDeepLink(walletId, uri);
       const token = localStorage.getItem('device_token');
@@ -856,21 +858,33 @@ export async function connectWithReownModal(options: {
       }
     };
 
-    ctx.cancelActiveConnection = (reason = 'Connection cancelled by user') => {
+    const settleReject = (err: Error, abortPairing = false) => {
+      if (settled) return;
+      settled = true;
+      if (abortPairing) {
+        try {
+          provider.abortPairing?.();
+        } catch {
+          // ignore
+        }
+      }
       cleanup();
       modalHandle.closeModal();
-      reject(new Error(reason));
+      reject(err);
+    };
+
+    ctx.cancelActiveConnection = (reason = 'Connection cancelled by user') => {
+      settleReject(new Error(reason), true);
     };
 
     const timeout = setTimeout(() => {
       console.warn(`${logTag} Connection timed out after ${timeoutMs / 1000}s`);
-      cleanup();
-      modalHandle.closeModal();
-      reject(new Error('Connection timeout'));
+      settleReject(new Error('Connection timeout'), true);
     }, timeoutMs);
 
     if (typeof appKit?.subscribeState === 'function') {
       unsubscribeAppKit = appKit.subscribeState((state: { open?: boolean }) => {
+        if (settled) return;
         if (state?.open) {
           modalOpened = true;
           if (closeCheckTimer) {
@@ -882,13 +896,11 @@ export async function connectWithReownModal(options: {
           // UniversalConnector.connect() calls appKit.close() BEFORE returning { session }.
           // Defer briefly and check provider.session so a completed session is never aborted.
           closeCheckTimer = setTimeout(() => {
-            if (!sessionResolved && !provider.session) {
+            if (!settled && !sessionResolved && !provider.session) {
               console.info(
                 `${logTag} Modal closed before session resolved — treating as user cancel`
               );
-              cleanup();
-              provider.abortPairing?.();
-              reject(new Error('User closed the modal'));
+              settleReject(new Error('User closed the modal'), true);
             }
           }, 150);
         }
@@ -901,6 +913,7 @@ export async function connectWithReownModal(options: {
       if (typeof appKit?.open === 'function') {
         await appKit.open();
       }
+      if (settled) return null;
       if (connectParams) {
         return provider.connect(connectParams);
       }
@@ -913,6 +926,12 @@ export async function connectWithReownModal(options: {
 
     runConnect()
       .then((session: any) => {
+        if (settled) return;
+        if (!session) {
+          settleReject(new Error('Connection cancelled by user'));
+          return;
+        }
+        settled = true;
         sessionResolved = true;
         console.info(`${logTag} ✓ Session established`);
         cleanup();
@@ -920,10 +939,9 @@ export async function connectWithReownModal(options: {
         resolve(session);
       })
       .catch((err: any) => {
+        if (settled) return;
         console.error(`${logTag} ✕ Connection failed:`, err?.message ?? err);
-        cleanup();
-        modalHandle.closeModal();
-        reject(err);
+        settleReject(err instanceof Error ? err : new Error(String(err)));
       });
   });
 }
