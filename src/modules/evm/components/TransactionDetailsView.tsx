@@ -36,7 +36,20 @@ interface TransactionDetailsViewProps {
   onRefresh?: () => void;
   backendStatus?: any;
   onClose?: () => void;
+  embedded?: boolean;
 }
+
+const formatCompactNumber = (raw: string | number | undefined | null): string => {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  const str = String(raw).trim();
+  const num = Number(str);
+  if (!Number.isFinite(num)) return str;
+  if (num !== 0 && Math.abs(num) < 0.000001) return '<0.000001';
+  if (str.includes('.') && str.split('.')[1].length > 6) {
+    return num.toFixed(6).replace(/\.?0+$/, '');
+  }
+  return str;
+};
 
 const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
   transaction,
@@ -46,6 +59,7 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
   onRefresh,
   backendStatus,
   onClose,
+  embedded = false,
 }) => {
   const { t } = useTranslation('trading');
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -62,9 +76,7 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
 
   const txProvider = (transaction as any).provider;
   const isFusion = txProvider === 'ONEINCH_FUSION' || txProvider === 'ONEINCH_FUSION_PLUS';
-
   const isNearIntent = txProvider === 'NEARINTENT';
-
   const isLocal = 'type' in transaction;
   const isBackendOrder = (transaction as any).isBackendOrder;
 
@@ -95,19 +107,18 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
     ) {
       return 'failed';
     }
-    return 'pending'; // created, pending, partially_filled, refunding, etc.
+    return 'pending';
   };
   const status = getStatusType(rawStatus);
   const type = isLocal ? (transaction as LocalTransactionWithStatus).type : 'transaction';
   const description = isLocal ? (transaction as LocalTransactionWithStatus).description : null;
 
   const cleanLabel = (desc: string | null | undefined, defaultType: string) => {
-    if (!desc) return `${defaultType.charAt(0).toUpperCase() + defaultType.slice(1)} Transaction`;
+    if (!desc) return `${defaultType.charAt(0).toUpperCase() + defaultType.slice(1)}`;
     return desc.replace(/\s*\(Step \d+\/\d+\)/i, '').replace(/\s*for Swap/i, '');
   };
 
   const displayType = isLocal ? (description ? cleanLabel(description, type) : type) : type;
-
   const txHash = transaction.hash;
   const fromChainSymbol = (transaction as any).fromChainSymbol;
 
@@ -153,11 +164,10 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
   const destinationHash =
     backendStatus?.destinationHash ||
     (isLocal ? (transaction as LocalTransactionWithStatus).destinationHash : null);
-  const getTransactionAssetSymbol = (t: any): string => {
-    if (t.isBackendOrder) {
-      return t.fromToken || '';
-    }
-    const desc = t.description || '';
+
+  const getTransactionAssetSymbol = (txItem: any): string => {
+    if (txItem.isBackendOrder) return txItem.fromToken || '';
+    const desc = txItem.description || '';
     const swapMatch = desc.match(/Swap\s+(?:[\d.]+\s+)?([A-Za-z0-9]+)/i);
     if (swapMatch) return swapMatch[1];
     const approveMatch = desc.match(/Approve\s+([A-Za-z0-9]+)/i);
@@ -167,20 +177,21 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
     return '';
   };
 
-  let assetLogo = undefined;
+  let assetLogo: string | undefined;
   let assetSymbol = '';
   if (!isLocal) {
     const tx = transaction as TransactionItem;
     assetSymbol = formatAssetName(tx);
     if (tx.asset) assetLogo = getGlobalAssetMetadata(tx.asset)?.logoURI;
-    if (!assetLogo && tx.rawContract?.address)
+    if (!assetLogo && tx.rawContract?.address) {
       assetLogo = getAssetByAddress(chainId, tx.rawContract.address)?.logoURI;
+    }
   } else {
     assetSymbol = getTransactionAssetSymbol(transaction);
     if (assetSymbol) assetLogo = getGlobalAssetMetadata(assetSymbol)?.logoURI;
   }
 
-  const getStatusDisplay = () => {
+  const getStatusBadge = () => {
     const rawLower = (rawStatus || '').toLowerCase();
     const labelMap: Record<string, string> = {
       pending: t('transactions.statusPending'),
@@ -196,27 +207,27 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
 
     if (status === 'pending') {
       return (
-        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wide bg-yellow-500/10 border border-yellow-500/25 text-yellow-400 inline-flex items-center gap-1.5">
-          <Loader2 size={12} className="animate-spin" /> {displayLabel}
+        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-400 inline-flex items-center gap-1.5">
+          <Loader2 size={11} className="animate-spin" /> {displayLabel}
         </span>
       );
     }
     if (status === 'success') {
       return (
-        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wide bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 inline-flex items-center gap-1.5">
-          <Check size={12} /> {displayLabel}
+        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 inline-flex items-center gap-1">
+          <Check size={11} /> {displayLabel}
         </span>
       );
     }
     if (rawLower === 'expired' || rawLower === 'refunded') {
       return (
-        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wide bg-amber-500/10 border border-amber-500/25 text-amber-400 inline-flex items-center gap-1.5">
+        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-400 inline-flex items-center gap-1">
           {displayLabel}
         </span>
       );
     }
     return (
-      <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wide bg-rose-500/10 border border-rose-500/25 text-rose-400 inline-flex items-center gap-1.5">
+      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/10 text-rose-400 inline-flex items-center gap-1">
         {displayLabel}
       </span>
     );
@@ -224,7 +235,7 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
 
   const amountIn = (transaction as any).amountIn;
   const amount = isBackendOrder
-    ? `- ${amountIn}`
+    ? `-${formatCompactNumber(amountIn)}`
     : isLocal
       ? '—'
       : getDisplayAmountWithSign(formatTxAmount(transaction as TransactionItem), incoming, isSelf);
@@ -234,235 +245,240 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
       ? ''
       : formatAssetName(transaction as TransactionItem);
 
+  const wrapperClasses = embedded
+    ? 'flex flex-col bg-transparent'
+    : 'flex flex-col h-full bg-[var(--color-bg-secondary)] rounded-2xl overflow-hidden border border-[var(--color-border)]/70';
+
   return (
-    <div className="flex flex-col h-full bg-secondary rounded-2xl overflow-hidden border border-color shadow-sm">
-      <div className="bg-tertiary/30 p-8 flex flex-col items-center justify-center border-b border-color relative">
-        {(isLocal || onClose) && (
-          <div className="absolute top-6 right-6 flex items-center gap-2">
-            {isLocal && (
+    <div className={wrapperClasses}>
+      {/* Compact Hero */}
+      <div className="px-5 py-5 flex flex-col items-center justify-center border-b border-[var(--color-border)]/50 relative">
+        {((isLocal && onRefresh) || onClose) && (
+          <div className="absolute top-3.5 right-3.5 flex items-center gap-1.5">
+            {isLocal && onRefresh && (
               <button
+                type="button"
                 onClick={onRefresh}
-                className="p-2.5 rounded-xl bg-tertiary hover:bg-tertiary/80 text-muted hover:text-primary transition-all active:scale-95 shadow-sm"
+                aria-label="Refresh status"
                 title="Refresh Status"
+                className="w-8 h-8 flex items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] transition-colors cursor-pointer"
               >
-                <RefreshCw size={18} className={status === 'pending' ? 'animate-spin' : ''} />
+                <RefreshCw size={15} className={status === 'pending' ? 'animate-spin' : ''} />
               </button>
             )}
             {onClose && (
               <button
+                type="button"
                 onClick={onClose}
-                className="p-2.5 rounded-xl bg-tertiary hover:bg-tertiary/80 text-muted hover:text-primary transition-all active:scale-95 shadow-sm"
+                aria-label="Close details"
                 title="Close Details"
+                className="w-8 h-8 flex items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] transition-colors cursor-pointer"
               >
-                <X size={18} />
+                <X size={16} />
               </button>
             )}
           </div>
         )}
-        <div className="relative w-20 h-20 mb-6">
+
+        <div className="relative w-12 h-12 mb-3">
           <div
-            className={`w-full h-full rounded-full flex items-center justify-center shadow-inner border border-color overflow-hidden bg-primary ${type === 'approval' ? 'bg-blue-500/10 border-blue-500/20' : 'bg-tertiary'}`}
+            className={`w-12 h-12 rounded-full flex items-center justify-center border border-[var(--color-border)]/70 overflow-hidden bg-[var(--color-bg-tertiary)] ${
+              type === 'approval' ? 'bg-blue-500/10 border-blue-500/25' : ''
+            }`}
           >
             {type === 'approval' ? (
-              <ShieldCheck className="w-10 h-10 text-blue-500" />
+              <ShieldCheck className="w-6 h-6 text-blue-400" />
             ) : assetLogo ? (
               <img
                 src={assetLogo}
                 alt={assetSymbol || chainSymbol}
-                className="w-full h-full object-cover rounded-full"
+                className="w-full h-full object-cover"
               />
             ) : (
-              <div className="text-lg font-black text-primary">
+              <span className="text-sm font-bold text-[var(--color-text-primary)]">
                 {assetSymbol ? assetSymbol.slice(0, 3).toUpperCase() : chainSymbol.slice(0, 2)}
-              </div>
+              </span>
             )}
           </div>
           {logoUrl && (
             <img
               src={logoUrl}
               alt={chainSymbol}
-              className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full border-2 border-secondary object-cover bg-secondary animate-fade-in"
+              className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full border-2 border-[var(--color-bg-secondary)] object-cover bg-[var(--color-bg-secondary)]"
             />
           )}
         </div>
+
         {!isLocal || isBackendOrder ? (
-          <div className="text-center mb-2">
-            <div className="text-3xl font-black text-primary tracking-tight mb-1">
-              {amount} <span className="text-xl text-muted font-bold ml-1">{assetName}</span>
+          <div className="text-center">
+            <div
+              className="text-2xl font-bold text-[var(--color-text-primary)] tracking-tight tabular-nums leading-tight"
+              title={String(amountIn ?? '')}
+            >
+              {amount}{' '}
+              <span className="text-base font-semibold text-[var(--color-text-muted)]">
+                {assetName}
+              </span>
             </div>
-            <div className="text-sm font-semibold text-muted">{cleanLabel(description, type)}</div>
+            <div className="text-xs font-medium text-[var(--color-text-muted)] mt-1">
+              {cleanLabel(description, type)}
+            </div>
           </div>
         ) : (
-          <div className="text-2xl font-black text-primary tracking-tight text-center max-w-[80%] leading-tight mb-2">
+          <div className="text-lg font-bold text-[var(--color-text-primary)] tracking-tight text-center max-w-[85%] leading-snug">
             {cleanLabel(description, type)}
           </div>
         )}
-        <div className="flex items-center gap-2.5 mt-2">
-          {getStatusDisplay()}
-          <span
-            className={`text-[11px] font-semibold text-muted uppercase tracking-wider px-2.5 py-1 rounded-full border border-color/40 ${type === 'approval' ? 'bg-blue-500/10 text-blue-400 border-blue-500/25' : 'bg-tertiary/50'}`}
-          >
-            {isLocal ? displayType : (transaction as TransactionItem).category}
-          </span>
-        </div>
+
+        <div className="flex items-center gap-2 mt-2.5">{getStatusBadge()}</div>
       </div>
 
-      <div className="p-4 space-y-8 overflow-y-auto flex-1 custom-scrollbar">
+      {/* Body */}
+      <div className="px-4 sm:px-5 py-4 space-y-5 overflow-y-auto flex-1">
         {isBackendOrder && (
-          <>
-            <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
-              <h4 className="text-xs font-bold text-muted uppercase tracking-wider">
-                {t('transactions.orderDetails')}
-              </h4>
+          <div className="space-y-2">
+            <h4 className="text-[10.5px] font-semibold text-[var(--color-text-muted)] uppercase tracking-wider px-0.5">
+              {t('transactions.orderDetails')}
+            </h4>
 
-              <div className="bg-tertiary/20 rounded-2xl border border-color/40 p-4 space-y-4 shadow-inner">
-                {/* You Pay Section */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center border border-color/30 overflow-hidden shrink-0 shadow-sm">
-                      {getGlobalAssetMetadata((transaction as any).fromToken)?.logoURI ? (
-                        <img
-                          src={getGlobalAssetMetadata((transaction as any).fromToken)?.logoURI}
-                          alt={(transaction as any).fromToken}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <span className="text-xs font-black text-primary">
-                          {(transaction as any).fromToken?.slice(0, 2).toUpperCase()}
-                        </span>
-                      )}
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-muted block uppercase tracking-wider font-bold opacity-60">
-                        {t('transactions.youPay')}
-                      </span>
-                      <div className="flex items-baseline gap-1">
-                        <span className="text-base font-black text-primary font-mono leading-none">
-                          {(transaction as any).amountIn}
-                        </span>
-                        <span className="text-xs font-black text-muted leading-none">
-                          {(transaction as any).fromToken}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Source Chain */}
-                  <div className="flex items-center gap-1.5 bg-tertiary/50 px-2.5 py-1 rounded-xl border border-color/20 shadow-sm">
-                    {getChainLogoUrl((transaction as any).fromChainSymbol || chainId) && (
+            <div className="bg-[var(--color-bg-tertiary)]/60 rounded-xl border border-[var(--color-border)]/60 p-3.5 space-y-2.5">
+              {/* You Pay */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-full bg-[var(--color-bg-secondary)] flex items-center justify-center border border-[var(--color-border)]/60 overflow-hidden shrink-0">
+                    {getGlobalAssetMetadata((transaction as any).fromToken)?.logoURI ? (
                       <img
-                        src={getChainLogoUrl((transaction as any).fromChainSymbol || chainId)}
-                        alt=""
-                        className="w-4 h-4 rounded-full bg-primary"
+                        src={getGlobalAssetMetadata((transaction as any).fromToken)?.logoURI}
+                        alt={(transaction as any).fromToken}
+                        className="w-full h-full object-cover"
                       />
-                    )}
-                    <span className="text-xs font-bold text-primary font-mono">
-                      {(transaction as any).fromChainSymbol}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Vertical Divider Arrow */}
-                <div className="flex items-center justify-center py-1">
-                  <div className="h-px bg-color/50 flex-1" />
-                  <div className="mx-3 p-1.5 rounded-full bg-primary border border-color shadow-sm text-muted animate-pulse">
-                    <ArrowDown size={14} />
-                  </div>
-                  <div className="h-px bg-color/50 flex-1" />
-                </div>
-
-                {/* You Receive Section */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center border border-color/30 overflow-hidden shrink-0 shadow-sm">
-                      {getGlobalAssetMetadata((transaction as any).toToken)?.logoURI ? (
-                        <img
-                          src={getGlobalAssetMetadata((transaction as any).toToken)?.logoURI}
-                          alt={(transaction as any).toToken}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <span className="text-xs font-black text-primary">
-                          {(transaction as any).toToken?.slice(0, 2).toUpperCase()}
-                        </span>
-                      )}
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-muted block uppercase tracking-wider font-bold opacity-60">
-                        {t('transactions.youReceive')}
+                    ) : (
+                      <span className="text-[10px] font-bold text-[var(--color-text-primary)]">
+                        {(transaction as any).fromToken?.slice(0, 2).toUpperCase()}
                       </span>
-                      <div className="flex items-baseline gap-1">
-                        <span
-                          className="text-base font-black text-primary font-mono tabular-nums leading-none"
-                          title={String((transaction as any).amountOut ?? '')}
-                        >
-                          {(() => {
-                            const raw = String((transaction as any).amountOut ?? '');
-                            const num = Number(raw);
-                            return Number.isFinite(num) &&
-                              raw.includes('.') &&
-                              raw.split('.')[1].length > 6
-                              ? num.toFixed(6).replace(/\.?0+$/, '')
-                              : raw;
-                          })()}
-                        </span>
-                        <span className="text-xs font-black text-muted leading-none">
-                          {(transaction as any).toToken}
-                        </span>
-                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-[var(--color-text-muted)] block uppercase tracking-wider font-medium leading-none mb-1">
+                      {t('transactions.youPay')}
+                    </span>
+                    <div className="text-[13.5px] font-semibold text-[var(--color-text-primary)] tabular-nums truncate leading-none">
+                      {formatCompactNumber((transaction as any).amountIn)}{' '}
+                      <span className="text-xs font-medium text-[var(--color-text-muted)]">
+                        {(transaction as any).fromToken}
+                      </span>
                     </div>
                   </div>
+                </div>
 
-                  {/* Destination Chain */}
-                  <div className="flex items-center gap-1.5 bg-tertiary/50 px-2.5 py-1 rounded-xl border border-color/20 shadow-sm">
-                    {getChainLogoUrl(
-                      (transaction as any).toChainSymbol ||
-                        (transaction as any).fromChainSymbol ||
-                        chainId
-                    ) && (
+                <span className="inline-flex items-center gap-1.5 bg-[var(--color-bg-secondary)] px-2 py-1 rounded-lg border border-[var(--color-border)]/60 shrink-0">
+                  {getChainLogoUrl((transaction as any).fromChainSymbol || chainId) && (
+                    <img
+                      src={getChainLogoUrl((transaction as any).fromChainSymbol || chainId)}
+                      alt=""
+                      className="w-3.5 h-3.5 rounded-full"
+                    />
+                  )}
+                  <span className="text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                    {(transaction as any).fromChainSymbol}
+                  </span>
+                </span>
+              </div>
+
+              {/* Clean divider */}
+              <div className="flex items-center gap-2 py-0.5">
+                <div className="h-px bg-[var(--color-border)]/50 flex-1" />
+                <div className="w-6 h-6 rounded-full bg-[var(--color-bg-secondary)] border border-[var(--color-border)]/60 flex items-center justify-center text-[var(--color-text-muted)]">
+                  <ArrowDown size={12} />
+                </div>
+                <div className="h-px bg-[var(--color-border)]/50 flex-1" />
+              </div>
+
+              {/* You Receive */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-full bg-[var(--color-bg-secondary)] flex items-center justify-center border border-[var(--color-border)]/60 overflow-hidden shrink-0">
+                    {getGlobalAssetMetadata((transaction as any).toToken)?.logoURI ? (
                       <img
-                        src={getChainLogoUrl(
-                          (transaction as any).toChainSymbol ||
-                            (transaction as any).fromChainSymbol ||
-                            chainId
-                        )}
-                        alt=""
-                        className="w-4 h-4 rounded-full bg-primary"
+                        src={getGlobalAssetMetadata((transaction as any).toToken)?.logoURI}
+                        alt={(transaction as any).toToken}
+                        className="w-full h-full object-cover"
                       />
+                    ) : (
+                      <span className="text-[10px] font-bold text-[var(--color-text-primary)]">
+                        {(transaction as any).toToken?.slice(0, 2).toUpperCase()}
+                      </span>
                     )}
-                    <span className="text-xs font-bold text-primary font-mono">
-                      {(transaction as any).toChainSymbol || (transaction as any).fromChainSymbol}
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-[var(--color-text-muted)] block uppercase tracking-wider font-medium leading-none mb-1">
+                      {t('transactions.youReceive')}
                     </span>
+                    <div
+                      className="text-[13.5px] font-semibold text-emerald-400 tabular-nums truncate leading-none"
+                      title={String((transaction as any).amountOut ?? '')}
+                    >
+                      {formatCompactNumber((transaction as any).amountOut)}{' '}
+                      <span className="text-xs font-medium text-[var(--color-text-muted)]">
+                        {(transaction as any).toToken}
+                      </span>
+                    </div>
                   </div>
                 </div>
+
+                <span className="inline-flex items-center gap-1.5 bg-[var(--color-bg-secondary)] px-2 py-1 rounded-lg border border-[var(--color-border)]/60 shrink-0">
+                  {getChainLogoUrl(
+                    (transaction as any).toChainSymbol ||
+                      (transaction as any).fromChainSymbol ||
+                      chainId
+                  ) && (
+                    <img
+                      src={getChainLogoUrl(
+                        (transaction as any).toChainSymbol ||
+                          (transaction as any).fromChainSymbol ||
+                          chainId
+                      )}
+                      alt=""
+                      className="w-3.5 h-3.5 rounded-full"
+                    />
+                  )}
+                  <span className="text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                    {(transaction as any).toChainSymbol || (transaction as any).fromChainSymbol}
+                  </span>
+                </span>
               </div>
             </div>
-            <div className="h-px bg-color w-full" />
-          </>
+          </div>
         )}
 
+        {/* Info List */}
         <div className="space-y-2">
-          <h4 className="text-xs font-bold text-muted uppercase tracking-wider">
+          <h4 className="text-[10.5px] font-semibold text-[var(--color-text-muted)] uppercase tracking-wider px-0.5">
             {t('transactions.transactionInfo')}
           </h4>
-          <div className="space-y-3">
-            <div className="flex justify-between items-center">
-              <span className="text-sm text-secondary">{t('transactions.txHash')}</span>
-              <div className="flex items-center gap-2">
+
+          <div className="divide-y divide-[var(--color-border)]/40 rounded-xl border border-[var(--color-border)]/60 bg-[var(--color-bg-tertiary)]/30">
+            <div className="flex justify-between items-center gap-2 px-3.5 py-2.5">
+              <span className="text-xs text-[var(--color-text-muted)]">
+                {t('transactions.txHash')}
+              </span>
+              <div className="flex items-center gap-1.5">
                 <span
-                  className="text-sm font-mono text-primary truncate max-w-[120px] md:max-w-[200px]"
+                  className="text-xs font-mono text-[var(--color-text-primary)]"
                   title={displayHash}
                 >
-                  {displayHash.slice(0, 6)}...{displayHash.slice(-4)}
+                  {displayHash.slice(0, 6)}…{displayHash.slice(-4)}
                 </span>
                 <button
+                  type="button"
                   onClick={() => handleCopy(displayHash, 'hash')}
-                  className="p-1.5 hover:bg-tertiary rounded-md text-muted hover:text-primary transition-colors"
+                  aria-label="Copy transaction hash"
+                  className="p-1 hover:bg-[var(--color-bg-hover)] rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer"
                 >
                   {copiedField === 'hash' ? (
-                    <Check size={14} className="text-primary" />
+                    <Check size={13} className="text-emerald-400" />
                   ) : (
-                    <Copy size={14} />
+                    <Copy size={13} />
                   )}
                 </button>
                 {showExplorerLink && (
@@ -470,33 +486,32 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
                     href={explorerLinkUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="p-1.5 hover:bg-tertiary rounded-md text-muted hover:text-primary transition-colors"
+                    className="p-1 hover:bg-[var(--color-bg-hover)] rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors"
                     title="View on Explorer"
                   >
-                    <ExternalLink size={14} />
+                    <ExternalLink size={13} />
                   </a>
                 )}
               </div>
             </div>
 
             {destinationHash && (
-              <div className="flex justify-between items-center transition-all animate-in fade-in slide-in-from-top-1">
-                <span className="text-sm text-secondary">Dest. Hash</span>
-                <div className="flex items-center gap-2">
-                  <span
-                    className="text-sm font-mono text-green-500 truncate max-w-[120px] md:max-w-[200px]"
-                    title={destinationHash}
-                  >
-                    {destinationHash.slice(0, 6)}...{destinationHash.slice(-4)}
+              <div className="flex justify-between items-center gap-2 px-3.5 py-2.5">
+                <span className="text-xs text-[var(--color-text-muted)]">Dest. Hash</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-mono text-emerald-400" title={destinationHash}>
+                    {destinationHash.slice(0, 6)}…{destinationHash.slice(-4)}
                   </span>
                   <button
+                    type="button"
                     onClick={() => handleCopy(destinationHash, 'dest_hash')}
-                    className="p-1.5 hover:bg-tertiary rounded-md text-muted hover:text-primary transition-colors"
+                    aria-label="Copy destination hash"
+                    className="p-1 hover:bg-[var(--color-bg-hover)] rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer"
                   >
                     {copiedField === 'dest_hash' ? (
-                      <Check size={14} className="text-primary" />
+                      <Check size={13} className="text-emerald-400" />
                     ) : (
-                      <Copy size={14} />
+                      <Copy size={13} />
                     )}
                   </button>
                 </div>
@@ -504,8 +519,8 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
             )}
 
             {!isLocal && (
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-secondary">Block</span>
+              <div className="flex justify-between items-center gap-2 px-3.5 py-2.5">
+                <span className="text-xs text-[var(--color-text-muted)]">Block</span>
                 <a
                   href={getExplorerUrl(
                     chainId,
@@ -514,7 +529,7 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-sm font-mono text-brand-primary hover:underline flex items-center gap-1"
+                  className="text-xs font-mono text-[var(--color-brand-accent)] hover:underline flex items-center gap-1"
                 >
                   {parseInt((transaction as TransactionItem).blockNum, 16)}
                   <ExternalLink size={10} />
@@ -522,106 +537,110 @@ const TransactionDetailsView: React.FC<TransactionDetailsViewProps> = ({
               </div>
             )}
 
-            <div className="flex justify-between items-center">
-              <span className="text-sm text-secondary">Time</span>
-              <span className="text-sm text-primary font-medium">
+            <div className="flex justify-between items-center gap-2 px-3.5 py-2.5">
+              <span className="text-xs text-[var(--color-text-muted)]">Time</span>
+              <span className="text-xs text-[var(--color-text-primary)] font-medium tabular-nums">
                 {timestamp
                   ? new Date(timestamp).toLocaleString()
                   : isLocal
                     ? 'Just now'
-                    : 'Unknown Time'}
+                    : 'Unknown'}
+              </span>
+            </div>
+
+            <div className="flex justify-between items-center gap-2 px-3.5 py-2.5">
+              <span className="text-xs text-[var(--color-text-muted)]">Network</span>
+              <span className="text-xs font-semibold text-[var(--color-text-primary)]">
+                {chainSymbol}
+              </span>
+            </div>
+
+            <div className="flex justify-between items-center gap-2 px-3.5 py-2.5">
+              <span className="text-xs text-[var(--color-text-muted)]">Type</span>
+              <span className="text-xs font-semibold text-[var(--color-text-primary)] capitalize">
+                {displayType}
               </span>
             </div>
           </div>
         </div>
 
-        <div className="h-px bg-color w-full" />
-
+        {/* Addresses (when available) */}
         {(!isLocal || (isLocal && type === 'bridge')) && (
-          <>
-            <div className="space-y-4">
-              <h4 className="text-xs font-bold text-muted uppercase tracking-wider">
-                Transfer Details
-              </h4>
-              <div className="bg-tertiary/50 p-3 rounded-xl space-y-2">
-                <div className="flex justify-between items-center">
-                  <span className="text-xs text-muted font-semibold uppercase">From</span>
-                  <button
-                    onClick={() =>
-                      handleCopy(
-                        isLocal
-                          ? (transaction as LocalTransactionWithStatus).from || ''
-                          : (transaction as TransactionItem).from,
-                        'from'
-                      )
-                    }
-                    className="p-1 hover:bg-hover rounded text-muted hover:text-primary transition-colors"
-                  >
-                    {copiedField === 'from' ? (
-                      <Check size={12} className="text-primary" />
-                    ) : (
-                      <Copy size={12} />
-                    )}
-                  </button>
-                </div>
-                <div className="font-mono text-sm text-primary break-all">
-                  {isLocal
-                    ? (transaction as LocalTransactionWithStatus).from || '—'
-                    : (transaction as TransactionItem).from}
-                </div>
+          <div className="space-y-2">
+            <h4 className="text-[10.5px] font-semibold text-[var(--color-text-muted)] uppercase tracking-wider px-0.5">
+              Transfer Details
+            </h4>
+            <div className="bg-[var(--color-bg-tertiary)]/50 p-3 rounded-xl border border-[var(--color-border)]/60 space-y-1">
+              <div className="flex justify-between items-center">
+                <span className="text-[10px] text-[var(--color-text-muted)] font-semibold uppercase tracking-wider">
+                  From
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy(
+                      isLocal
+                        ? (transaction as LocalTransactionWithStatus).from || ''
+                        : (transaction as TransactionItem).from,
+                      'from'
+                    )
+                  }
+                  aria-label="Copy sender address"
+                  className="p-1 hover:bg-[var(--color-bg-hover)] rounded text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer"
+                >
+                  {copiedField === 'from' ? (
+                    <Check size={12} className="text-emerald-400" />
+                  ) : (
+                    <Copy size={12} />
+                  )}
+                </button>
               </div>
-
-              <div className="flex justify-center -my-2 relative z-10">
-                <div className="bg-secondary p-1 rounded-full border border-color text-muted">
-                  <ArrowDownLeft size={16} />
-                </div>
-              </div>
-
-              <div className="bg-tertiary/50 p-3 rounded-xl space-y-2">
-                <div className="flex justify-between items-center">
-                  <span className="text-xs text-muted font-semibold uppercase">Recipient (To)</span>
-                  <button
-                    onClick={() =>
-                      handleCopy(
-                        isLocal
-                          ? (transaction as LocalTransactionWithStatus).to || ''
-                          : (transaction as TransactionItem).to,
-                        'to'
-                      )
-                    }
-                    className="p-1 hover:bg-hover rounded text-muted hover:text-primary transition-colors"
-                  >
-                    {copiedField === 'to' ? (
-                      <Check size={12} className="text-primary" />
-                    ) : (
-                      <Copy size={12} />
-                    )}
-                  </button>
-                </div>
-                <div className="font-mono text-sm text-primary break-all">
-                  {isLocal
-                    ? (transaction as LocalTransactionWithStatus).to || '—'
-                    : (transaction as TransactionItem).to}
-                </div>
+              <div className="font-mono text-xs text-[var(--color-text-primary)] break-all">
+                {isLocal
+                  ? (transaction as LocalTransactionWithStatus).from || '—'
+                  : (transaction as TransactionItem).from}
               </div>
             </div>
-            <div className="h-px bg-color w-full" />
-          </>
-        )}
 
-        <div className="space-y-4">
-          <h4 className="text-xs font-bold text-muted uppercase tracking-wider">Gas & Protocol</h4>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="bg-tertiary/30 p-3 rounded-lg">
-              <span className="text-xs text-muted block mb-1">Network</span>
-              <span className="text-sm font-semibold text-primary">{chainSymbol}</span>
+            <div className="flex justify-center -my-1 relative z-10">
+              <div className="bg-[var(--color-bg-secondary)] p-1 rounded-full border border-[var(--color-border)]/60 text-[var(--color-text-muted)]">
+                <ArrowDownLeft size={13} />
+              </div>
             </div>
-            <div className="bg-tertiary/30 p-3 rounded-lg">
-              <span className="text-xs text-muted block mb-1">Type</span>
-              <span className="text-sm font-semibold text-primary capitalize">{displayType}</span>
+
+            <div className="bg-[var(--color-bg-tertiary)]/50 p-3 rounded-xl border border-[var(--color-border)]/60 space-y-1">
+              <div className="flex justify-between items-center">
+                <span className="text-[10px] text-[var(--color-text-muted)] font-semibold uppercase tracking-wider">
+                  Recipient (To)
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy(
+                      isLocal
+                        ? (transaction as LocalTransactionWithStatus).to || ''
+                        : (transaction as TransactionItem).to,
+                      'to'
+                    )
+                  }
+                  aria-label="Copy recipient address"
+                  className="p-1 hover:bg-[var(--color-bg-hover)] rounded text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer"
+                >
+                  {copiedField === 'to' ? (
+                    <Check size={12} className="text-emerald-400" />
+                  ) : (
+                    <Copy size={12} />
+                  )}
+                </button>
+              </div>
+              <div className="font-mono text-xs text-[var(--color-text-primary)] break-all">
+                {isLocal
+                  ? (transaction as LocalTransactionWithStatus).to || '—'
+                  : (transaction as TransactionItem).to}
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

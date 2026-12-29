@@ -4,9 +4,9 @@ import {
   ArrowRight,
   ArrowUpDown,
   ChevronDown,
+  Fuel,
   RefreshCw,
   Settings,
-  Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -16,7 +16,9 @@ import { ethers } from 'ethers';
 
 import { Tooltip } from '../../../../../components/common/Tooltip';
 import PageLayout from '../../../../../components/layout/PageLayout';
-import { GaslessSwapModal, useGaslessSwap } from '../../../../../gasless';
+import { GasStationInfoModal, GaslessSwapModal, useGaslessSwap } from '../../../../../gasless';
+import { GASLESS_CONFIG } from '../../../../../gasless/config';
+import { Pimlico7702Provider } from '../../../../../gasless/pimlico';
 import { useNotificationStore } from '../../../../../store/notificationStore';
 import { useSwapStore } from '../../../../../store/swapStore';
 import { useTransactionModalStore } from '../../../../../store/transactionModalStore';
@@ -35,6 +37,7 @@ import { WalletType } from '../../../../walletconnect/constants/Wallet';
 import { useStellarAccountStatus } from '../../../../walletconnect/hooks/useStellarAccountStatus';
 import { useWalletConnect } from '../../../../walletconnect/hooks/useWalletConnect';
 import { useGlobalTxStore } from '../../../../walletconnect/store/globalTxStore';
+import { usePortfolioStore } from '../../../../walletconnect/store/portfolioStore';
 import { useWalletStore } from '../../../../walletconnect/store/walletConnectStore';
 import { portfolioUtils } from '../../../../walletconnect/utils/portfolioUtils';
 import { getTokensForChain } from '../../../service/tokenListService';
@@ -126,8 +129,32 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
   const [crossChainWarning, setCrossChainWarning] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [gaslessRoute, setGaslessRoute] = useState<'fusion' | 'pimlico_uniswap'>('fusion');
-  const [swapTab, setSwapTab] = useState<'swap' | 'cctp'>('swap');
+  const [showStellarRoutes, setShowStellarRoutes] = useState(false);
+  const [gaslessRoute, setGaslessRoute] = useState<'fusion' | 'pimlico_uniswap'>(() =>
+    GASLESS_CONFIG.sameChainDefaultRoute === 'fusion' ? 'fusion' : 'pimlico_uniswap'
+  );
+  const [gasStationEstimate, setGasStationEstimate] = useState<{
+    gasTokenSymbol: string;
+    gasTokenAddress: string;
+    gasTokenDecimals: number;
+    baseGasFeeFormatted: string;
+    surchargeFormatted: string;
+    totalGasFeeFormatted: string;
+    totalGasFeeRaw: string;
+    surchargePercent: number;
+    paidInBuyToken: boolean;
+    paidInSellToken: boolean;
+  } | null>(null);
+  const [isGasStationEstimating, setIsGasStationEstimating] = useState(false);
+  const [isGasStationInfoOpen, setIsGasStationInfoOpen] = useState(false);
+  const [swapTab, setSwapTab] = useState<'swap' | 'cctp'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('tab') === 'cctp') return 'cctp';
+    }
+    return 'swap';
+  });
+  const [maxGasNotice, setMaxGasNotice] = useState<string | null>(null);
 
   const rwa = useRwaSwapIntegration({
     fromChainId,
@@ -322,12 +349,22 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
       const rwaFallback = findEvmRwaAsset(fromChainId, sellAssetAddress);
       if (rwaFallback) {
+        const storeMatch = usePortfolioStore
+          .getState()
+          .assets.find(
+            a =>
+              String(a.chainId) === String(fromChainId) &&
+              matchesAddress(a, rwaFallback.address || sellAssetAddress)
+          );
         return {
           id: `rwa-${rwaFallback.id}`,
           symbol: rwaFallback.symbol,
           name: rwaFallback.name,
           logoURI: rwaFallback.logo || undefined,
-          balance: '0',
+          balance:
+            storeMatch && storeMatch.balance !== null && storeMatch.balance !== undefined
+              ? toPlainString(storeMatch.balance)
+              : '0',
           decimals: rwaFallback.decimals,
           isNative: false,
           address: rwaFallback.address || '',
@@ -444,12 +481,22 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     if (buyAssetSymbol) {
       const rwaFallback = findEvmRwaAsset(toChainId, buyAssetAddress);
       if (rwaFallback) {
+        const storeMatch = usePortfolioStore
+          .getState()
+          .assets.find(
+            a =>
+              String(a.chainId) === String(toChainId) &&
+              matchesAddress(a, rwaFallback.address || buyAssetAddress)
+          );
         return {
           id: `rwa-${rwaFallback.id}`,
           symbol: rwaFallback.symbol,
           name: rwaFallback.name,
           logoURI: rwaFallback.logo || undefined,
-          balance: '0',
+          balance:
+            storeMatch && storeMatch.balance !== null && storeMatch.balance !== undefined
+              ? toPlainString(storeMatch.balance)
+              : '0',
           decimals: rwaFallback.decimals,
           isNative: false,
           address: rwaFallback.address || '',
@@ -570,7 +617,12 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     stellarAddress,
     isStellarAccountActive,
     currentNetwork,
-    isGasless: isGasless && gaslessRoute === 'fusion',
+    isGasless:
+      gaslessRoute === 'fusion' &&
+      (isGasless ||
+        (isEvmChain(fromChainId) &&
+          isEvmChain(toChainId) &&
+          String(fromChainId) === String(toChainId))),
   });
 
   const { executeDeposit: executeNearIntentDeposit } = useNearIntentCrossChain({
@@ -608,6 +660,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     useSwapStore.getState().clearPendingTx();
     setCurrentQuote({ source: null, data: null, error: null, loading: false });
     setCrossChainWarning(null);
+    setMaxGasNotice(null);
     setSellAmount('');
     setShowFusionScreen(false);
   }, [resetSwap, setCurrentQuote, setSellAmount]);
@@ -634,7 +687,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     fromChainId,
     toChainId,
     actionType,
-    isGasless,
+    isGasless: isGasless || gaslessRoute === 'fusion',
     feePayType,
     sellAssetSymbol,
     buyAssetSymbol,
@@ -687,6 +740,96 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     }
   }, [fromChainId, toChainId, isSameChainEvm, isGasless, setIsGasless, gasless.isEnabled]);
 
+  const hasPositiveSellAmount = parseFloat(sellAmount || '0') > 0;
+  const gasSellAssetAddress = (selectedSellAsset as { address?: string } | null)?.address || '';
+  const gasSellAssetDecimals = (selectedSellAsset as { decimals?: number } | null)?.decimals ?? 18;
+  const gasSellAssetIsNative = Boolean(
+    (selectedSellAsset as { isNative?: boolean } | null)?.isNative
+  );
+  const gasBuyAssetAddress = (selectedBuyAsset as { address?: string } | null)?.address || '';
+  const gasBuyAssetDecimals = (selectedBuyAsset as { decimals?: number } | null)?.decimals ?? 18;
+  const gasBuyAssetIsNative = Boolean(
+    (selectedBuyAsset as { isNative?: boolean } | null)?.isNative
+  );
+
+  useEffect(() => {
+    const active =
+      gasless.isEnabled &&
+      isGasless &&
+      gaslessRoute === 'pimlico_uniswap' &&
+      isSameChainEvm &&
+      Boolean(evmAddress) &&
+      Boolean(sellAssetSymbol) &&
+      Boolean(buyAssetSymbol) &&
+      hasPositiveSellAmount;
+
+    if (!active) {
+      setGasStationEstimate(null);
+      setIsGasStationEstimating(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsGasStationEstimating(true);
+    const provider = new Pimlico7702Provider();
+
+    provider
+      .estimateGasStationFee(
+        Number(fromChainId),
+        evmAddress as `0x${string}`,
+        {
+          address: gasSellAssetAddress,
+          symbol: sellAssetSymbol,
+          decimals: gasSellAssetDecimals,
+          chainId: Number(fromChainId),
+          isNative: gasSellAssetIsNative,
+        },
+        {
+          address: gasBuyAssetAddress,
+          symbol: buyAssetSymbol,
+          decimals: gasBuyAssetDecimals,
+          chainId: Number(toChainId),
+          isNative: gasBuyAssetIsNative,
+        }
+      )
+      .then(result => {
+        if (!cancelled) {
+          setGasStationEstimate(result);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGasStationEstimate(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsGasStationEstimating(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    gasless.isEnabled,
+    isGasless,
+    gaslessRoute,
+    isSameChainEvm,
+    evmAddress,
+    fromChainId,
+    toChainId,
+    gasSellAssetAddress,
+    gasSellAssetDecimals,
+    gasSellAssetIsNative,
+    gasBuyAssetAddress,
+    gasBuyAssetDecimals,
+    gasBuyAssetIsNative,
+    sellAssetSymbol,
+    buyAssetSymbol,
+    hasPositiveSellAmount,
+  ]);
+
   const {
     isInsufficientBalance,
     buttonLabel,
@@ -707,7 +850,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     stellarAssets,
     swapAssets,
     currentQuote,
-    isGasless,
+    isGasless: isGasless || gaslessRoute === 'fusion',
     bridgeTxStatus,
     bridgeErrorMsg,
     swapError,
@@ -734,6 +877,8 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     }
   }, [fromChainId, fetchTokenList]);
 
+  const hasSwapAssets = swapAssets.length > 0;
+
   useEffect(() => {
     if (isConnected && !isChainSwitching) {
       if (isStellar(fromChainId)) {
@@ -750,7 +895,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
     stellarAddress,
     isChainSwitching,
     updateTokenBalances,
-    swapAssets.length,
+    hasSwapAssets,
     actionType,
     fromChainId,
   ]);
@@ -891,6 +1036,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
   const handleMaxAmount = useCallback(() => {
     if (!selectedSellAsset || selectedSellAsset.balance === undefined) return;
 
+    const rawBal = Number(selectedSellAsset.balance || 0);
     const maxAmt = calculateMaxSwapAmount({
       balance: selectedSellAsset.balance,
       decimals: selectedSellAsset.decimals || 18,
@@ -903,9 +1049,18 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
       bridgeNativeFee: currentQuote.data?.fee?.native?.amount || null,
     });
 
+    if (rawBal > 0 && selectedSellAsset.isNative && maxAmt === '0') {
+      setMaxGasNotice(
+        `Your ${sellAssetSymbol} balance is too low to cover the network gas fee reserve.`
+      );
+      return;
+    }
+
+    setMaxGasNotice(null);
     setSellAmount(maxAmt);
   }, [
     selectedSellAsset,
+    sellAssetSymbol,
     fromChainId,
     isGasless,
     currentQuote.source,
@@ -1189,54 +1344,28 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
           gasless.isEnabled &&
           !isStellar(fromChainId) &&
           !isStellar(toChainId) && (
-            <div className="flex items-center gap-2">
-              {isGasless && String(fromChainId) === String(toChainId) && (
-                <div className="flex items-center p-0.5 rounded-xl bg-secondary/80 border border-divider/40 text-[11px] font-bold">
-                  <button
-                    type="button"
-                    onClick={() => setGaslessRoute('fusion')}
-                    className={`px-2.5 py-1 rounded-lg transition-all ${
-                      gaslessRoute === 'fusion'
-                        ? 'bg-green-500/20 text-green-400 border border-green-500/30'
-                        : 'text-muted hover:text-primary'
-                    }`}
-                  >
-                    1inch Fusion
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setGaslessRoute('pimlico_uniswap')}
-                    className={`px-2.5 py-1 rounded-lg transition-all ${
-                      gaslessRoute === 'pimlico_uniswap'
-                        ? 'bg-green-500/20 text-green-400 border border-green-500/30'
-                        : 'text-muted hover:text-primary'
-                    }`}
-                  >
-                    Uniswap (Pimlico)
-                  </button>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => setIsGasless(!isGasless)}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${
+            <button
+              type="button"
+              onClick={() => setIsGasStationInfoOpen(true)}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${
+                isGasless
+                  ? 'bg-[var(--color-bg-secondary)] border-[var(--color-border-dark)] text-[var(--color-text-primary)]'
+                  : 'bg-[var(--color-bg-primary)] border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+              }`}
+              title="Open Gas Station settings"
+            >
+              <Fuel size={13} />
+              <span>{t('swap.gasStation')}</span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
                   isGasless
-                    ? 'bg-green-500/15 border-green-500/40 text-green-400 shadow-sm'
-                    : 'bg-secondary/80 border-divider/40 text-muted hover:text-primary'
+                    ? 'bg-[var(--color-text-primary)] text-[var(--color-bg-secondary)]'
+                    : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-muted)]'
                 }`}
-                title="Toggle 0-native-gas execution via Pimlico / 1inch Fusion"
               >
-                <Zap size={13} className={isGasless ? 'fill-green-400 text-green-400' : ''} />
-                <span>{t('swap.gaslessSwap')}</span>
-                <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase ${
-                    isGasless ? 'bg-green-500 text-black' : 'bg-white/10 text-muted'
-                  }`}
-                >
-                  {isGasless ? 'ON' : 'OFF'}
-                </span>
-              </button>
-            </div>
+                {isGasless ? 'ON' : 'OFF'}
+              </span>
+            </button>
           )}
       </div>
 
@@ -1359,11 +1488,11 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
             )}
 
           {/* Pay Card */}
-          <div className="bg-tertiary rounded-2xl p-4 py-6 lg:p-6 shadow-sm relative overflow-hidden flex flex-col border border-divider/50 w-full max-w-full">
-            <div
-              className={`absolute left-0 top-0 bottom-0 w-1 bg-brand transition-all duration-300 ${isInputFocused ? 'opacity-100 scale-y-100' : 'opacity-0 scale-y-50'}`}
-            />
-
+          <div
+            className={`bg-tertiary rounded-2xl p-4 py-6 lg:p-6 relative overflow-hidden flex flex-col border transition-colors w-full max-w-full ${
+              isInputFocused ? 'border-[var(--color-border-dark)]' : 'border-divider/50'
+            }`}
+          >
             <div className="flex justify-between items-center mb-4 sm:mb-6">
               <label className="text-xs font-black uppercase tracking-[0.15em] text-muted opacity-90">
                 {t('swap.youPay')}
@@ -1371,7 +1500,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
               {isSellWalletConnected && (
                 <button
                   onClick={handleMaxAmount}
-                  className="text-[10px] font-black text-brand hover:scale-110 active:scale-95 transition-all px-3 py-1 bg-brand/10 border border-brand/20 rounded-full"
+                  className="text-[10px] font-bold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] px-2.5 py-1 bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-hover)] border border-[var(--color-border)] rounded-full transition-colors"
                 >
                   {t('swap.max')}
                 </button>
@@ -1399,8 +1528,17 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                       const effAddress = isNat
                         ? 'native'
                         : a.contract || a.address || a.issuer || '';
+                      const didChange =
+                        String(fromChainId) !== String(targetChainId) ||
+                        sellAssetSymbol.toUpperCase() !== String(a.symbol || '').toUpperCase() ||
+                        (sellAssetAddress || '').toLowerCase() !== effAddress.toLowerCase();
                       setSellAssetSymbol(a.symbol);
                       setSellAssetAddress(effAddress);
+                      if (didChange) {
+                        setSellAmount('');
+                        setMaxGasNotice(null);
+                        setCurrentQuote({ source: null, data: null, error: null, loading: false });
+                      }
                       if (
                         a.isRwa &&
                         a.rwaAsset &&
@@ -1427,7 +1565,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                   })
                 }
                 className="flex items-center gap-2 bg-secondary rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 hover:bg-hover active:scale-[0.98] transition-all relative group flex-[0_0_auto] min-w-0"
-                style={{ width: 'clamp(120px, 32vw, 160px)' }}
+                style={{ width: 'clamp(132px, 34vw, 172px)' }}
               >
                 <div className="relative min-w-[36px] sm:min-w-[40px]">
                   <img
@@ -1490,6 +1628,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                         val = parts[0] + '.' + parts[1].slice(0, decimals);
                       }
                     }
+                    setMaxGasNotice(null);
                     setSellAmount(val);
                   }}
                 />
@@ -1536,6 +1675,12 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                 </span>
               )}
             </div>
+            {maxGasNotice && (
+              <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-400">
+                <AlertCircle size={13} className="shrink-0" />
+                <span>{maxGasNotice}</span>
+              </div>
+            )}
           </div>
 
           {/* Swap Middle Button */}
@@ -1582,8 +1727,17 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                       const effAddress = isNat
                         ? 'native'
                         : a.contract || a.address || a.issuer || '';
+                      const didChange =
+                        String(toChainId) !== String(targetChainId) ||
+                        buyAssetSymbol.toUpperCase() !== String(a.symbol || '').toUpperCase() ||
+                        (buyAssetAddress || '').toLowerCase() !== effAddress.toLowerCase();
                       setBuyAssetSymbol(a.symbol);
                       setBuyAssetAddress(effAddress);
+                      if (didChange) {
+                        setSellAmount('');
+                        setMaxGasNotice(null);
+                        setCurrentQuote({ source: null, data: null, error: null, loading: false });
+                      }
                       if (
                         a.isRwa &&
                         a.rwaAsset &&
@@ -1616,7 +1770,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                   })
                 }
                 className="flex items-center gap-2 bg-secondary rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 hover:bg-hover active:scale-[0.98] transition-all relative group flex-[0_0_auto] min-w-0"
-                style={{ width: 'clamp(120px, 32vw, 160px)' }}
+                style={{ width: 'clamp(132px, 34vw, 172px)' }}
               >
                 <div className="relative min-w-[36px] sm:min-w-[40px]">
                   <img
@@ -1875,6 +2029,82 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                               </div>
                             </div>
 
+                            {/* Compare Stellar Routes (Soroswap vs Aquarius vs Classic Horizon AMM) */}
+                            {Array.isArray(currentQuote.data?.routeQuotes) &&
+                              currentQuote.data.routeQuotes.length > 1 && (
+                                <div className="py-2 border-b border-white/5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowStellarRoutes(prev => !prev)}
+                                    className="w-full flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-muted hover:text-primary transition-colors cursor-pointer"
+                                  >
+                                    <span>
+                                      Compare Routes ({currentQuote.data.routeQuotes.length})
+                                    </span>
+                                    <ChevronDown
+                                      size={12}
+                                      className={`transition-transform ${showStellarRoutes ? 'rotate-180' : ''}`}
+                                    />
+                                  </button>
+
+                                  {showStellarRoutes && (
+                                    <div className="mt-2 space-y-1.5">
+                                      {currentQuote.data.routeQuotes.map((rq: any) => {
+                                        const isSelected = currentQuote.data?.source === rq.source;
+                                        return (
+                                          <button
+                                            key={rq.source}
+                                            type="button"
+                                            onClick={() =>
+                                              setCurrentQuote(prev => ({
+                                                ...prev,
+                                                data: rq.quote,
+                                              }))
+                                            }
+                                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                                              isSelected
+                                                ? 'border-brand/50 bg-brand/10'
+                                                : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.06]'
+                                            }`}
+                                          >
+                                            <div className="min-w-0">
+                                              <div className="flex items-center gap-1.5">
+                                                <span className="text-[11px] font-bold text-primary truncate">
+                                                  {rq.provider}
+                                                </span>
+                                                {rq.isBest && (
+                                                  <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+                                                    Best
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <span className="text-[10px] text-muted">
+                                                Impact: {Number(rq.priceImpact || 0).toFixed(2)}%
+                                              </span>
+                                            </div>
+                                            <div className="text-right shrink-0">
+                                              <div className="text-[11px] font-mono font-bold text-primary">
+                                                {portfolioUtils.formatBalance(rq.estimatedOutput)}{' '}
+                                                {buyAssetSymbol}
+                                              </div>
+                                              <div
+                                                className={`text-[10px] font-semibold ${
+                                                  rq.isBest ? 'text-emerald-400' : 'text-muted'
+                                                }`}
+                                              >
+                                                {rq.isBest
+                                                  ? 'Best rate'
+                                                  : `${Number(rq.diffPct).toFixed(2)}%`}
+                                              </div>
+                                            </div>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
                             {/* Price Impact */}
                             <div className="flex items-center justify-between py-2 border-b border-white/5">
                               <span className="text-[10px] font-black uppercase tracking-widest text-muted">
@@ -1970,9 +2200,13 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
 
                             {actionType === 'SWAP' && (
                               <>
-                                <div className="flex items-center justify-between py-2 border-b border-white/5">
+                                <div className="flex items-center justify-between py-2 border-b border-white/5 gap-2">
                                   <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                                    {t('swap.networkFee')}
+                                    {isGasless &&
+                                    gaslessRoute === 'pimlico_uniswap' &&
+                                    isSameChainEvm
+                                      ? `${t('swap.networkFee')} (${t('swap.gasStation')})`
+                                      : t('swap.networkFee')}
                                   </span>
                                   {isGasless && showFusionScreen ? (
                                     <div className="flex items-center gap-2">
@@ -1986,6 +2220,40 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                                       <span className="text-[11px] font-black text-green-500">
                                         {t('swap.free')}
                                       </span>
+                                    </div>
+                                  ) : isGasless &&
+                                    gaslessRoute === 'pimlico_uniswap' &&
+                                    isSameChainEvm ? (
+                                    <div className="text-right min-w-0">
+                                      {isGasStationEstimating ? (
+                                        <span className="text-[11px] font-black text-muted">
+                                          Estimating...
+                                        </span>
+                                      ) : gasStationEstimate ? (
+                                        <>
+                                          <span className="text-[11px] font-black text-[var(--color-text-primary)] block">
+                                            ~{gasStationEstimate.totalGasFeeFormatted}{' '}
+                                            {gasStationEstimate.gasTokenSymbol}
+                                          </span>
+                                          {gasStationEstimate.surchargePercent > 0 && (
+                                            <span className="text-[10px] font-semibold text-[var(--color-text-muted)] block">
+                                              {t('swap.gasStationInclFee', {
+                                                pct: gasStationEstimate.surchargePercent,
+                                              })}
+                                            </span>
+                                          )}
+                                        </>
+                                      ) : currentQuote.data?.networkFee &&
+                                        currentQuote.data.networkFee > 0 ? (
+                                        <span className="text-[11px] font-black text-[var(--color-text-primary)] block">
+                                          ~{(currentQuote.data.networkFee * 1.1).toFixed(6)}{' '}
+                                          {fromChainConfig?.nativeCurrency.symbol}
+                                        </span>
+                                      ) : (
+                                        <span className="text-[11px] font-black text-[var(--color-text-muted)]">
+                                          —
+                                        </span>
+                                      )}
                                     </div>
                                   ) : (
                                     <span className="text-[11px] font-black text-primary">
@@ -2199,14 +2467,85 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                           )}
                         </>
                       )}
-                      <div className="flex items-center justify-between py-2">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-muted">
-                          {t('swap.minReceived')}
-                        </span>
-                        <span className="text-[12px] font-black text-brand truncate ml-2 flex-1 w-0 text-right min-w-0">
-                          {portfolioUtils.formatBalance(minimumReceived)} {buyAssetSymbol}
-                        </span>
-                      </div>
+                      {(() => {
+                        const isGasStationMode =
+                          gasless.isEnabled &&
+                          isGasless &&
+                          gaslessRoute === 'pimlico_uniswap' &&
+                          isSameChainEvm;
+
+                        let displayReceiveAmount = minimumReceived;
+                        if (isGasStationMode) {
+                          const baseEstimate =
+                            calculatedBuyAmount &&
+                            calculatedBuyAmount !== '0.00' &&
+                            calculatedBuyAmount !== 'SELECT DIFFERENT PAIR'
+                              ? calculatedBuyAmount
+                              : minimumReceived;
+                          if (gasStationEstimate?.paidInBuyToken) {
+                            try {
+                              const gross = ethers.parseUnits(
+                                baseEstimate,
+                                gasStationEstimate.gasTokenDecimals
+                              );
+                              const fee = BigInt(gasStationEstimate.totalGasFeeRaw);
+                              displayReceiveAmount =
+                                gross > fee
+                                  ? ethers.formatUnits(
+                                      gross - fee,
+                                      gasStationEstimate.gasTokenDecimals
+                                    )
+                                  : '0';
+                            } catch {
+                              displayReceiveAmount = baseEstimate;
+                            }
+                          } else {
+                            displayReceiveAmount = baseEstimate;
+                          }
+                        }
+
+                        return (
+                          <>
+                            <div className="flex items-center justify-between py-2">
+                              <span className="text-[10px] font-black uppercase tracking-widest text-muted">
+                                {isGasStationMode
+                                  ? t('swap.estimatedReceived')
+                                  : t('swap.minReceived')}
+                              </span>
+                              <span className="text-[12px] font-black text-brand truncate ml-2 flex-1 w-0 text-right min-w-0">
+                                {portfolioUtils.formatBalance(displayReceiveAmount)}{' '}
+                                {buyAssetSymbol}
+                              </span>
+                            </div>
+                            {gasless.isEnabled &&
+                              isGasless &&
+                              isSameChainEvm &&
+                              selectedSellAsset &&
+                              !(selectedSellAsset as any).isNative && (
+                                <div className="flex items-center justify-between pt-2 mt-1 border-t border-white/5 text-[11px]">
+                                  <span className="text-muted">
+                                    {gaslessRoute === 'fusion'
+                                      ? 'Route: 0-gas Permit'
+                                      : 'Route: Gas Station'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setGaslessRoute(
+                                        gaslessRoute === 'fusion' ? 'pimlico_uniswap' : 'fusion'
+                                      )
+                                    }
+                                    className="font-bold text-brand hover:opacity-80 transition-opacity"
+                                  >
+                                    {gaslessRoute === 'fusion'
+                                      ? 'Use Gas Station instead'
+                                      : 'Check 0-gas Permit quote →'}
+                                  </button>
+                                </div>
+                              )}
+                          </>
+                        );
+                      })()}
                     </>
                   )}
                 </div>
@@ -2390,7 +2729,7 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                     : rwa.isActive
                       ? rwa.executeSwap
                       : gasless.isEnabled &&
-                          isGasless &&
+                          (isGasless || gaslessRoute === 'fusion') &&
                           !isStellar(fromChainId) &&
                           !isStellar(toChainId) &&
                           selectedSellAsset &&
@@ -2482,11 +2821,6 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
                             );
                           }
                         : handleUnifiedSwap
-                }
-                icon={
-                  isGasless && actionType === 'SWAP' ? (
-                    <Zap size={20} className="fill-white" />
-                  ) : undefined
                 }
                 className={`relative z-10 ${isErrorState && !isLoadingExecution ? ' border-t-red-500/20 mt-5' : 'mt-5'}`}
               />
@@ -2593,6 +2927,9 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
         userSlippageTolerance={userSlippageTolerance}
         setUserSlippageTolerance={setUserSlippageTolerance}
         isStellar={isStellar(fromChainId) || isStellar(toChainId)}
+        showSameChainProvider={isSameChainEvm}
+        sameChainProvider={gaslessRoute}
+        setSameChainProvider={setGaslessRoute}
       />
       <ActivationModal />
       <GaslessSwapModal
@@ -2607,12 +2944,27 @@ const SwapAssets: React.FC<SwapAssetsProps> = ({ onClose }) => {
         onConfirm={() =>
           gasless.confirmAndSign(getProvider(WalletType.EVM), evmAddress as `0x${string}`)
         }
-        onDevLocalSign={import.meta.env.DEV ? gasless.confirmWithLocalKey : undefined}
         onFallbackToNormal={() => {
           setIsGasless(false);
           gasless.reset();
         }}
         onClose={gasless.reset}
+      />
+      <GasStationInfoModal
+        isOpen={isGasStationInfoOpen}
+        onClose={() => setIsGasStationInfoOpen(false)}
+        isEnabled={isGasless}
+        onToggle={enabled => setIsGasless(enabled)}
+        chainName={fromChainConfig?.name}
+        chainIcon={fromChainConfig?.logoURI}
+        nativeSymbol={fromChainConfig?.nativeCurrency?.symbol}
+        estimatedFeeText={
+          gasStationEstimate
+            ? `~${gasStationEstimate.totalGasFeeFormatted} ${gasStationEstimate.gasTokenSymbol}`
+            : currentQuote.data?.networkFee && currentQuote.data.networkFee > 0
+              ? `~${(currentQuote.data.networkFee * 1.1).toFixed(6)} ${fromChainConfig?.nativeCurrency.symbol}`
+              : undefined
+        }
       />
     </PageLayout>
   );

@@ -1,24 +1,15 @@
 import * as FreighterApi from '@stellar/freighter-api';
 
 import { getStellarConfig } from '../../config/chains';
-import { WALLET_METADATA_MAP } from '../../constants/Wallet';
 import { isUserRejection } from '../../utils/walletErrorHandler';
 import { setupWalletConnectListeners } from './eventListeners';
 import {
   connectWithReownModal,
   discoverStellarExtensions,
   getOrCreateProvider,
+  getSessionMetadata,
 } from './providerRegistry';
 import type { WalletServiceContext, WalletSession } from './types';
-
-function getSessionMetadata(walletId: string, peerMetadata?: any) {
-  const fallback = WALLET_METADATA_MAP[walletId] || WALLET_METADATA_MAP['walletconnect'];
-  return {
-    peerName: peerMetadata?.name || fallback?.name || walletId,
-    peerIcon: peerMetadata?.icons?.[0] || fallback?.icon || '',
-    peerRedirect: peerMetadata?.redirect || undefined,
-  };
-}
 
 export async function connectStellar(
   ctx: WalletServiceContext,

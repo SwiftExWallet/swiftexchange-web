@@ -196,7 +196,7 @@ export class StellarPortfolioProvider implements IPortfolioProvider {
         return [];
       }
       console.error('[StellarPortfolioProvider] Failed to fetch Stellar portfolio:', error);
-      return [];
+      throw error;
     }
   }
 }

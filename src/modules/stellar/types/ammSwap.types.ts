@@ -22,6 +22,19 @@ export interface SwapPath {
   hops: number;
 }
 
+export type StellarQuoteSource = 'SOROSWAP' | 'AQUARIUS' | 'STELLAR_AMM';
+
+export interface RankedStellarQuote {
+  source: StellarQuoteSource;
+  provider: string;
+  quote: SwapQuote;
+  estimatedOutput: string;
+  priceImpact: number;
+  isBest: boolean;
+  /** Percentage difference vs. the best quote (0 for best, negative for worse routes) */
+  diffPct: number;
+}
+
 export interface SwapQuote {
   fromAsset: StellarSDK.Asset;
   toAsset: StellarSDK.Asset;
@@ -33,10 +46,13 @@ export interface SwapQuote {
   priceImpact: number;
   slippageTolerance: number;
   timestamp: number;
-  source?: 'SOROSWAP' | 'AQUARIUS' | 'STELLAR_AMM';
+  source?: StellarQuoteSource;
+  provider?: string;
   swapChainXdr?: string;
   pools?: string[];
   platform?: string;
+  /** Ranked comparison across all responding Stellar providers */
+  routeQuotes?: RankedStellarQuote[];
 }
 
 export interface SwapOptions {

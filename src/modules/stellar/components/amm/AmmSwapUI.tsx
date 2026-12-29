@@ -138,7 +138,7 @@ const AmmSwapUI = () => {
       const token = availableTokens.find(t => t.code === buyAsset);
       if (token) setToToken(token);
     }
-  }, [availableTokens, searchParams, fromToken?.code, toToken?.code]);
+  }, [availableTokens, searchParams, fromToken?.code, toToken?.code, setFromToken, setToToken]);
 
   useEffect(() => {
     if (fromToken || toToken) {
@@ -156,7 +156,7 @@ const AmmSwapUI = () => {
         setSearchParams(newParams, { replace: true });
       }
     }
-  }, [fromToken?.code, toToken?.code]);
+  }, [fromToken, toToken, searchParams, setSearchParams]);
 
   useEffect(() => {
     if (fromToken && toToken) {
@@ -167,7 +167,7 @@ const AmmSwapUI = () => {
         counterIssuer: toToken.issuer,
       });
     }
-  }, [fromToken?.code, fromToken?.issuer, toToken?.code, toToken?.issuer, setSelectedChartPair]);
+  }, [fromToken, toToken, setSelectedChartPair]);
 
   const xlmToken = availableTokens.find(t => t.code === 'XLM');
   const xlmBalance = xlmToken?.balance || '0';
@@ -343,10 +343,10 @@ const AmmSwapUI = () => {
               />
             </div>
             <div className="flex flex-col items-start pr-1 min-w-0 overflow-hidden text-left">
-              <span className="font-bold text-[13px] leading-tight truncate w-full">
-                {fromToken ? fromToken.name || fromToken.code : 'Select'}
+              <span className="font-bold text-[13px] leading-tight whitespace-nowrap text-[var(--color-text-primary)]">
+                {fromToken ? fromToken.code : 'Select'}
               </span>
-              <span className="text-[8px] text-muted font-bold tracking-tight truncate w-full lowercase normal-case">
+              <span className="text-[9.5px] text-muted font-medium tracking-tight truncate w-full">
                 {fromToken
                   ? fromToken.homeDomain || (fromToken.asset.isNative() ? 'stellar.org' : 'Stellar')
                   : 'stellar'}
@@ -456,10 +456,10 @@ const AmmSwapUI = () => {
               />
             </div>
             <div className="flex flex-col items-start pr-1 min-w-0 overflow-hidden text-left">
-              <span className="font-bold text-[13px] leading-tight truncate w-full">
-                {toToken ? toToken.name || toToken.code : 'Select'}
+              <span className="font-bold text-[13px] leading-tight whitespace-nowrap text-[var(--color-text-primary)]">
+                {toToken ? toToken.code : 'Select'}
               </span>
-              <span className="text-[8px] text-muted font-bold tracking-tight truncate w-full lowercase normal-case">
+              <span className="text-[9.5px] text-muted font-medium tracking-tight truncate w-full">
                 {toToken
                   ? toToken.homeDomain || (toToken.asset.isNative() ? 'stellar.org' : 'Stellar')
                   : 'stellar'}

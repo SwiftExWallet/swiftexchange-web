@@ -160,6 +160,7 @@ export function getCurrentTokenInfo(): AuthTokens | null {
 
 type JwtSessionListener = (accessToken: string, walletAddress: string) => void;
 const jwtSessionListeners = new Set<JwtSessionListener>();
+let lastNotifiedJwtSession: { accessToken: string; walletAddress: string } | null = null;
 
 export function onJwtSessionSet(listener: JwtSessionListener): () => void {
   jwtSessionListeners.add(listener);
@@ -167,6 +168,15 @@ export function onJwtSessionSet(listener: JwtSessionListener): () => void {
 }
 
 function fireJwtSessionListeners(accessToken: string, walletAddress: string): void {
+  const normAddr = walletAddress.toLowerCase();
+  if (
+    lastNotifiedJwtSession &&
+    lastNotifiedJwtSession.accessToken === accessToken &&
+    lastNotifiedJwtSession.walletAddress === normAddr
+  ) {
+    return;
+  }
+  lastNotifiedJwtSession = { accessToken, walletAddress: normAddr };
   jwtSessionListeners.forEach(listener => {
     try {
       listener(accessToken, walletAddress);
@@ -195,6 +205,7 @@ export function setAccessToken(tokens: AuthTokens, address?: string): void {
 
 export function clearAccessToken(address?: string): void {
   currentToken = null;
+  lastNotifiedJwtSession = null;
   removeStoredSession(address);
 }
 

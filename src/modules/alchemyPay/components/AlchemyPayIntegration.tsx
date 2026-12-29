@@ -1,7 +1,12 @@
+import { AlertTriangle } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 
 import PageLayout from '../../../components/layout/PageLayout';
+import { ROUTES } from '../../../constants/routes';
+import { PROVIDER_SERVICE_IDS } from '../../../constants/serviceAvailability';
+import { useServiceAvailability } from '../../../hooks/useRouteMaintenance';
 import AlchemyCryptoBuy from './AlchemyCryptoBuy';
 import AlchemyCryptoSell from './AlchemyCryptoSell';
 
@@ -9,6 +14,7 @@ const AlchemyPayIntegration = () => {
   const { t } = useTranslation('trading');
   const [activeTab, setActiveTab] = useState<'buy' | 'sell'>('buy');
   const [isTransactionActive, setIsTransactionActive] = useState(false);
+  const alchemyAvailability = useServiceAvailability(PROVIDER_SERVICE_IDS.alchemy, 'Alchemy Pay');
 
   const onClose = () => {
     if (isTransactionActive) return;
@@ -49,6 +55,32 @@ const AlchemyPayIntegration = () => {
       betaMessage="This feature is in Beta. Please double-check the network and address crypto transactions can't be reversed."
     >
       <div className="max-w-5xl mx-auto space-y-4">
+        {alchemyAvailability.isUnavailable && (
+          <div className="flex items-start justify-between gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-4 py-3 text-xs">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle size={15} className="text-amber-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="font-medium text-primary">
+                  {alchemyAvailability.name}{' '}
+                  {alchemyAvailability.status === 'down'
+                    ? 'is temporarily offline'
+                    : 'is under maintenance'}
+                </p>
+                <p className="text-muted mt-0.5 leading-relaxed">
+                  {alchemyAvailability.message ||
+                    'Please check back shortly or view live service status.'}
+                </p>
+              </div>
+            </div>
+            <Link
+              to={ROUTES.STATUS}
+              className="text-[11px] font-medium text-amber-400 hover:underline shrink-0"
+            >
+              Status
+            </Link>
+          </div>
+        )}
+
         <div className="p-2 rounded-lg bg-primary">
           <div className="grid grid-cols-2 gap-2">
             {tabs.map(tab => {

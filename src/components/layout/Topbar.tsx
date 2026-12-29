@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 
 import { ROUTES } from '../../constants/routes';
+import { useRouteMaintenanceMap } from '../../hooks/useRouteMaintenance';
 import { FundWalletModal } from '../../modules/commonfeature/components/FundWalletModal';
 import { ConnectWalletButton } from '../../modules/walletconnect/components/ConnectWalletButton';
 import NetworkSwitch from '../../modules/walletconnect/components/NetworkSwitch';
@@ -21,6 +22,7 @@ const Topbar: React.FC = () => {
   const currentNetwork = useWalletStore(state => state.network);
   const navigate = useNavigate();
   const loc = useLocation();
+  const routeMaintenanceMap = useRouteMaintenanceMap();
   const hasRedirected = useRef(false);
 
   const { notifications, setGlobalPanelOpen } = useNotificationStore(
@@ -82,13 +84,16 @@ const Topbar: React.FC = () => {
               { label: t('nav.perps'), href: ROUTES.TRADING_PERPS, isHot: true },
               { label: t('nav.swap'), href: ROUTES.TRADING_EVM_SWAP },
               { label: t('nav.markets'), href: ROUTES.MARKETS },
-              { label: t('nav.earn'), href: ROUTES.EARN, emoji: '💵' },
+              { label: t('nav.earn'), href: ROUTES.EARN },
             ].map(tab => {
               const isActive = loc.pathname === tab.href;
+              const maint = routeMaintenanceMap[tab.href];
+              const hasMaint = maint && maint.state !== 'none';
               return (
                 <button
                   key={tab.href}
                   onClick={() => navigate(tab.href)}
+                  title={maint?.tooltip || tab.label}
                   className={`relative px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 ${
                     isActive
                       ? 'bg-[var(--color-bg-primary)] text-[var(--color-text-primary)] shadow-sm font-semibold'
@@ -96,15 +101,14 @@ const Topbar: React.FC = () => {
                   }`}
                 >
                   <span>{tab.label}</span>
-                  {tab.isHot ? (
-                    <Flame
-                      size={13}
-                      className="text-orange-500 fill-orange-500 drop-shadow-[0_0_6px_rgba(249,115,22,0.8)] animate-pulse shrink-0"
+                  {hasMaint ? (
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        maint.status === 'down' ? 'bg-rose-400' : 'bg-amber-400'
+                      }`}
                     />
-                  ) : (tab as any).emoji ? (
-                    <span className="text-[11px] leading-none select-none">
-                      {(tab as any).emoji}
-                    </span>
+                  ) : tab.isHot ? (
+                    <Flame size={12} className="text-orange-400 fill-orange-400 shrink-0" />
                   ) : null}
                 </button>
               );

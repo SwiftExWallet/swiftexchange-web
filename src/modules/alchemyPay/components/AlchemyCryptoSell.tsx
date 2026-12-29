@@ -3,6 +3,8 @@ import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import Select from 'react-select';
 
+import { PROVIDER_SERVICE_IDS } from '../../../constants/serviceAvailability';
+import { useServiceAvailability } from '../../../hooks/useRouteMaintenance';
 import { ActionGuard } from '../../commonfeature/components/ActionGuard';
 import { WalletType } from '../../walletconnect/constants/Wallet';
 import { useAlchemySell } from '../hook/useAlchemySell';
@@ -15,6 +17,7 @@ const AlchemyCryptoSell = ({
   hideProviderCard?: boolean;
 }) => {
   const { t } = useTranslation('trading');
+  const providerAvailability = useServiceAvailability(PROVIDER_SERVICE_IDS.alchemy, 'Alchemy Pay');
   const {
     cryptoAmount,
     setCryptoAmount,
@@ -349,16 +352,34 @@ const AlchemyCryptoSell = ({
           requiredWallets={[
             selectedCryptoOption?.network === 'XLM' ? WalletType.STELLAR : WalletType.EVM,
           ]}
-          disabled={isCreatingOrder || !!(paymentTab && !paymentTab.closed)}
+          disabled={
+            providerAvailability.isUnavailable ||
+            isCreatingOrder ||
+            !!(paymentTab && !paymentTab.closed)
+          }
         >
           <button
             onClick={handleCreateOrder}
-            disabled={!isFormValid() || !!(paymentTab && !paymentTab.closed)}
+            disabled={
+              providerAvailability.isUnavailable ||
+              !isFormValid() ||
+              !!(paymentTab && !paymentTab.closed)
+            }
             className={`btn btn py-4 lg:py-5 flex-1 ${
-              isFormValid() && !(paymentTab && !paymentTab.closed) ? 'btn-primary' : 'btn-secondary'
+              !providerAvailability.isUnavailable &&
+              isFormValid() &&
+              !(paymentTab && !paymentTab.closed)
+                ? 'btn-primary'
+                : 'btn-secondary'
             }`}
           >
-            {isCreatingOrder ? (
+            {providerAvailability.isUnavailable ? (
+              <span>
+                {providerAvailability.status === 'down'
+                  ? 'Temporarily Offline'
+                  : 'Under Maintenance'}
+              </span>
+            ) : isCreatingOrder ? (
               <div className="flex items-center justify-center gap-2">
                 <Loader2 className="w-5 h-5 animate-spin" />
                 {t('fiat.creatingOrder')}

@@ -67,23 +67,25 @@ const ClaimableBalanceModal = ({ onClose }: ClaimableBalanceModalProps) => {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-      <div className="bg-secondary rounded-3xl border border-white/10 w-full max-w-md shadow-2xl overflow-hidden transform transition-all scale-100 flex flex-col min-h-[450px] max-h-[80svh]">
-        <div className="p-6 border-b border-white/5 flex items-center justify-between shrink-0">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+      <div className="bg-[var(--color-bg-secondary)] rounded-2xl border border-[var(--color-border)]/70 w-full max-w-md overflow-hidden flex flex-col min-h-[380px] max-h-[80svh]">
+        <div className="px-5 py-4 border-b border-[var(--color-border)]/50 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-pink-500/10 flex items-center justify-center border border-pink-500/20">
-              <Gift className="w-5 h-5 text-pink-500" />
+            <div className="w-9 h-9 rounded-xl bg-rose-500/10 flex items-center justify-center border border-rose-500/20">
+              <Gift className="w-4 h-4 text-rose-400" />
             </div>
             <div>
-              <h3 className="text-lg font-black tracking-tight">Reward Claims</h3>
-              <p className="text-[10px] font-bold text-muted uppercase tracking-widest">
-                Stellar Network
-              </p>
+              <h3 className="text-[15px] font-semibold tracking-tight text-[var(--color-text-primary)] leading-tight">
+                Reward Claims
+              </h3>
+              <p className="text-[11px] text-[var(--color-text-muted)]">Stellar Network</p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 transition-all text-muted"
+            aria-label="Close reward claims"
+            className="w-8 h-8 flex items-center justify-center rounded-full bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-hover)] transition-colors text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -158,19 +160,22 @@ const ClaimableBalanceModal = ({ onClose }: ClaimableBalanceModalProps) => {
               </div>
             </div>
           ) : balances.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-center space-y-6 animate-in fade-in zoom-in duration-500">
-              <div className="w-24 h-24 rounded-full bg-white/5 flex items-center justify-center border border-white/10">
-                <span className="text-5xl">😔</span>
+            <div className="flex-1 flex flex-col items-center justify-center text-center py-8 px-4 space-y-4">
+              <div className="w-14 h-14 rounded-full bg-[var(--color-bg-tertiary)] border border-[var(--color-border)]/70 flex items-center justify-center">
+                <Gift className="w-6 h-6 text-[var(--color-text-muted)]" />
               </div>
-              <div className="space-y-2">
-                <h4 className="text-xl font-black">No Rewards Found</h4>
-                <p className="text-sm text-muted max-w-[240px] mx-auto">
+              <div className="space-y-1.5">
+                <h4 className="text-base font-semibold text-[var(--color-text-primary)]">
+                  No Rewards Found
+                </h4>
+                <p className="text-xs text-[var(--color-text-muted)] max-w-[240px] mx-auto leading-relaxed">
                   You don't have any pending claimable balances at the moment.
                 </p>
               </div>
               <button
+                type="button"
                 onClick={onClose}
-                className="btn bg-white/5 hover:bg-white/10 text-primary px-8 border border-white/10"
+                className="px-6 py-2 rounded-full text-xs font-semibold bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-hover)] text-[var(--color-text-primary)] border border-[var(--color-border)]/70 transition-colors cursor-pointer"
               >
                 Back to Trade
               </button>

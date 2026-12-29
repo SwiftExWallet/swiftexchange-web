@@ -34,13 +34,13 @@ export function formatAmount(amount: string, decimals: number): string {
 }
 
 const FALLBACK_GAS_BY_CHAIN: Record<string, string> = {
-  '1': '0.005', // Ethereum
-  '137': '0.05', // Polygon
-  '56': '0.002', // BSC
-  '42161': '0.0005', // Arbitrum
-  '10': '0.0005', // Optimism
-  '8453': '0.0005', // Base
-  '43114': '0.02', // Avalanche
+  '1': '0.005',
+  '137': '0.05',
+  '56': '0.002',
+  '42161': '0.0001',
+  '10': '0.0001',
+  '8453': '0.0001',
+  '43114': '0.02',
   default: '0.005',
 };
 

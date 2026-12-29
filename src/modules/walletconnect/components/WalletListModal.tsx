@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   Check,
   ChevronRight,
+  Copy,
   ExternalLink,
   ShieldCheck,
   Sparkles,
@@ -9,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { ROUTES } from '../../../constants/routes';
 import router from '../../../routes';
@@ -53,6 +55,12 @@ function formatFriendlyAuthError(err: string): string {
 }
 
 export const WalletListModal: React.FC = () => {
+  const isModalOpen = useWalletStore(s => s.isModalOpen);
+  if (!isModalOpen) return null;
+  return <WalletListModalContent />;
+};
+
+const WalletListModalContent: React.FC = () => {
   const {
     connectedWallets,
     isModalOpen,
@@ -68,7 +76,24 @@ export const WalletListModal: React.FC = () => {
     authenticateEvm,
     authenticateStellar,
     pairingUri,
-  } = useWalletStore();
+  } = useWalletStore(
+    useShallow(s => ({
+      connectedWallets: s.connectedWallets,
+      isModalOpen: s.isModalOpen,
+      closeModal: s.closeModal,
+      cancelConnection: s.cancelConnection,
+      connectWallet: s.connectWallet,
+      connectUnified: s.connectUnified,
+      disconnect: s.disconnect,
+      connectionStatus: s.connectionStatus,
+      isAuthenticated: s.isAuthenticated,
+      isAuthenticating: s.isAuthenticating,
+      authError: s.authError,
+      authenticateEvm: s.authenticateEvm,
+      authenticateStellar: s.authenticateStellar,
+      pairingUri: s.pairingUri,
+    }))
+  );
 
   const asterAgent = useAsterAgent();
   const hyperliquidAgent = useHyperliquidAgent();
@@ -77,12 +102,26 @@ export const WalletListModal: React.FC = () => {
 
   const [connectingWallet, setConnectingWallet] = useState<string | null>(null);
   const [disconnectingType, setDisconnectingType] = useState<WalletType | null>(null);
-  const [viewMode, setViewMode] = useState<'onboarding' | 'wallets'>('wallets');
+  const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
+
+  const handleCopyAddress = useCallback((address: string) => {
+    if (!address || !navigator?.clipboard) return;
+    navigator.clipboard.writeText(address).catch(() => undefined);
+    setCopiedAddress(address);
+    window.setTimeout(() => setCopiedAddress(prev => (prev === address ? null : prev)), 1600);
+  }, []);
+  const [viewMode, setViewMode] = useState<'onboarding' | 'wallets'>(() => {
+    const state = useWalletStore.getState();
+    const hasEvm = Boolean(state.connectedWallets.evm?.address);
+    const hasStellar = Boolean(state.connectedWallets.stellar?.address);
+    return (hasEvm || hasStellar) && !state.isAuthenticated ? 'onboarding' : 'wallets';
+  });
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
   const [error, setError] = useState<string | null>(null);
   const connectTimeoutRef = useRef<number | null>(null);
+  const errorTimeoutRef = useRef<number | null>(null);
   const { isInstalled, discoveredExtensions } = useExtensionDetector();
 
   const dynamicEvmWallets = useMemo(() => {
@@ -198,27 +237,12 @@ export const WalletListModal: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (isModalOpen) {
-      document.body.style.overflow = 'hidden';
-      setError(null);
-      setConnectingWallet(null);
-      const hasEvm = Boolean(useWalletStore.getState().connectedWallets.evm?.address);
-      const hasStellar = Boolean(useWalletStore.getState().connectedWallets.stellar?.address);
-      if ((hasEvm || hasStellar) && !useWalletStore.getState().isAuthenticated) {
-        setViewMode('onboarding');
-      } else {
-        setViewMode('wallets');
-      }
-    } else {
-      document.body.style.overflow = 'unset';
-      setConnectingWallet(null);
-      setError(null);
-      setViewMode('wallets');
-    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = 'unset';
+      document.body.style.overflow = prevOverflow;
     };
-  }, [isModalOpen]);
+  }, []);
 
   useEffect(() => {
     if (!isModalOpen || viewMode !== 'onboarding' || !isSetupDone) return;
@@ -231,6 +255,7 @@ export const WalletListModal: React.FC = () => {
   useEffect(() => {
     return () => {
       if (connectTimeoutRef.current) window.clearTimeout(connectTimeoutRef.current);
+      if (errorTimeoutRef.current) window.clearTimeout(errorTimeoutRef.current);
     };
   }, []);
 
@@ -241,17 +266,32 @@ export const WalletListModal: React.FC = () => {
     }
   }, []);
 
-  const startConnectTimeout = () => {
+  const clearErrorTimeout = useCallback(() => {
+    if (errorTimeoutRef.current) {
+      window.clearTimeout(errorTimeoutRef.current);
+      errorTimeoutRef.current = null;
+    }
+  }, []);
+
+  const startConnectTimeout = useCallback(() => {
+    clearConnectTimeout();
     connectTimeoutRef.current = window.setTimeout(() => {
       setConnectingWallet(null);
       setError('Connection timed out. Please try again.');
     }, 125_000);
-  };
+  }, [clearConnectTimeout]);
 
-  const showError = (message: string) => {
-    setError(message);
-    setTimeout(() => setError(null), 5000);
-  };
+  const showError = useCallback(
+    (message: string) => {
+      clearErrorTimeout();
+      setError(message);
+      errorTimeoutRef.current = window.setTimeout(() => {
+        setError(null);
+        errorTimeoutRef.current = null;
+      }, 5000);
+    },
+    [clearErrorTimeout]
+  );
 
   const handleUnifiedConnect = useCallback(async () => {
     if (connectingWallet || disconnectingType) return;
@@ -291,7 +331,15 @@ export const WalletListModal: React.FC = () => {
         showError(msg || 'Connection failed. Please try again.');
       }
     }
-  }, [connectUnified, connectingWallet, disconnectingType, handleComplete, clearConnectTimeout]);
+  }, [
+    connectUnified,
+    connectingWallet,
+    disconnectingType,
+    handleComplete,
+    clearConnectTimeout,
+    startConnectTimeout,
+    showError,
+  ]);
 
   const handleSwiftExUnifiedConnect = useCallback(async () => {
     if (connectingWallet || disconnectingType) return;
@@ -331,7 +379,15 @@ export const WalletListModal: React.FC = () => {
         showError(msg || 'Connection failed. Please try again.');
       }
     }
-  }, [connectUnified, connectingWallet, disconnectingType, handleComplete, clearConnectTimeout]);
+  }, [
+    connectUnified,
+    connectingWallet,
+    disconnectingType,
+    handleComplete,
+    clearConnectTimeout,
+    startConnectTimeout,
+    showError,
+  ]);
 
   const handleWalletClick = useCallback(
     async (wallet: WalletConfig) => {
@@ -355,7 +411,10 @@ export const WalletListModal: React.FC = () => {
           return;
         }
 
-        if ((wallet.type === 'evm' && isEvmReady) || (wallet.type === 'stellar' && isStellarReady)) {
+        if (
+          (wallet.type === 'evm' && isEvmReady) ||
+          (wallet.type === 'stellar' && isStellarReady)
+        ) {
           if (!authed) {
             setViewMode('onboarding');
           } else {
@@ -378,7 +437,15 @@ export const WalletListModal: React.FC = () => {
         }
       }
     },
-    [connectWallet, connectingWallet, disconnectingType, handleComplete, clearConnectTimeout]
+    [
+      connectWallet,
+      connectingWallet,
+      disconnectingType,
+      handleComplete,
+      clearConnectTimeout,
+      startConnectTimeout,
+      showError,
+    ]
   );
 
   const handleDisconnect = useCallback(
@@ -394,7 +461,7 @@ export const WalletListModal: React.FC = () => {
         showError(err?.message || 'Failed to disconnect. Please try again.');
       }
     },
-    [disconnect, disconnectingType, connectingWallet]
+    [disconnect, disconnectingType, connectingWallet, showError]
   );
 
   const handleModalClose = useCallback(() => {
@@ -479,26 +546,37 @@ export const WalletListModal: React.FC = () => {
                 </span>
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               </div>
-              <p
-                style={{ color: 'var(--color-text-muted)' }}
-                className="text-[11px] font-mono truncate mt-0.5"
-              >
-                {formatAddress(connected.address)}
-              </p>
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <p
+                  style={{ color: 'var(--color-text-muted)' }}
+                  className="text-[11px] font-mono truncate"
+                >
+                  {formatAddress(connected.address)}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleCopyAddress(connected.address)}
+                  className="text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors shrink-0 cursor-pointer"
+                  title="Copy address"
+                  aria-label="Copy wallet address"
+                >
+                  {copiedAddress === connected.address ? (
+                    <Check className="w-3 h-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              </div>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={() => handleDisconnect(type)}
             disabled={isDisconnecting || isAnyActionInProgress}
-            style={{
-              background: 'color-mix(in srgb, var(--color-danger) 12%, transparent)',
-              color: 'var(--color-danger)',
-              borderColor: 'color-mix(in srgb, var(--color-danger) 25%, transparent)',
-            }}
-            className="px-3 py-1.5 rounded-xl border text-xs font-medium hover:opacity-80 transition-all disabled:opacity-50"
+            className="px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[var(--color-text-muted)] hover:text-rose-400 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-all disabled:opacity-50 shrink-0 cursor-pointer"
           >
-            {isDisconnecting ? 'Disconnecting...' : 'Disconnect'}
+            {isDisconnecting ? 'Disconnecting…' : 'Disconnect'}
           </button>
         </div>
       );
@@ -507,6 +585,8 @@ export const WalletListModal: React.FC = () => {
       connectedWallets,
       disconnectingType,
       isAnyActionInProgress,
+      copiedAddress,
+      handleCopyAddress,
       formatAddress,
       getWalletConfig,
       handleDisconnect,
@@ -574,9 +654,7 @@ export const WalletListModal: React.FC = () => {
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-medium text-[var(--color-text-primary)]">
-                  {name}
-                </span>
+                <span className="text-sm font-medium text-[var(--color-text-primary)]">{name}</span>
                 {badge && (
                   <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 leading-none">
                     {badge}
@@ -642,10 +720,7 @@ export const WalletListModal: React.FC = () => {
               </span>
             )}
             {isInstalled && (
-              <span
-                className="w-1.5 h-1.5 rounded-full bg-emerald-400"
-                title="Installed"
-              />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Installed" />
             )}
           </div>
         </button>
@@ -751,9 +826,7 @@ export const WalletListModal: React.FC = () => {
                 className="text-xs font-mono mt-0.5 space-y-0.5"
               >
                 {connectedWallets.evm?.address && (
-                  <p className="truncate">
-                    EVM • {formatAddress(connectedWallets.evm.address)}
-                  </p>
+                  <p className="truncate">EVM • {formatAddress(connectedWallets.evm.address)}</p>
                 )}
                 {connectedWallets.stellar?.address && (
                   <p className="truncate">

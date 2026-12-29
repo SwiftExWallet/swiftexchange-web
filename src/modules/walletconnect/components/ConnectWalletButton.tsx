@@ -2,12 +2,13 @@ import { Check, ChevronDown, Copy, KeyRound, Loader2, Plus, ShieldOff, X } from 
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useAsterAgent } from '../../perps/adapters/aster/hooks/useAsterAgent';
 import { useHyperliquidAgent } from '../../perps/adapters/hyperliquid/hooks/useHyperliquidAgent';
 import { useExchangeManager } from '../../perps/core/ExchangeManager';
 import { EVM_WALLETS, STELLAR_WALLETS, WalletType } from '../constants/Wallet';
-import { useWalletConnect } from '../hooks/useWalletConnect';
+import { useWalletStore } from '../store/walletConnectStore';
 
 const ALL_WALLETS = [...EVM_WALLETS, ...STELLAR_WALLETS];
 
@@ -24,7 +25,14 @@ function getWalletIcon(walletId: string, type: string, peerIcon?: string): strin
 
 export const ConnectWalletButton: React.FC = () => {
   const { t } = useTranslation('trading');
-  const { connectedWallets, openModal, disconnect, disconnectAll } = useWalletConnect();
+  const { connectedWallets, openModal, disconnect, disconnectAll } = useWalletStore(
+    useShallow(s => ({
+      connectedWallets: s.connectedWallets,
+      openModal: s.openModal,
+      disconnect: s.disconnect,
+      disconnectAll: s.disconnectAll,
+    }))
+  );
   const currentExchange = useExchangeManager(s => s.currentExchange);
   const asterAgent = useAsterAgent();
   const hyperliquidAgent = useHyperliquidAgent();
@@ -37,6 +45,13 @@ export const ConnectWalletButton: React.FC = () => {
   const [disconnectHint, setDisconnectHint] = useState<string | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 1023px)');
@@ -52,7 +67,11 @@ export const ConnectWalletButton: React.FC = () => {
     try {
       await navigator.clipboard.writeText(address);
       setCopiedAddress(address);
-      setTimeout(() => setCopiedAddress(null), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedAddress(null);
+        copyTimerRef.current = null;
+      }, 2000);
     } catch (e) {
       console.error('Failed to copy address to clipboard:', e);
     }

@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide-react';
+import { Check, ChevronRight, Copy, RefreshCw } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ROUTES } from '../../constants/routes';
@@ -20,7 +20,7 @@ interface PingStats {
 
 const truncateAddress = (addr?: string) => {
   if (!addr) return '';
-  return `${addr.slice(0, 4)}...${addr.slice(-4)}`;
+  return `${addr.slice(0, 4)}…${addr.slice(-4)}`;
 };
 
 const UtcClock: React.FC = () => {
@@ -28,8 +28,7 @@ const UtcClock: React.FC = () => {
 
   useEffect(() => {
     const updateTime = () => {
-      const now = new Date();
-      setUtcTime(now.toISOString().substring(11, 19) + ' UTC');
+      setUtcTime(new Date().toISOString().substring(11, 19) + ' UTC');
     };
     updateTime();
     const timer = setInterval(updateTime, 1000);
@@ -37,7 +36,7 @@ const UtcClock: React.FC = () => {
   }, []);
 
   return (
-    <span className="text-[var(--color-text-muted)] shrink-0 hidden sm:inline">
+    <span className="text-[var(--color-text-muted)] shrink-0 hidden lg:inline tabular-nums">
       {utcTime || '--:--:-- UTC'}
     </span>
   );
@@ -49,7 +48,9 @@ export const NetworkMonitor: React.FC = () => {
 
   const evmWallet = connectedWallets.evm;
   const stellarWallet = connectedWallets.stellar;
-  const isAnyConnected = Boolean(evmWallet || stellarWallet);
+  const activeWalletAddress = evmWallet?.address || stellarWallet?.address || '';
+  const activeWalletPrefix = evmWallet ? 'EVM' : 'Stellar';
+  const isAnyConnected = Boolean(activeWalletAddress);
 
   const overallStatus = useAppAvailabilityStore(state => state.getOverallStatus());
 
@@ -61,6 +62,7 @@ export const NetworkMonitor: React.FC = () => {
   });
 
   const [isOpen, setIsOpen] = useState(false);
+  const [copiedWallet, setCopiedWallet] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const isMountedRef = useRef(true);
 
@@ -105,8 +107,7 @@ export const NetworkMonitor: React.FC = () => {
       });
 
       clearTimeout(timeoutId);
-      const endTime = performance.now();
-      const rtt = Math.round(endTime - startTime);
+      const rtt = Math.round(performance.now() - startTime);
 
       if (isMountedRef.current) {
         setStats({
@@ -157,7 +158,6 @@ export const NetworkMonitor: React.FC = () => {
     measureLatency();
 
     const interval = setInterval(measureLatency, 15000);
-
     const handleOnline = () => measureLatency();
     const handleOffline = () => {
       setStats({
@@ -176,7 +176,12 @@ export const NetworkMonitor: React.FC = () => {
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
+
     document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
 
     return () => {
       isMountedRef.current = false;
@@ -184,87 +189,95 @@ export const NetworkMonitor: React.FC = () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [measureLatency]);
 
-  const qualityColor = {
+  const connectionColor = {
     optimal: 'text-emerald-400',
     good: 'text-emerald-400',
     fair: 'text-amber-400',
     poor: 'text-rose-400',
-    offline: 'text-rose-500',
+    offline: 'text-rose-400',
   }[stats.quality];
 
-  const qualityDot = {
+  const connectionDot = {
     optimal: 'bg-emerald-400',
     good: 'bg-emerald-400',
     fair: 'bg-amber-400',
-    poor: 'bg-rose-500',
-    offline: 'bg-rose-500 animate-ping',
+    poor: 'bg-rose-400',
+    offline: 'bg-rose-500',
   }[stats.quality];
 
-  const qualityLabel = {
-    optimal: 'Operational',
-    good: 'Operational',
+  const connectionLabel = {
+    optimal: 'Optimal',
+    good: 'Good',
     fair: 'Moderate',
-    poor: 'High Latency',
+    poor: 'Slow',
     offline: 'Offline',
   }[stats.quality];
+
+  const gatewayMeta =
+    stats.quality === 'offline'
+      ? { label: 'Offline', cls: 'text-rose-400' }
+      : stats.latency === null && stats.lastChecked
+        ? { label: 'Unreachable', cls: 'text-amber-400' }
+        : { label: 'Connected', cls: 'text-emerald-400' };
+
+  const serviceMeta =
+    stats.quality === 'offline'
+      ? { label: 'Offline', dot: 'bg-rose-500', text: 'text-rose-400' }
+      : overallStatus === 'down'
+        ? { label: 'Outage', dot: 'bg-rose-500', text: 'text-rose-400' }
+        : overallStatus === 'maintenance'
+          ? { label: 'Maintenance', dot: 'bg-amber-400', text: 'text-amber-400' }
+          : overallStatus === 'degraded'
+            ? { label: 'Degraded', dot: 'bg-yellow-400', text: 'text-yellow-400' }
+            : { label: 'Operational', dot: 'bg-emerald-400', text: 'text-emerald-400' };
+
+  const networkLabel = IS_TESTNET_ENABLED && network === 'testnet' ? 'Testnet' : 'Mainnet';
+
+  const handleCopyWallet = () => {
+    if (!activeWalletAddress || !navigator?.clipboard) return;
+    navigator.clipboard.writeText(activeWalletAddress).catch(() => undefined);
+    setCopiedWallet(true);
+    window.setTimeout(() => setCopiedWallet(false), 1600);
+  };
 
   return (
     <div
       ref={dropdownRef}
-      className="fixed bottom-0 lg:left-16 left-0 right-0 z-30 h-6 bg-[var(--color-bg-primary)] border-t border-[var(--color-border)]/40 text-[10px] sm:text-[10.5px] font-mono text-[var(--color-text-muted)] select-none px-2 sm:px-3 flex items-center justify-between"
+      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      className="fixed bottom-0 lg:left-[74px] left-0 right-0 z-30 min-h-7 bg-[var(--color-bg-primary)]/95 backdrop-blur-md border-t border-[var(--color-border)]/40 text-[10.5px] font-mono text-[var(--color-text-muted)] select-none px-2.5 sm:px-3.5 flex items-center justify-between gap-2"
     >
-      {/* Left side: System status & Social links & UTC clock & Wallet info */}
-      <div className="flex items-center gap-2 sm:gap-2.5 truncate min-w-0">
+      {/* Left: Platform status + social links + clock + wallet */}
+      <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 truncate">
         <button
           type="button"
           onClick={() => router.navigate(ROUTES.STATUS)}
-          className="flex items-center gap-1.5 shrink-0 hover:opacity-85 transition-opacity group cursor-pointer bg-transparent border-0 p-0 text-left"
-          title="Click to view System & Regulatory Availability"
+          className="inline-flex items-center gap-1.5 shrink-0 py-1 hover:opacity-85 transition-opacity cursor-pointer bg-transparent border-0 p-0 text-left"
+          title="View System Status"
         >
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              stats.quality === 'offline'
-                ? 'bg-rose-500 animate-ping'
-                : overallStatus === 'down'
-                  ? 'bg-rose-500 animate-pulse'
-                  : overallStatus === 'maintenance'
-                    ? 'bg-amber-400 animate-pulse'
-                    : overallStatus === 'degraded'
-                      ? 'bg-yellow-400'
-                      : qualityDot
-            }`}
-          />
-          <span className="font-medium text-[var(--color-text-secondary)] group-hover:text-[var(--color-text-primary)] transition-colors">
-            {stats.quality === 'offline'
-              ? 'Offline'
-              : overallStatus === 'down'
-                ? 'Outage'
-                : overallStatus === 'maintenance'
-                  ? 'Maintenance'
-                  : overallStatus === 'degraded'
-                    ? 'Degraded'
-                    : 'Operational'}
-          </span>
-          <span className="text-[9px] px-1 py-0.2 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 hidden sm:inline group-hover:bg-cyan-500/20 transition-colors">
-            Status ↗
+          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${serviceMeta.dot}`} />
+          <span className="font-sans font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors">
+            {serviceMeta.label}
           </span>
         </button>
 
-        <span className="text-[var(--color-border)] opacity-40">/</span>
+        <span className="text-[var(--color-border-dark)] hidden md:inline">·</span>
 
-        {/* SwiftEx Official Social Channels */}
-        <div className="flex items-center gap-1.5 shrink-0" title="SwiftEx Official Channels">
+        <div
+          className="hidden md:flex items-center gap-1.5 shrink-0"
+          title="SwiftEx Official Channels"
+        >
           {SWIFTEX_SOCIAL_LINKS.map(item => (
             <a
               key={item.id}
               href={item.url}
               target="_blank"
               rel="noopener noreferrer"
-              className={`text-[var(--color-text-muted)] ${item.hoverColor} transition-all duration-150 hover:scale-115 flex items-center justify-center p-0.5 cursor-pointer`}
-              title={`SwiftEx Official ${item.name}`}
+              className={`text-[var(--color-text-muted)] ${item.hoverColor} transition-colors flex items-center justify-center p-0.5 cursor-pointer`}
+              title={`SwiftEx on ${item.name}`}
               aria-label={item.name}
             >
               {item.renderIcon('w-3 h-3')}
@@ -272,155 +285,136 @@ export const NetworkMonitor: React.FC = () => {
           ))}
         </div>
 
-        <span className="text-[var(--color-border)] opacity-40 hidden sm:inline">/</span>
-
+        <span className="text-[var(--color-border-dark)] hidden lg:inline">·</span>
         <UtcClock />
 
-        {/* Connected Wallet info (tablet/desktop) */}
         {isAnyConnected && (
           <>
-            <span className="text-[var(--color-border)] opacity-40 hidden md:inline">/</span>
-            <span className="hidden md:inline text-[var(--color-text-secondary)] truncate">
-              {evmWallet
-                ? `EVM: ${truncateAddress(evmWallet.address)}`
-                : `Stellar: ${truncateAddress(stellarWallet?.address)}`}
+            <span className="text-[var(--color-border-dark)] hidden xl:inline">·</span>
+            <span className="hidden xl:inline text-[var(--color-text-secondary)] truncate tabular-nums">
+              {activeWalletPrefix}: {truncateAddress(activeWalletAddress)}
             </span>
           </>
         )}
       </div>
 
-      {/* Right side: Network & Latency Button */}
+      {/* Right: Network + Connection Latency Trigger */}
       <div className="flex items-center gap-2 shrink-0">
-        <span className="hidden sm:inline text-[var(--color-text-muted)]">
-          {IS_TESTNET_ENABLED && network === 'testnet' ? 'Testnet' : 'Mainnet'}
+        <span className="hidden sm:inline font-sans text-[10.5px] text-[var(--color-text-muted)]">
+          {networkLabel}
         </span>
 
-        <span className="text-[var(--color-border)] opacity-40 hidden sm:inline">/</span>
+        <span className="hidden sm:inline text-[var(--color-border-dark)]">·</span>
 
         <button
+          type="button"
           onClick={() => setIsOpen(prev => !prev)}
-          className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors cursor-pointer hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] ${
-            isOpen ? 'bg-[var(--color-bg-secondary)] text-[var(--color-text-primary)]' : ''
+          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md transition-colors cursor-pointer hover:bg-[var(--color-bg-tertiary)]/80 ${
+            isOpen
+              ? 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)]'
+              : 'text-[var(--color-text-secondary)]'
           }`}
-          title="Network Details"
+          title="Connection & Network Details"
+          aria-expanded={isOpen}
         >
-          <span className={`w-1.5 h-1.5 rounded-full ${qualityDot}`} />
+          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${connectionDot}`} />
           <span
-            className={`font-semibold ${
-              stats.quality === 'offline' ? 'text-rose-400' : 'text-[var(--color-text-secondary)]'
-            }`}
+            className={`tabular-nums font-medium ${stats.quality === 'offline' ? 'text-rose-400' : ''}`}
           >
             {stats.quality === 'offline'
               ? 'Offline'
               : stats.latency !== null
-                ? `${stats.latency}ms`
-                : '-- ms'}
+                ? `${stats.latency} ms`
+                : '—'}
           </span>
         </button>
       </div>
 
-      {/* Minimalist Native Diagnostics Popover */}
+      {/* Clean Diagnostics Popover */}
       {isOpen && (
-        <div className="absolute bottom-7 right-2 sm:right-3 w-68 max-w-[calc(100vw-1rem)] rounded-md bg-[var(--color-bg-secondary)] border border-[var(--color-border)] shadow-xl p-2.5 text-[11px] font-mono animate-in fade-in duration-100 z-50">
-          <div className="flex items-center justify-between pb-2 mb-2 border-b border-[var(--color-border)] text-xs font-sans font-semibold text-[var(--color-text-primary)]">
-            <span>Network Status</span>
-            <button
-              onClick={() => measureLatency()}
-              disabled={stats.isChecking}
-              className="p-1 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)] transition-colors cursor-pointer disabled:opacity-50"
-              title="Refresh"
-            >
-              <RefreshCw size={11} className={stats.isChecking ? 'animate-spin' : ''} />
-            </button>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[var(--color-text-muted)]">
-              <span>Status</span>
-              <span className={`font-medium ${qualityColor}`}>{qualityLabel}</span>
-            </div>
-
-            <div className="flex items-center justify-between text-[var(--color-text-muted)]">
-              <span>Latency</span>
-              <span className="font-semibold text-[var(--color-text-primary)]">
-                {stats.latency !== null ? `${stats.latency} ms` : 'N/A'}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between text-[var(--color-text-muted)]">
-              <span>Gateway</span>
-              <span className="text-emerald-400">Connected</span>
-            </div>
-
-            <div className="flex items-center justify-between text-[var(--color-text-muted)]">
-              <span>Network</span>
-              <span className="text-[var(--color-text-secondary)]">
-                {IS_TESTNET_ENABLED && network === 'testnet' ? 'Testnet' : 'Mainnet'}
-              </span>
-            </div>
-
-            {isAnyConnected && (
-              <div className="flex items-center justify-between text-[var(--color-text-muted)]">
-                <span>Wallet</span>
-                <span className="text-[var(--color-text-secondary)]">
-                  {evmWallet
-                    ? `EVM: ${truncateAddress(evmWallet.address)}`
-                    : `Stellar: ${truncateAddress(stellarWallet?.address)}`}
-                </span>
-              </div>
-            )}
-
-            {stats.lastChecked && (
-              <div className="pt-1.5 text-center text-[9px] text-[var(--color-text-muted)] border-t border-[var(--color-border)]/40">
-                Updated {stats.lastChecked.toLocaleTimeString()}
-              </div>
-            )}
-
-            {/* Official SwiftEx Social Channels in popover */}
-            <div className="pt-2 border-t border-[var(--color-border)]/40">
-              <div className="flex items-center justify-between text-[10px] text-[var(--color-text-muted)] mb-1.5 font-sans">
-                <span>Official Channels</span>
-                <span className="text-[9px] text-cyan-400/80 font-mono">Community</span>
-              </div>
-              <div className="grid grid-cols-5 gap-1">
-                {SWIFTEX_SOCIAL_LINKS.map(item => (
-                  <a
-                    key={item.id}
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`flex flex-col items-center justify-center py-1.5 px-0.5 rounded bg-[var(--color-bg-primary)]/60 hover:bg-[var(--color-bg-tertiary)] border border-[var(--color-border)]/40 text-[var(--color-text-muted)] ${item.hoverColor} transition-all duration-150 group cursor-pointer`}
-                    title={`Follow SwiftEx on ${item.name}`}
-                  >
-                    {item.renderIcon('w-3.5 h-3.5 transition-transform group-hover:scale-110')}
-                    <span className="text-[8px] mt-1 text-[var(--color-text-muted)] group-hover:text-[var(--color-text-secondary)] truncate max-w-full">
-                      {item.id === 'facebook'
-                        ? 'FB'
-                        : item.id === 'linkedin'
-                          ? 'LinkedIn'
-                          : item.id === 'instagram'
-                            ? 'Insta'
-                            : item.id === 'discord'
-                              ? 'Discord'
-                              : '𝕏'}
-                    </span>
-                  </a>
-                ))}
-              </div>
-            </div>
-
+        <div className="absolute bottom-8 right-2 sm:right-3 w-64 max-w-[calc(100vw-1rem)] rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)]/70 shadow-2xl overflow-hidden text-xs font-sans z-50">
+          {/* Header */}
+          <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[var(--color-border)]/40">
+            <span className="text-[12.5px] font-semibold text-[var(--color-text-primary)]">
+              Network &amp; Status
+            </span>
             <button
               type="button"
-              onClick={() => {
-                setIsOpen(false);
-                router.navigate(ROUTES.STATUS);
-              }}
-              className="mt-2 flex items-center justify-center gap-1.5 w-full py-1.5 px-2 rounded-md bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/25 font-sans text-[11px] font-semibold transition-all cursor-pointer shadow-xs text-center"
+              onClick={() => measureLatency()}
+              disabled={stats.isChecking}
+              className="w-6 h-6 flex items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)] transition-colors cursor-pointer disabled:opacity-50"
+              title="Re-check connection"
+              aria-label="Re-check connection"
             >
-              <span>View System Status & Availability</span>
-              <span>→</span>
+              <RefreshCw size={12} className={stats.isChecking ? 'animate-spin' : ''} />
             </button>
           </div>
+
+          {/* Connection Rows */}
+          <div className="px-3.5 py-2.5 space-y-2 text-[11.5px]">
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--color-text-muted)]">Connection</span>
+              <span className={`font-medium ${connectionColor}`}>{connectionLabel}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--color-text-muted)]">Latency</span>
+              <span className="font-mono font-medium text-[var(--color-text-primary)] tabular-nums">
+                {stats.latency !== null ? `${stats.latency} ms` : '—'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--color-text-muted)]">Gateway</span>
+              <span className={`font-medium ${gatewayMeta.cls}`}>{gatewayMeta.label}</span>
+            </div>
+          </div>
+
+          {/* Platform Rows */}
+          <div className="px-3.5 py-2.5 border-t border-[var(--color-border)]/40 space-y-2 text-[11.5px]">
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--color-text-muted)]">Services</span>
+              <span className={`inline-flex items-center gap-1.5 font-medium ${serviceMeta.text}`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${serviceMeta.dot}`} />
+                {serviceMeta.label}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--color-text-muted)]">Network</span>
+              <span className="font-medium text-[var(--color-text-primary)]">{networkLabel}</span>
+            </div>
+            {isAnyConnected && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--color-text-muted)]">Wallet</span>
+                <button
+                  type="button"
+                  onClick={handleCopyWallet}
+                  className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors cursor-pointer"
+                  title="Copy address"
+                >
+                  <span>
+                    {activeWalletPrefix}: {truncateAddress(activeWalletAddress)}
+                  </span>
+                  {copiedWallet ? (
+                    <Check size={11} className="text-emerald-400" />
+                  ) : (
+                    <Copy size={11} className="opacity-65" />
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Footer Link */}
+          <button
+            type="button"
+            onClick={() => {
+              setIsOpen(false);
+              router.navigate(ROUTES.STATUS);
+            }}
+            className="w-full px-3.5 py-2.5 border-t border-[var(--color-border)]/40 flex items-center justify-between text-[11.5px] font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)]/60 transition-colors cursor-pointer"
+          >
+            <span>System Status</span>
+            <ChevronRight size={13} className="opacity-70" />
+          </button>
         </div>
       )}
     </div>

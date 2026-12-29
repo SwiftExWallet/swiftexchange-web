@@ -109,6 +109,7 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
         },
 
         clearAssets: () => {
+          queuedFetchParams = null;
           set({
             assets: [],
             lastFetched: 0,
@@ -127,6 +128,7 @@ export const usePortfolioStore = create<PortfolioState & PortfolioActions>()(
         },
 
         clearAssetsByType: (chainType: 'evm' | 'stellar') => {
+          queuedFetchParams = null;
           set(state => ({
             assets: state.assets.filter(a => a.chainType !== chainType),
             lastFetched: 0,

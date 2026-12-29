@@ -109,7 +109,11 @@
     "enterAmount": "Miktar girin",
     "pairNotAvailable": "Parite mevcut değil",
     "notAvailableTestnet": "Testnet'te mevcut değil",
-    "submittingOrder": "Emir Gönderiliyor…"
+    "submittingOrder": "Emir Gönderiliyor…",
+    "gasStation": "Gas İstasyonu",
+    "gasStationFee": "Gas İstasyonu Ücreti",
+    "gasStationInclFee": "%{{pct}} hizmet ücreti dahil",
+    "estimatedReceived": "Tahmini Alınan"
   },
   "modal": {
     "send": "Gönder",

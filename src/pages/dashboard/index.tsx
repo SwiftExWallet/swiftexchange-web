@@ -1,19 +1,31 @@
 import DefiQuickLinks from '@/components/dashboard/DefiQuickLinks';
 import QuickActions from '@/components/dashboard/QuickActions';
+import TopMoversPanel from '@/components/dashboard/TopMoversPanel';
 import WalletAssetsSection from '@/modules/walletconnect/components/WalletAssetsSection';
 
 const Dashboard = () => {
   return (
-    <div className="w-full px-3 sm:px-4 md:px-6 py-2 sm:py-4 lg:bg-bg-secondary/40 lg:backdrop-blur-xl lg:rounded-2xl lg:shadow-premium transition-all space-y-3 sm:space-y-4">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-stretch">
-        <div className="lg:col-span-7 min-w-0">
+    <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-5 md:px-6 py-3 sm:py-4">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-5 items-start">
+        {/* Main Column: Portfolio Hero + Tokens / Activity */}
+        <div className="lg:col-span-8 min-w-0 flex flex-col gap-3 lg:gap-4">
           <QuickActions />
+
+          {/* Mobile: Compact DeFi & Top Movers strips right under Hero (top access, minimal scroll) */}
+          <div className="lg:hidden flex flex-col gap-2.5">
+            <DefiQuickLinks variant="strip" />
+            <TopMoversPanel variant="strip" />
+          </div>
+
+          <WalletAssetsSection />
         </div>
-        <div className="lg:col-span-5 min-w-0">
+
+        {/* Desktop Right Rail: DeFi 2x2 + Top Movers stacked cleanly at top */}
+        <div className="hidden lg:flex lg:col-span-4 min-w-0 flex-col gap-4">
           <DefiQuickLinks />
+          <TopMoversPanel />
         </div>
       </div>
-      <WalletAssetsSection />
     </div>
   );
 };

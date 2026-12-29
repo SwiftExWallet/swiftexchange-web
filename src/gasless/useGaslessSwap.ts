@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { formatUnits, getAddress } from 'viem';
+
+import { storeSwapOrder } from '../modules/evm/service/evmTransactionStatusService';
+import { getChainById } from '../modules/evm/utils/Chainregistry';
+import { useNotificationStore } from '../store/notificationStore';
+import { useTransactionModalStore } from '../store/transactionModalStore';
 import {
   detectWalletCapabilities,
   ensureWalletChain,
@@ -9,7 +15,6 @@ import {
   withTimeout,
 } from './capabilities';
 import { GASLESS_CONFIG } from './config';
-import { createDevLocalSigner } from './devLocalSigner';
 import {
   Pimlico7702Provider,
   buildErc20ApproveCall,
@@ -174,17 +179,40 @@ export function useGaslessSwap() {
         return { provider: fusionPlus, capabilities };
       }
 
-      // 3. Same-chain EVM -> if wallet supports Pimlico and caller prefers Pimlico/Uniswap (or native sell / non-Fusion chain),
-      //    prefer Pimlico7702Provider; otherwise prefer 1inch Fusion, then Pimlico7702 fallback.
+      // 3. Same-chain EVM -> NEVER silently switch between Uniswap (Gas Station / Pimlico) and 1inch Fusion.
       const walletSupportsPimlico =
         capabilities.supportsPaymasterService || capabilities.supportsEip7702;
 
+      if (request.preferPimlicoUniswap || request.calls?.length) {
+        if (!isPimlico7702ChainSupported(request.fromChainId)) {
+          throw Object.assign(
+            new Error(
+              `Gas Station is not supported on chain ${request.fromChainId}. Please use Normal Swap or 1inch Fusion.`
+            ),
+            { fallbackToNormal: true }
+          );
+        }
+        const pimlico = new Pimlico7702Provider();
+        const check = await pimlico.isSupported(
+          request.fromChainId,
+          request.sellToken,
+          capabilities
+        );
+        if (!check.supported) {
+          throw Object.assign(
+            new Error(
+              check.reason ||
+                'Your wallet does not support Gas Station (requires EIP-5792 paymasterService or EIP-7702). Use Normal Swap or check 1inch Fusion for gasless permit.'
+            ),
+            { fallbackToNormal: true }
+          );
+        }
+        return { provider: pimlico, capabilities };
+      }
+
       if (
         walletSupportsPimlico &&
-        (request.preferPimlicoUniswap ||
-          request.calls?.length ||
-          request.sellToken.isNative ||
-          !isFusionChainSupported(request.fromChainId)) &&
+        (request.sellToken.isNative || !isFusionChainSupported(request.fromChainId)) &&
         isPimlico7702ChainSupported(request.fromChainId)
       ) {
         const pimlico = new Pimlico7702Provider();
@@ -455,10 +483,25 @@ export function useGaslessSwap() {
           }
         }
 
-        // If Fusion returned an EIP-2612 or Permit2 off-chain permit step, sign permit first,
-        // build the real Fusion order with the permit attached, then sign the order (0 gas total!).
+        // If Fusion returned an approveStep (no buildFusionOrder called yet), build the real
+        // order now that the sponsored approval is confirmed on-chain.
         let finalSigningRequest = signingRequest;
         let permitSignature: string | undefined;
+        if (signingRequest.metadata.approveStep && activeProvider.id === 'oneinch_fusion') {
+          finalSigningRequest = await (
+            activeProvider as OneInchFusionProvider
+          ).buildOrderAfterApproval(signingRequest, senderAddress);
+
+          if (!mountedRef.current) return;
+          setState(prev => ({
+            ...prev,
+            signingRequest: finalSigningRequest,
+            phase: 'waiting_for_signature',
+          }));
+        }
+
+        // If Fusion returned an EIP-2612 or Permit2 off-chain permit step, sign permit first,
+        // build the real Fusion order with the permit attached, then sign the order (0 gas total!).
         if (signingRequest.metadata.permitStep && activeProvider.id === 'oneinch_fusion') {
           const permitSignResult = await executeWalletSign(
             walletProvider,
@@ -509,6 +552,37 @@ export function useGaslessSwap() {
           capabilities
         );
 
+        const isFusionOrder =
+          activeProvider.id === 'oneinch_fusion' || activeProvider.id === 'oneinch_fusion_plus';
+        const resultHash =
+          submitted.txHash || submitted.orderHash || submitted.userOpHash || submitted.id;
+
+        if (isFusionOrder && state.quote && resultHash) {
+          const isCrossChain = activeProvider.id === 'oneinch_fusion_plus';
+          const q = state.quote;
+          let amountOut = '0';
+          try {
+            amountOut = formatUnits(BigInt(q.estimatedBuyAmountRaw || '0'), q.buyToken.decimals);
+          } catch {
+            amountOut = '0';
+          }
+          storeSwapOrder({
+            txHash: resultHash,
+            walletAddress: senderAddress,
+            provider: isCrossChain ? 'ONEINCH_FUSION_PLUS' : 'ONEINCH_FUSION',
+            fromChain: getChainById(q.fromChainId)?.symbol,
+            fromToken: q.sellToken.symbol,
+            toChain: getChainById(q.toChainId)?.symbol,
+            toToken: q.buyToken.symbol,
+            quoteId: String(finalSigningRequest.metadata?.quoteId || q.raw?.quoteId || ''),
+            amountIn:
+              lastRequestRef.current?.humanAmount ||
+              formatUnits(BigInt(q.sellAmountRaw || '0'), q.sellToken.decimals),
+            amountOut,
+            txType: 'Swap',
+          } as Parameters<typeof storeSwapOrder>[0]).catch(() => {});
+        }
+
         if (!mountedRef.current) return;
         setState(prev => ({
           ...prev,
@@ -521,7 +595,9 @@ export function useGaslessSwap() {
           },
         }));
 
-        // Poll for final receipt
+        const openModal = useTransactionModalStore.getState().openModal;
+        const showToast = useNotificationStore.getState().showToast;
+
         const poll = async (attemptsLeft: number) => {
           if (!mountedRef.current) return;
           const status = await activeProvider.getStatus(
@@ -532,12 +608,51 @@ export function useGaslessSwap() {
           if (!mountedRef.current) return;
 
           if (status.phase === 'confirmed' || status.phase === 'failed' || attemptsLeft <= 0) {
+            const finalHash = status.txHash || status.orderHash || status.userOpHash || resultHash;
+            if (status.phase === 'failed') {
+              const reason = status.reason || 'Transaction failed.';
+              setState(prev => ({
+                ...prev,
+                isModalOpen: false,
+                phase: 'idle',
+                statusResult: status,
+                error: null,
+              }));
+              openModal({
+                status: 'error',
+                type: 'Swap',
+                error: reason,
+                isStellar: false,
+              });
+              showToast({
+                type: 'EVM_SWAP',
+                title: 'Swap Failed',
+                message: reason,
+                dontSave: true,
+              });
+              return;
+            }
+
             setState(prev => ({
               ...prev,
-              phase: status.phase === 'failed' ? 'failed' : 'confirmed',
+              isModalOpen: false,
+              phase: 'idle',
               statusResult: status,
-              error: status.reason || null,
+              error: null,
             }));
+            openModal({
+              status: 'success',
+              type: 'Swap',
+              hash: finalHash,
+              isStellar: false,
+            });
+            showToast({
+              type: 'EVM_SWAP',
+              title: isFusionOrder ? 'Swap Order Submitted' : 'Swap Confirmed',
+              message: state.quote
+                ? `Swapping ${state.quote.sellToken.symbol} → ${state.quote.buyToken.symbol}`
+                : 'Transaction confirmed.',
+            });
             return;
           }
 
@@ -551,16 +666,29 @@ export function useGaslessSwap() {
         if (!mountedRef.current) return;
         const rejected = isUserRejectionError(err);
         const msg = rejected
-          ? 'Signature cancelled in wallet.'
-          : (err as { message?: string })?.message || 'Gasless transaction failed.';
+          ? 'User rejected the request.'
+          : (err as { message?: string })?.message || 'Transaction failed.';
 
         setState(prev => ({
           ...prev,
-          phase: 'failed',
+          isModalOpen: false,
+          phase: 'idle',
           isWaitingOnMobileApp: false,
-          error: msg,
+          error: null,
           shouldFallbackToNormal: !rejected,
         }));
+        useTransactionModalStore.getState().openModal({
+          status: 'error',
+          type: 'Swap',
+          error: msg,
+          isStellar: false,
+        });
+        useNotificationStore.getState().showToast({
+          type: 'EVM_SWAP',
+          title: rejected ? 'Request Cancelled' : 'Swap Failed',
+          message: msg,
+          dontSave: true,
+        });
       }
     },
     [state]
@@ -600,220 +728,45 @@ export function useGaslessSwap() {
     [prepareGaslessSwap]
   );
 
-  /**
-   * DEV-ONLY helper: executes the full website gasless flow (Pimlico 7702 or Fusion/Fusion+)
-   * using an in-memory local private key from the modal when WalletConnect lacks 7702 support.
-   */
-  const confirmWithLocalKey = useCallback(
-    async (rawPrivateKey: string) => {
-      if (!import.meta.env.DEV) return;
-      const baseReq = lastRequestRef.current;
-      if (!baseReq) {
-        setState(prev => ({
-          ...prev,
-          phase: 'failed',
-          error: 'No swap request found. Please enter an amount and click Swap first.',
-        }));
-        return;
-      }
-
-      setState(prev => ({
-        ...prev,
-        phase: 'checking_capabilities',
-        error: null,
-        shouldFallbackToNormal: false,
-      }));
-
-      try {
-        const { account, provider: localProvider } = createDevLocalSigner(
-          rawPrivateKey,
-          baseReq.fromChainId
-        );
-        const req: GaslessQuoteRequest = {
-          ...baseReq,
-          senderAddress: account.address,
-        };
-
-        const { provider, capabilities } = await selectGaslessProvider(req, localProvider);
-        setState(prev => ({
-          ...prev,
-          phase: 'quoting',
-          capabilities,
-          activeProvider: provider,
-        }));
-
-        let resolvedReq = req;
-        if (
-          provider.id === 'pimlico_7702' &&
-          (!req.calls || req.calls.length === 0) &&
-          req.resolveCalls
-        ) {
-          const calls = await req.resolveCalls();
-          resolvedReq = { ...req, calls };
-        }
-
-        const quote = await provider.quote(resolvedReq);
-        const signingReq = await provider.buildSigningRequest(
-          quote,
-          account.address,
-          localProvider,
-          capabilities
-        );
-
-        setState(prev => ({
-          ...prev,
-          phase: 'waiting_for_signature',
-          quote,
-          signingRequest: signingReq,
-        }));
-
-        // If Fusion/Fusion+ needs approval, execute it via Pimlico local account first
-        if (signingReq.metadata.needsOnChainApproval && !signingReq.metadata.canPermit) {
-          const pimlico = new Pimlico7702Provider();
-          const approveCall = buildErc20ApproveCall(
-            quote.sellToken.address as `0x${string}`,
-            ONEINCH_LIMIT_ORDER_PROTOCOL,
-            BigInt(quote.sellAmountRaw)
-          );
-          const approveQuote = await pimlico.quote({
-            fromChainId: quote.fromChainId,
-            toChainId: quote.fromChainId,
-            sellToken: quote.sellToken,
-            buyToken: quote.buyToken,
-            amount: quote.sellAmountRaw,
-            humanAmount: '',
-            senderAddress: account.address,
-            calls: [approveCall],
-          });
-          const approveReq = await pimlico.buildSigningRequest(
-            approveQuote,
-            account.address,
-            localProvider,
-            capabilities
-          );
-          const approveSubmitted = await pimlico.submitWithLocalAccount(account, approveReq);
-
-          let approveConfirmed = false;
-          for (let attempt = 0; attempt < GASLESS_CONFIG.receiptPollMaxAttempts; attempt++) {
-            if (!mountedRef.current) return;
-            const approveStatus = await pimlico.getStatus(
-              approveSubmitted.id,
-              quote.fromChainId,
-              localProvider
-            );
-            if (approveStatus.phase === 'confirmed') {
-              approveConfirmed = true;
-              break;
-            }
-            if (approveStatus.phase === 'failed') {
-              throw new Error(approveStatus.reason || 'Sponsored token approval failed on-chain.');
-            }
-            await new Promise(resolve => setTimeout(resolve, GASLESS_CONFIG.receiptPollIntervalMs));
-          }
-          if (!approveConfirmed) {
-            throw new Error('Timed out waiting for sponsored token approval confirmation.');
-          }
-        }
-
-        let submitted: { id: string; txHash?: string; orderHash?: string; userOpHash?: string };
-        if (provider.id === 'pimlico_7702') {
-          submitted = await (provider as Pimlico7702Provider).submitWithLocalAccount(
-            account,
-            signingReq
-          );
-        } else {
-          let finalSigningReq = signingReq;
-          let permitSignature: string | undefined;
-          if (signingReq.metadata.permitStep && provider.id === 'oneinch_fusion') {
-            const permitSignResult = await executeWalletSign(
-              localProvider,
-              account.address,
-              signingReq,
-              capabilities,
-              provider
-            );
-            permitSignature = permitSignResult.signature;
-            finalSigningReq = await (provider as OneInchFusionProvider).buildOrderAfterPermit(
-              signingReq,
-              permitSignature,
-              account.address
-            );
-            if (!mountedRef.current) return;
-            setState(prev => ({ ...prev, signingRequest: finalSigningReq }));
-          }
-
-          const signResult = await executeWalletSign(
-            localProvider,
-            account.address,
-            finalSigningReq,
-            capabilities,
-            provider
-          );
-          if (!mountedRef.current) return;
-          setState(prev => ({ ...prev, phase: 'signed' }));
-          submitted = await provider.submit(
-            {
-              providerId: provider.id,
-              signingRequest: finalSigningReq,
-              signature: signResult.signature,
-              bundleId: signResult.bundleId,
-              permitSignature,
-            },
-            localProvider,
-            capabilities
-          );
-        }
-
-        if (!mountedRef.current) return;
-        setState(prev => ({
-          ...prev,
-          phase: 'submitted',
-          statusResult: {
-            phase: 'submitted',
-            txHash: submitted.txHash,
-            orderHash: submitted.orderHash,
-            userOpHash: submitted.userOpHash,
-          },
-        }));
-
-        const poll = async (attemptsLeft: number) => {
-          if (!mountedRef.current) return;
-          const status = await provider.getStatus(submitted.id, signingReq.chainId, localProvider);
-          if (!mountedRef.current) return;
-          if (status.phase === 'confirmed' || status.phase === 'failed' || attemptsLeft <= 0) {
-            setState(prev => ({
-              ...prev,
-              phase: status.phase === 'failed' ? 'failed' : 'confirmed',
-              statusResult: status,
-              error: status.reason || null,
-            }));
-            return;
-          }
-          pollTimerRef.current = setTimeout(() => {
-            poll(attemptsLeft - 1);
-          }, GASLESS_CONFIG.receiptPollIntervalMs);
-        };
-        await poll(GASLESS_CONFIG.receiptPollMaxAttempts);
-      } catch (err: unknown) {
-        if (!mountedRef.current) return;
-        setState(prev => ({
-          ...prev,
-          phase: 'failed',
-          error: (err as { message?: string })?.message || 'Local test signing failed.',
-          shouldFallbackToNormal: false,
-        }));
-      }
-    },
-    [selectGaslessProvider]
-  );
-
   return {
     ...state,
     prepareGaslessSwap,
     confirmAndSign,
-    confirmWithLocalKey,
     executeSponsoredCalls,
     reset,
+  };
+}
+
+export function buildWalletSendCallsRequest(
+  senderAddress: `0x${string}`,
+  signingRequest: GaslessSigningRequest
+) {
+  const gasTokenAddress = signingRequest.metadata.gasTokenAddress as string | undefined;
+  const paymasterService: {
+    url: string;
+    context?: { token: `0x${string}` };
+  } = {
+    url: getPimlicoProxyUrl(signingRequest.chainId),
+    ...(gasTokenAddress ? { context: { token: getAddress(gasTokenAddress) } } : {}),
+  };
+
+  return {
+    method: 'wallet_sendCalls',
+    params: [
+      {
+        version: '1.0',
+        chainId: toHexChainId(signingRequest.chainId),
+        from: senderAddress,
+        calls: (signingRequest.calls ?? []).map(c => ({
+          to: c.to,
+          data: c.data,
+          value: `0x${BigInt(c.value ?? 0n).toString(16)}`,
+        })),
+        capabilities: {
+          paymasterService,
+        },
+      },
+    ],
   };
 }
 
@@ -877,26 +830,7 @@ async function executeWalletSign(
 
   // Path B1: EIP-5792 wallet_sendCalls with ERC-7677 paymasterService
   if (signingRequest.calls && capabilities.supportsPaymasterService) {
-    const sendCallsReq = {
-      method: 'wallet_sendCalls',
-      params: [
-        {
-          version: '1.0',
-          chainId: toHexChainId(signingRequest.chainId),
-          from: senderAddress,
-          calls: signingRequest.calls.map(c => ({
-            to: c.to,
-            data: c.data,
-            value: `0x${BigInt(c.value ?? 0n).toString(16)}`,
-          })),
-          capabilities: {
-            paymasterService: {
-              url: getPimlicoProxyUrl(signingRequest.chainId),
-            },
-          },
-        },
-      ],
-    };
+    const sendCallsReq = buildWalletSendCallsRequest(senderAddress, signingRequest);
     console.info('[Gasless][RPC -> Wallet] Request (wallet_sendCalls):', sendCallsReq);
 
     try {

@@ -49,6 +49,7 @@ const App = () => {
   useEffect(() => {
     printSecurityWarning();
     initWalletListener();
+    void useWalletStore.getState().restoreSessions();
     initDynamicTokenLists();
     useGeolocationStore.getState().fetchLocation();
     useAppAvailabilityStore.getState().fetchAvailability();

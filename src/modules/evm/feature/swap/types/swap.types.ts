@@ -143,6 +143,39 @@ export interface FusionQuote {
   pfGas: number;
 }
 
+export interface FusionEip2612Payload {
+  signature: string;
+  value: string;
+  nonce: string;
+  deadline: string;
+}
+
+export interface FusionPermit2Payload {
+  signature: string;
+  amount: string;
+  expiration: string;
+  nonce: string;
+  sigDeadline: string;
+}
+
+export type FusionPermitMode = 'native' | 'router' | 'eip2612' | 'permit2' | 'approve';
+
+export interface FusionPermit2PrepareResponse {
+  mode: FusionPermitMode;
+  signatureRequired?: boolean;
+  typedData?: {
+    domain: Record<string, unknown>;
+    types: Record<string, Array<{ name: string; type: string }>>;
+    primaryType: string;
+    message: Record<string, unknown>;
+  };
+  approveTx?: {
+    to: string;
+    data: string;
+    value?: string;
+  };
+}
+
 export interface BuildFusionOrderRequest {
   quote: FusionQuote;
   tokenIn: string;
@@ -154,6 +187,9 @@ export interface BuildFusionOrderRequest {
   permit?: string;
   toChain?: string;
   secretCount?: number;
+  usePermit2?: boolean;
+  permit2?: FusionPermit2Payload;
+  eip2612?: FusionEip2612Payload;
 }
 
 export interface FusionOrder {

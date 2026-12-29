@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Select from 'react-select';
 
+import { PROVIDER_SERVICE_IDS } from '../../../constants/serviceAvailability';
+import { useServiceAvailability } from '../../../hooks/useRouteMaintenance';
 import { ActionGuard } from '../../commonfeature/components/ActionGuard';
 import { WalletType } from '../../walletconnect/constants/Wallet';
 import { useWalletStore } from '../../walletconnect/store/walletConnectStore';
@@ -94,6 +96,11 @@ const MultiProviderRampForm = ({
   side,
   onOrderStateChange,
 }: MultiProviderRampFormProps) => {
+  const serviceId = provider === 'banxa' ? PROVIDER_SERVICE_IDS.banxa : '';
+  const providerAvailability = useServiceAvailability(
+    serviceId,
+    provider === 'banxa' ? 'Banxa' : 'MoonPay'
+  );
   const { t } = useTranslation('trading');
   const connectedWallets = useWalletStore(state => state.connectedWallets);
 
@@ -433,35 +440,61 @@ const MultiProviderRampForm = ({
       )}
 
       {/* Action Buttons */}
-      <div className="flex flex-row gap-3">
-        <ActionGuard
-          requiredWallets={[requiredWalletType]}
-          disabled={isCreatingOrder || !!(paymentTab && !paymentTab.closed)}
-        >
-          <button
-            onClick={handleCreateOrder}
-            disabled={!isFormValid() || !!(paymentTab && !paymentTab.closed)}
-            className={`btn py-4 lg:py-5 flex-1 ${
-              isFormValid() && !(paymentTab && !paymentTab.closed) ? 'btn-primary' : 'btn-secondary'
-            }`}
-          >
-            {isCreatingOrder ? (
-              <div className="flex items-center justify-center gap-2">
-                <Loader2 className="w-5 h-5 animate-spin" />
-                {t('fiat.creatingOrder')}
-              </div>
-            ) : side === 'buy' ? (
-              t('fiat.continueToPayment')
-            ) : (
-              t('fiat.continueToSell')
-            )}
-          </button>
-        </ActionGuard>
-        {(amount || orderError || orderSuccess) && (
-          <button onClick={handleReset} className="btn-secondary btn py-4 lg:py-5 sm:w-auto px-6">
-            {t('actions.reset', { ns: 'common', defaultValue: 'Reset' })}
-          </button>
+      <div className="space-y-2.5">
+        {serviceId && providerAvailability.isUnavailable && (
+          <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-2.5 text-xs text-muted">
+            <span className="font-medium text-primary">{providerAvailability.name}:</span>{' '}
+            {providerAvailability.message || 'Currently under maintenance. Please try again later.'}
+          </div>
         )}
+        <div className="flex flex-row gap-3">
+          <ActionGuard
+            requiredWallets={[requiredWalletType]}
+            disabled={
+              Boolean(serviceId && providerAvailability.isUnavailable) ||
+              isCreatingOrder ||
+              !!(paymentTab && !paymentTab.closed)
+            }
+          >
+            <button
+              onClick={handleCreateOrder}
+              disabled={
+                Boolean(serviceId && providerAvailability.isUnavailable) ||
+                !isFormValid() ||
+                !!(paymentTab && !paymentTab.closed)
+              }
+              className={`btn py-4 lg:py-5 flex-1 ${
+                !(serviceId && providerAvailability.isUnavailable) &&
+                isFormValid() &&
+                !(paymentTab && !paymentTab.closed)
+                  ? 'btn-primary'
+                  : 'btn-secondary'
+              }`}
+            >
+              {serviceId && providerAvailability.isUnavailable ? (
+                providerAvailability.status === 'down' ? (
+                  'Temporarily Offline'
+                ) : (
+                  'Under Maintenance'
+                )
+              ) : isCreatingOrder ? (
+                <div className="flex items-center justify-center gap-2">
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  {t('fiat.creatingOrder')}
+                </div>
+              ) : side === 'buy' ? (
+                t('fiat.continueToPayment')
+              ) : (
+                t('fiat.continueToSell')
+              )}
+            </button>
+          </ActionGuard>
+          {(amount || orderError || orderSuccess) && (
+            <button onClick={handleReset} className="btn-secondary btn py-4 lg:py-5 sm:w-auto px-6">
+              {t('actions.reset', { ns: 'common', defaultValue: 'Reset' })}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

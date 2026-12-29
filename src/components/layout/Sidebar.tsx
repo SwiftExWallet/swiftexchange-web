@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { ROUTES } from '../../constants/routes';
+import { useRouteMaintenanceMap } from '../../hooks/useRouteMaintenance';
 import { RESTRICTED_TRADING_LOCATIONS } from '../../modules/commonfeature/constants/compliance';
 import { useGeolocationGuard } from '../../modules/commonfeature/hook/useGeolocationGuard';
 
@@ -32,6 +33,9 @@ interface NavItem {
   badgeColor?: string;
   isHot?: boolean;
   emoji?: string;
+  maintenanceState?: 'none' | 'partial' | 'all';
+  maintenanceStatus?: 'operational' | 'degraded' | 'maintenance' | 'down' | 'unknown';
+  maintenanceTooltip?: string | null;
 }
 
 interface NavSection {
@@ -42,6 +46,7 @@ interface NavSection {
 const Sidebar: FC = () => {
   const { t } = useTranslation('common');
   const [isOpen, setIsOpen] = useState(false);
+  const routeMaintenanceMap = useRouteMaintenanceMap();
   const location = useLocation();
   const navigate = useNavigate();
   const activeItem = location.pathname;
@@ -122,7 +127,6 @@ const Sidebar: FC = () => {
           href: ROUTES.EARN,
           label: t('nav.earn'),
           icon: <Coins className="w-[17px] h-[17px]" />,
-          emoji: '💵',
         },
       ],
     },
@@ -161,7 +165,51 @@ const Sidebar: FC = () => {
     }
   };
 
-  const renderItem = (item: NavItem) => {
+  const renderMaintenanceBadge = (item: NavItem) => {
+    if (item.isRestricted || !item.maintenanceState || item.maintenanceState === 'none') {
+      return null;
+    }
+    const isDown = item.maintenanceStatus === 'down';
+    if (item.maintenanceState === 'all') {
+      return (
+        <span
+          className={`absolute top-0.5 right-0.5 text-[7px] font-semibold uppercase tracking-tight px-1 py-px rounded leading-none ${
+            isDown
+              ? 'bg-rose-500/15 text-rose-400 border border-rose-500/20'
+              : 'bg-amber-500/15 text-amber-400 border border-amber-500/20'
+          }`}
+        >
+          {isDown ? 'Off' : 'Maint'}
+        </span>
+      );
+    }
+    return (
+      <span
+        className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+          isDown ? 'bg-rose-400' : 'bg-amber-400'
+        }`}
+      />
+    );
+  };
+
+  const enrichNavItem = (item: NavItem): NavItem => {
+    const info = routeMaintenanceMap[item.href];
+    if (!info || info.state === 'none') return item;
+    return {
+      ...item,
+      maintenanceState: info.state,
+      maintenanceStatus: info.status,
+      maintenanceTooltip: info.tooltip,
+    };
+  };
+
+  const renderItem = (rawItem: NavItem) => {
+    const item = enrichNavItem(rawItem);
+    const itemTitle = item.isRestricted
+      ? `${item.label} (Restricted in your region)`
+      : item.maintenanceTooltip
+        ? `${item.label} — ${item.maintenanceTooltip}`
+        : item.label;
     const isActive =
       activeItem === item.href ||
       (item.href !== ROUTES.HOME && activeItem.startsWith(`${item.href}/`));
@@ -170,23 +218,24 @@ const Sidebar: FC = () => {
       const activeContent = (
         <div
           style={{ background: 'var(--color-bg-tertiary)' }}
-          className="relative w-full flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-lg border border-[var(--color-border)] shadow-xs select-none cursor-pointer"
+          className="relative w-full flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-lg border border-[var(--color-border)]/70 select-none cursor-pointer"
         >
-          {item.isHot && !item.isRestricted ? (
-            <span className="absolute top-1 right-1 leading-none text-orange-400">
-              <Flame className="w-3 h-3 fill-orange-400 text-orange-400" />
-            </span>
-          ) : item.emoji && !item.isRestricted ? (
-            <span className="absolute top-1 right-1 text-[10px] leading-none drop-shadow-sm select-none">
-              {item.emoji}
-            </span>
-          ) : item.badge && !item.isRestricted ? (
-            <span className="absolute top-1 right-1 text-[8px] font-mono font-medium px-1 py-0.5 rounded leading-none bg-blue-500/15 text-blue-400 border border-blue-500/25">
-              {item.badge}
-            </span>
-          ) : null}
+          {renderMaintenanceBadge(item) ||
+            (item.isHot && !item.isRestricted ? (
+              <span className="absolute top-1 right-1 leading-none text-orange-400">
+                <Flame className="w-2.5 h-2.5 fill-orange-400 text-orange-400" />
+              </span>
+            ) : item.emoji && !item.isRestricted ? (
+              <span className="absolute top-1 right-1 text-[10px] leading-none select-none">
+                {item.emoji}
+              </span>
+            ) : item.badge && !item.isRestricted ? (
+              <span className="absolute top-1 right-1 text-[8px] font-mono font-medium px-1 py-0.5 rounded leading-none bg-blue-500/15 text-blue-400 border border-blue-500/25">
+                {item.badge}
+              </span>
+            ) : null)}
           <span className="shrink-0 text-[var(--color-text-primary)]">{item.icon}</span>
-          <span className="text-[9.5px] leading-tight font-semibold text-center tracking-tight truncate max-w-full text-[var(--color-text-primary)]">
+          <span className="text-[10px] leading-tight font-semibold text-center tracking-tight whitespace-nowrap text-[var(--color-text-primary)]">
             {item.label}
           </span>
         </div>
@@ -196,8 +245,8 @@ const Sidebar: FC = () => {
         <button
           key={item.href}
           onClick={() => handleNavClick(item)}
-          className="w-full block"
-          title={item.isRestricted ? `${item.label} (Restricted in your region)` : item.label}
+          className="w-full block outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-border-dark)] rounded-lg"
+          title={itemTitle}
         >
           {activeContent}
         </button>
@@ -206,8 +255,8 @@ const Sidebar: FC = () => {
           key={item.href}
           to={item.href}
           onClick={() => handleNavClick(item)}
-          className="w-full block"
-          title={item.isRestricted ? `${item.label} (Restricted in your region)` : item.label}
+          className="w-full block outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-border-dark)] rounded-lg"
+          title={itemTitle}
         >
           {activeContent}
         </Link>
@@ -216,36 +265,37 @@ const Sidebar: FC = () => {
 
     const itemClasses = `
       relative w-full flex flex-col items-center justify-center gap-1 py-2 px-1
-      rounded-lg transition-all duration-200 group select-none text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)]/70
+      rounded-lg transition-all duration-200 group select-none outline-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-border-dark)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)]/70
       ${item.isRestricted ? 'opacity-40 cursor-not-allowed grayscale pointer-events-none' : 'cursor-pointer'}
     `;
 
     const content = (
       <>
         {item.isRestricted && <X className="w-3.5 h-3.5 absolute top-1 right-1 text-rose-400" />}
-        {item.isHot && !item.isRestricted ? (
-          <span className="absolute top-1 right-1 leading-none text-orange-500 drop-shadow-[0_0_6px_rgba(249,115,22,0.8)] animate-pulse">
-            <Flame className="w-3.5 h-3.5 fill-orange-500 text-orange-500" />
-          </span>
-        ) : item.emoji && !item.isRestricted ? (
-          <span className="absolute top-1 right-1 text-[10px] leading-none drop-shadow-sm select-none">
-            {item.emoji}
-          </span>
-        ) : item.badge && !item.isRestricted ? (
-          <span
-            className={`absolute top-1 right-1 text-[8px] font-mono font-bold px-1 py-0.5 rounded-full leading-none scale-90 ${
-              item.badgeColor || 'bg-brand-primary/20 text-brand-primary'
-            }`}
-          >
-            {item.badge}
-          </span>
-        ) : null}
+        {renderMaintenanceBadge(item) ||
+          (item.isHot && !item.isRestricted ? (
+            <span className="absolute top-1 right-1 leading-none text-orange-400/90">
+              <Flame className="w-2.5 h-2.5 fill-orange-400/90 text-orange-400/90" />
+            </span>
+          ) : item.emoji && !item.isRestricted ? (
+            <span className="absolute top-1 right-1 text-[10px] leading-none select-none">
+              {item.emoji}
+            </span>
+          ) : item.badge && !item.isRestricted ? (
+            <span
+              className={`absolute top-1 right-1 text-[8px] font-mono font-bold px-1 py-0.5 rounded-full leading-none scale-90 ${
+                item.badgeColor || 'bg-brand-primary/20 text-brand-primary'
+              }`}
+            >
+              {item.badge}
+            </span>
+          ) : null)}
 
         <span className="shrink-0 transition-transform duration-200 group-hover:scale-105">
           {item.icon}
         </span>
 
-        <span className="text-[9.5px] leading-tight font-medium text-center tracking-tight truncate max-w-full">
+        <span className="text-[10px] leading-tight font-medium text-center tracking-tight whitespace-nowrap">
           {item.label}
         </span>
       </>
@@ -257,7 +307,7 @@ const Sidebar: FC = () => {
           key={item.href}
           onClick={() => handleNavClick(item)}
           className={itemClasses}
-          title={item.isRestricted ? `${item.label} (Restricted in your region)` : item.label}
+          title={itemTitle}
         >
           {content}
         </button>
@@ -270,7 +320,7 @@ const Sidebar: FC = () => {
         to={item.href}
         onClick={() => handleNavClick(item)}
         className={itemClasses}
-        title={item.isRestricted ? `${item.label} (Restricted in your region)` : item.label}
+        title={itemTitle}
       >
         {content}
       </Link>
@@ -291,7 +341,7 @@ const Sidebar: FC = () => {
         className={`
           fixed left-0 top-0 bottom-0 z-[99999] 
           bg-[var(--color-bg-primary)]
-          transition-all duration-200 w-16
+          transition-all duration-200 w-[74px]
           flex flex-col border-r border-[var(--color-border)]/50 select-none
           ${isOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full lg:translate-x-0'}
         `}
@@ -316,7 +366,7 @@ const Sidebar: FC = () => {
         </nav>
       </aside>
 
-      <div className="hidden lg:block shrink-0 w-16" />
+      <div className="hidden lg:block shrink-0 w-[74px]" />
     </>
   );
 };

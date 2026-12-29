@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
 import { FixedSizeList, type ListChildComponentProps } from 'react-window';
 
+import type { Trade } from '../../core/models';
 import { useMarketStore } from '../../core/stores/marketStore';
 import { useOrderEntryStore } from '../../core/stores/orderEntryStore';
 import { useTradeStore } from '../../core/stores/tradeStore';
@@ -195,8 +196,53 @@ const MidPriceBadge = memo(function MidPriceBadge({
   );
 });
 
+function formatTradeSize(quoteVal: number): string {
+  if (!Number.isFinite(quoteVal) || quoteVal < 0) return '--';
+  if (quoteVal >= 1_000_000) return `${(quoteVal / 1_000_000).toFixed(2)}M`;
+  if (quoteVal >= 100_000) return `${(quoteVal / 1_000).toFixed(1)}K`;
+  if (quoteVal >= 1) return safeFormatNumber(quoteVal, 2, 2, '--');
+  return quoteVal.toFixed(4);
+}
+
+const TradeRow = memo(function TradeRow({ index, style, data }: ListChildComponentProps<Trade[]>) {
+  const trade = data[index];
+  if (!trade) return null;
+  const px = parseFloat(trade.price);
+  const sz = parseFloat(trade.size);
+  const isBuy = trade.side === 'buy';
+  const d = new Date(trade.timestamp);
+  const t = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}`;
+  const quoteVal = px * sz;
+
+  return (
+    <div
+      style={style}
+      className="flex justify-between items-center px-2 py-[2.5px] hover:bg-hover cursor-pointer leading-none"
+      onClick={() => useOrderEntryStore.getState().applyOrderbookPrice(px.toString())}
+    >
+      <span
+        className={`font-mono-tabular text-[11px] font-medium ${
+          isBuy ? 'text-success' : 'text-danger'
+        }`}
+      >
+        {formatPrice(px)}
+      </span>
+      <div className="flex">
+        <span className="font-mono-tabular text-[11px] text-primary opacity-85 w-[75px] text-right">
+          {formatTradeSize(quoteVal)}
+        </span>
+        <span className="font-mono-tabular text-[11px] text-secondary w-[65px] text-right">
+          {t}
+        </span>
+      </div>
+    </div>
+  );
+});
+
 const TradesTabList = memo(function TradesTabList({ quote }: { quote: string }) {
   const trades = useTrades();
+  const getItemKey = useCallback((index: number, data: Trade[]) => data[index]?.id ?? index, []);
+
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
       {/* Trades Column Headers */}
@@ -219,49 +265,12 @@ const TradesTabList = memo(function TradesTabList({ quote }: { quote: string }) 
                 width={width || 240}
                 itemCount={trades.length}
                 itemSize={20}
-                itemData={{ trades, formatPrice }}
+                overscanCount={5}
+                itemData={trades}
+                itemKey={getItemKey}
                 className="ob-scroll"
               >
-                {({ index, style, data }: ListChildComponentProps) => {
-                  const trade = data.trades[index];
-                  const px = parseFloat(trade.price);
-                  const sz = parseFloat(trade.size);
-                  const isBuy = trade.side === 'buy';
-                  const d = new Date(trade.timestamp);
-                  const t = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}`;
-                  const quoteVal = px * sz;
-
-                  return (
-                    <div
-                      key={trade.id}
-                      style={style}
-                      className="trade-row-enter flex justify-between items-center px-2 py-[2.5px] hover:bg-hover cursor-pointer leading-none"
-                      onClick={() =>
-                        useOrderEntryStore.getState().applyOrderbookPrice(px.toString())
-                      }
-                    >
-                      <span
-                        className={`font-mono-tabular text-[11px] font-medium ${
-                          isBuy ? 'text-success' : 'text-danger'
-                        }`}
-                      >
-                        {data.formatPrice(px)}
-                      </span>
-                      <div className="flex">
-                        <span className="font-mono-tabular text-[11px] text-primary opacity-80 w-[75px] text-right">
-                          {quoteVal >= 1000
-                            ? safeFormatNumber(quoteVal, 2, 2)
-                            : Number.isFinite(quoteVal)
-                              ? quoteVal.toFixed(4)
-                              : '--'}
-                        </span>
-                        <span className="font-mono-tabular text-[11px] text-secondary w-[65px] text-right">
-                          {t}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                }}
+                {TradeRow}
               </FixedSizeList>
             )}
           />
@@ -279,7 +288,7 @@ const TabBtn: React.FC<{
 }> = memo(({ id, label, isActive, onSelect }) => (
   <button
     onClick={() => onSelect(id)}
-    className={`flex-1 py-1.5 text-center text-[11px] font-medium transition-colors cursor-pointer ${
+    className={`flex-1 py-1.5 text-center text-[11px] font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-brand/50 ${
       isActive
         ? 'text-primary border-b-2 border-brand font-semibold'
         : 'text-secondary hover:text-primary'

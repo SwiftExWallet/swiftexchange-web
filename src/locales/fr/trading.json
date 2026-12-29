@@ -109,7 +109,11 @@
     "enterAmount": "Entrer un montant",
     "pairNotAvailable": "Paire indisponible",
     "notAvailableTestnet": "Indisponible sur testnet",
-    "submittingOrder": "Envoi de l'ordre…"
+    "submittingOrder": "Envoi de l'ordre…",
+    "gasStation": "Station de gas",
+    "gasStationFee": "Frais de station de gas",
+    "gasStationInclFee": "incl. {{pct}}% de frais de service",
+    "estimatedReceived": "Estimation reçue"
   },
   "modal": {
     "send": "Envoyer",

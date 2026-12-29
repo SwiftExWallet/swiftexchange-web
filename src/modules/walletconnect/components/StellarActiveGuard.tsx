@@ -52,6 +52,13 @@ const StellarActiveGuard: React.FC<StellarActiveGuardProps> = ({
   const [showWhyDetails, setShowWhyDetails] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (bypass || !isStellarConnected || isActive === true || activeTab !== 'receive') return;
@@ -85,7 +92,11 @@ const StellarActiveGuard: React.FC<StellarActiveGuardProps> = ({
     try {
       await navigator.clipboard.writeText(address);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
     } catch {
       setCopied(false);
     }

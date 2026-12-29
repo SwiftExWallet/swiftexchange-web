@@ -100,6 +100,25 @@ export function isSafeWalletRedirectUrl(url: string): boolean {
   return false;
 }
 
+export function getSessionMetadata(walletId: string, peerMetadata?: any) {
+  const fallback = WALLET_METADATA_MAP[walletId] || WALLET_METADATA_MAP['walletconnect'];
+  const redirect = peerMetadata?.redirect;
+  const isSafe =
+    typeof redirect === 'string'
+      ? isSafeWalletRedirectUrl(redirect)
+      : redirect?.universal
+        ? isSafeWalletRedirectUrl(redirect.universal)
+        : redirect?.native
+          ? isSafeWalletRedirectUrl(redirect.native)
+          : false;
+  const safeRedirect = isSafe ? redirect : undefined;
+  return {
+    peerName: peerMetadata?.name || fallback?.name || walletId,
+    peerIcon: peerMetadata?.icons?.[0] || fallback?.icon || '',
+    peerRedirect: safeRedirect || fallback?.redirects || undefined,
+  };
+}
+
 // ---------------------------------------------------------------------------
 export function setupEIP6963Listener(ctx: WalletServiceContext): void {
   if (typeof window === 'undefined') return;
@@ -446,6 +465,7 @@ export async function getOrCreateProvider(ctx: WalletServiceContext, key: string
         } else if (existing.session) {
           await existing.disconnect();
         }
+        await destroyProvider(existing);
       } catch (err) {
         console.error('[WalletService] Error disconnecting stale provider:', err);
       }
@@ -454,6 +474,10 @@ export async function getOrCreateProvider(ctx: WalletServiceContext, key: string
       }
       ctx.connectors?.delete(key);
     } else {
+      const relayer = existing.client?.core?.relayer;
+      if (relayer && !relayer.connected && typeof relayer.transportOpen === 'function') {
+        await relayer.transportOpen().catch(() => {});
+      }
       return existing;
     }
   }
@@ -470,9 +494,7 @@ export async function getOrCreateProvider(ctx: WalletServiceContext, key: string
       });
 
       const scope = (key === 'evm' || key === 'stellar' ? key : 'unified') as
-        | 'unified'
-        | 'evm'
-        | 'stellar';
+        'unified' | 'evm' | 'stellar';
 
       try {
         const connector = await Promise.race([
@@ -541,6 +563,7 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
   if (!provider) return;
   let signRequestSeq = 0;
   const activeSignSeq = new Map<WalletType, number>();
+  const parentCallingDepth = new WeakMap<object, number>();
 
   const wrapMethod = (target: any) => {
     if (!target || typeof target.request !== 'function' || target.request.__isWrapped) return;
@@ -627,8 +650,8 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
       ];
 
       if (SIGNING_METHODS.includes(method)) {
-        if (this.__parentCalling) {
-          this.__parentCalling = false;
+        const depth = parentCallingDepth.get(this) ?? 0;
+        if (depth > 0) {
           return originalRequest.apply(this, args);
         }
 
@@ -703,7 +726,10 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
           });
 
           if (provider?.client) {
-            provider.client.__parentCalling = true;
+            parentCallingDepth.set(
+              provider.client,
+              (parentCallingDepth.get(provider.client) ?? 0) + 1
+            );
           }
 
           try {
@@ -735,7 +761,9 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
           throw newErr;
         } finally {
           if (provider?.client) {
-            provider.client.__parentCalling = false;
+            const cur = parentCallingDepth.get(provider.client) ?? 0;
+            if (cur <= 1) parentCallingDepth.delete(provider.client);
+            else parentCallingDepth.set(provider.client, cur - 1);
           }
           if (activeSignSeq.get(signingType) === mySeq) {
             ctx.isSignRequestInFlight.set(signingType, false);

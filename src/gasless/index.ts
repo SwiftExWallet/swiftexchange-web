@@ -9,6 +9,7 @@ export {
   toHexChainId,
   withTimeout,
 } from './capabilities';
+export { GasStationInfoModal } from './components/GasStationInfoModal';
 export { GaslessSwapModal } from './components/GaslessSwapModal';
 export { buildEip2612PermitTypedData, supportsEip2612Permit } from './permit';
 export { OneInchFusionPlusProvider } from './providers/OneInchFusionPlusProvider';

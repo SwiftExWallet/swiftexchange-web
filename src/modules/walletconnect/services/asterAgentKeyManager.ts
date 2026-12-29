@@ -331,7 +331,9 @@ export async function submitDeleteAgent(params: {
   signatureChainId?: number;
   network?: 'mainnet' | 'testnet';
 }): Promise<void> {
-  const isTestnet = params.network === 'testnet';
+  const isTestnet =
+    params.network === 'testnet' ||
+    (params.signatureChainId !== undefined && TESTNET_CHAIN_IDS.has(params.signatureChainId));
   const baseUrl = isTestnet ? 'https://fapi.asterdex-testnet.com' : 'https://fapi.asterdex.com';
   const queryParams = new URLSearchParams({
     agentAddress: getAddress(params.agentAddress),
@@ -339,7 +341,7 @@ export async function submitDeleteAgent(params: {
     user: getAddress(params.user),
     nonce: String(params.nonce),
     signature: params.signature,
-    signatureChainId: String(params.signatureChainId ?? 56),
+    signatureChainId: String(params.signatureChainId ?? (isTestnet ? 97 : 56)),
   });
 
   const url = `${baseUrl}/fapi/v3/agent?${queryParams.toString()}`;
@@ -692,7 +694,7 @@ export async function revokeAsterAgentKey(
   const currentNetwork = resolveNetwork(network) as NetworkType;
   const isTestnet = currentNetwork === 'testnet';
   const asterChain = isTestnet ? 'Testnet' : 'Mainnet';
-  const signatureChainId = 56;
+  const signatureChainId = await resolveAndEnsureAsterChain(provider, isTestnet);
 
   const agentAddress = getStoredAgentAddress(currentNetwork);
   if (!agentAddress || agentAddress === ZERO_ADDRESS) {

@@ -40,12 +40,8 @@ export const useGlobalTxStore = create<GlobalTxState>()(
       isLocked: () => {
         const { status, pendingRequest } = get();
         if (status !== 'pending' || !pendingRequest) return false;
-        // Auto-expire stale requests that were never resolved (e.g. page crash)
-        if (Date.now() - pendingRequest.createdAt > PENDING_REQUEST_TTL_MS) {
-          get().markExpired();
-          return false;
-        }
-        return true;
+        // Pure check — avoid mutating Zustand state if called during React render.
+        return Date.now() - pendingRequest.createdAt <= PENDING_REQUEST_TTL_MS;
       },
     }),
     {

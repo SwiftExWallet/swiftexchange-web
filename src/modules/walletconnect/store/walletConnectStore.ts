@@ -67,7 +67,6 @@ export interface WalletState {
   authenticatedChain: 'evm' | 'stellar' | null;
   linkedChains: ('evm' | 'stellar')[];
   tradingAuthEnabled: boolean;
-  authAbortController: AbortController | null;
 }
 
 interface WalletActions {
@@ -123,6 +122,8 @@ const getInitialTradingAuth = (): boolean => {
   }
 };
 
+let activeAuthAbortController: AbortController | null = null;
+
 export const useWalletStore = create<WalletState & WalletActions>()(
   subscribeWithSelector((set, get) => ({
     connectedWallets: {},
@@ -143,10 +144,10 @@ export const useWalletStore = create<WalletState & WalletActions>()(
     authenticatedChain: null,
     linkedChains: [],
     tradingAuthEnabled: getInitialTradingAuth(),
-    authAbortController: null,
 
     cancelAuthentication: () => {
-      const controller = get().authAbortController;
+      const controller = activeAuthAbortController;
+      activeAuthAbortController = null;
       if (controller) {
         try {
           controller.abort();
@@ -154,7 +155,8 @@ export const useWalletStore = create<WalletState & WalletActions>()(
           // ignore
         }
       }
-      set({ isAuthenticating: false, authAbortController: null, authError: null });
+      walletService.clearSignRequests?.();
+      set({ isAuthenticating: false, authError: null });
     },
 
     handleAccountSwitched: async (type, newAddress, prevAddress) => {
@@ -450,7 +452,8 @@ export const useWalletStore = create<WalletState & WalletActions>()(
       if (get().isAuthenticated && getCurrentTokenInfo()) return;
 
       const controller = new AbortController();
-      set({ isAuthenticating: true, authError: null, authAbortController: controller });
+      activeAuthAbortController = controller;
+      set({ isAuthenticating: true, authError: null });
 
       try {
         const provider = walletService.getProvider('evm');
@@ -491,18 +494,20 @@ export const useWalletStore = create<WalletState & WalletActions>()(
         const hasStellar = Boolean(get().connectedWallets.stellar);
         const linked: ('evm' | 'stellar')[] = hasStellar ? ['evm', 'stellar'] : ['evm'];
 
+        if (activeAuthAbortController === controller) activeAuthAbortController = null;
         set({
           isAuthenticated: true,
           isAuthenticating: false,
-          authAbortController: null,
           authError: null,
           authenticatedChain: 'evm',
           linkedChains: linked,
         });
         void usePortfolioStore.getState().fetchAssets(get().connectedWallets, get().network, true);
       } catch (error: any) {
+        if (activeAuthAbortController === controller) activeAuthAbortController = null;
         if (controller.signal.aborted || error?.isCancelled || error?.code === 'USER_CANCELLED') {
-          set({ isAuthenticating: false, authAbortController: null });
+          walletService.clearSignRequests?.();
+          set({ isAuthenticating: false });
           return;
         }
 
@@ -510,6 +515,7 @@ export const useWalletStore = create<WalletState & WalletActions>()(
         if (error?.message === 'USER_REJECTED' || error?.isUserRejected) {
           msg = 'Signature rejected by user';
         } else if (error?.isTimeout || error?.code === 'TIMEOUT') {
+          walletService.clearSignRequests?.();
           msg = 'Signing request timed out after 60s. Please check your wallet popup or retry.';
         } else {
           msg = extractErrorMessage(error);
@@ -517,7 +523,6 @@ export const useWalletStore = create<WalletState & WalletActions>()(
 
         set(state => ({
           isAuthenticating: false,
-          authAbortController: null,
           isAuthenticated: state.isAuthenticated,
           authError: msg,
         }));
@@ -560,7 +565,8 @@ export const useWalletStore = create<WalletState & WalletActions>()(
       }
 
       const controller = new AbortController();
-      set({ isAuthenticating: true, authError: null, authAbortController: controller });
+      activeAuthAbortController = controller;
+      set({ isAuthenticating: true, authError: null });
 
       try {
         const provider = walletService.getProvider('stellar');
@@ -622,18 +628,20 @@ export const useWalletStore = create<WalletState & WalletActions>()(
         const hasEvm = Boolean(get().connectedWallets.evm);
         const linked: ('evm' | 'stellar')[] = hasEvm ? ['evm', 'stellar'] : ['stellar'];
 
+        if (activeAuthAbortController === controller) activeAuthAbortController = null;
         set({
           isAuthenticated: true,
           isAuthenticating: false,
-          authAbortController: null,
           authError: null,
           authenticatedChain: 'stellar',
           linkedChains: linked,
         });
         void usePortfolioStore.getState().fetchAssets(get().connectedWallets, get().network, true);
       } catch (error: any) {
+        if (activeAuthAbortController === controller) activeAuthAbortController = null;
         if (controller.signal.aborted || error?.isCancelled || error?.code === 'USER_CANCELLED') {
-          set({ isAuthenticating: false, authAbortController: null });
+          walletService.clearSignRequests?.();
+          set({ isAuthenticating: false });
           return;
         }
 
@@ -641,6 +649,7 @@ export const useWalletStore = create<WalletState & WalletActions>()(
         if (error?.message === 'USER_REJECTED' || error?.isUserRejected) {
           msg = 'Signature rejected by user';
         } else if (error?.isTimeout || error?.code === 'TIMEOUT') {
+          walletService.clearSignRequests?.();
           msg = 'Signing request timed out after 60s. Please check your wallet popup or retry.';
         } else if (error?.message?.includes('Network mismatch')) {
           msg = error.message;
@@ -650,7 +659,6 @@ export const useWalletStore = create<WalletState & WalletActions>()(
 
         set(state => ({
           isAuthenticating: false,
-          authAbortController: null,
           isAuthenticated: state.isAuthenticated,
           authError: msg,
         }));
@@ -807,7 +815,7 @@ export const useWalletStore = create<WalletState & WalletActions>()(
         connectionStatus: {},
         sessionLastPingAt: {},
         session: null,
-        hasRestoredSessions: false,
+        hasRestoredSessions: true,
       });
 
       usePortfolioStore.getState().clearAssets();
@@ -950,7 +958,7 @@ export const useWalletStore = create<WalletState & WalletActions>()(
         network,
         connectedWallets: {},
         connectionStatus: {},
-        hasRestoredSessions: false,
+        hasRestoredSessions: true,
       });
     },
 
@@ -1114,24 +1122,14 @@ export const initWalletListener = async () => {
             connectionStatus: { ...prev.connectionStatus, [type]: { state: 'connected' } },
             session: rawSession,
             ...(isAddressChanged && prev.authenticatedChain === type
-              ? { isAuthenticated: false, authenticatedChain: null, authError: null }
+              ? { isAuthenticated: false, authenticatedChain: null }
               : {}),
             ...(pingAt !== null
               ? { sessionLastPingAt: { ...prev.sessionLastPingAt, [type]: pingAt } }
               : {}),
           }));
-
-          if (isAddressChanged && currentStore.authenticatedChain === type) {
-            void clearAccessToken(prevWallet.address);
-            if (type === 'evm') {
-              void useWalletStore.getState().authenticateEvm();
-            } else if (type === 'stellar') {
-              const hasEvm = Boolean(useWalletStore.getState().connectedWallets.evm?.address);
-              if (!hasEvm) {
-                void useWalletStore.getState().authenticateStellar();
-              }
-            }
-          }
+          // Auth reset & prompt on account switch is owned by handleAccountSwitched
+          // (via ctx.onAccountChanged) to avoid racing with a duplicate auto-sign call.
         }
       } catch (error: any) {
         console.error(error);

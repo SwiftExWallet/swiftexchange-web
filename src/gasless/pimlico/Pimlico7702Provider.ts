@@ -1,10 +1,7 @@
-import { createSmartAccountClient } from 'permissionless';
-import { to7702SimpleSmartAccount } from 'permissionless/accounts';
 import { createPimlicoClient } from 'permissionless/clients/pimlico';
 import {
   type Chain,
   createPublicClient,
-  createWalletClient,
   encodeFunctionData,
   erc20Abi,
   formatUnits,
@@ -13,8 +10,6 @@ import {
   parseAbi,
   parseUnits,
 } from 'viem';
-import { entryPoint08Address } from 'viem/account-abstraction';
-import type { LocalAccount } from 'viem/accounts';
 import {
   arbitrum,
   avalanche,
@@ -28,6 +23,7 @@ import {
   sepolia,
 } from 'viem/chains';
 
+import { getServerUrl } from '../../service/apiConfig';
 import { isPimlico7702ChainSupported, toHexChainId } from '../capabilities';
 import { GASLESS_CONFIG } from '../config';
 import type {
@@ -55,6 +51,8 @@ export const ALLOWED_7702_DELEGATIONS = new Set<string>([
 
 const ENTRY_POINT_V08 = '0x4337084D9E255Ff0702461CF8895CE9E3b5Ff108' as const;
 
+const PIMLICO_ENTRY_POINT = { address: ENTRY_POINT_V08, version: '0.8' } as const;
+
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
@@ -76,6 +74,27 @@ const gasPriceCache = new Map<
   number,
   CacheEntry<{ fast: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } }>
 >();
+const serviceUnavailableUntil = new Map<number, number>();
+
+function isChainInCooldown(chainId: number): boolean {
+  const until = serviceUnavailableUntil.get(chainId);
+  return Boolean(until && until > Date.now());
+}
+
+function isServiceUnavailableError(err: unknown): boolean {
+  const e = err as { status?: number; message?: string; shortMessage?: string; details?: string };
+  if (e?.status === 503) return true;
+  const msg = `${e?.message ?? ''} ${e?.shortMessage ?? ''} ${e?.details ?? ''}`.toLowerCase();
+  return (
+    msg.includes('503') || msg.includes('not configured') || msg.includes('service unavailable')
+  );
+}
+
+function markChainCooldown(chainId: number, err: unknown): void {
+  if (isServiceUnavailableError(err)) {
+    serviceUnavailableUntil.set(chainId, Date.now() + GASLESS_CONFIG.errorCooldownMs);
+  }
+}
 
 const SIMPLE_7702_EXECUTE_ABI = parseAbi([
   'function executeBatch((address target,uint256 value,bytes data)[] calls)',
@@ -94,10 +113,12 @@ const VIEM_CHAINS: Record<number, Chain> = {
   11155111: sepolia,
 };
 
+/**
+ * Our backend's gasless RPC; it holds the Pimlico key. The same URL is handed to the wallet as the
+ * paymaster service, and wallets accept only https, so a http://localhost backend cannot be used there.
+ */
 export function getPimlicoProxyUrl(chainId: number): string {
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
-  return `${origin}/api/gasless/pimlico?chainId=${chainId}`;
+  return `${getServerUrl().replace(/\/+$/, '')}/gasless/rpc/${chainId}`;
 }
 
 export function isAllowed7702Delegation(address: string | undefined | null): boolean {
@@ -144,9 +165,69 @@ export function buildErc20TransferCall(
   };
 }
 
+export interface GasServiceFeeBreakdown {
+  baseGasFeeRaw: bigint;
+  surchargeRaw: bigint;
+  totalGasFeeRaw: bigint;
+  surchargeBps: number;
+  surchargePercent: number;
+  baseGasFeeFormatted: string;
+  surchargeFormatted: string;
+  totalGasFeeFormatted: string;
+}
+
+const ERC20_APPROVE_SELECTOR = '0x095ea7b3';
+
+function hasApproveCallForSpender(
+  calls: GaslessCall[],
+  tokenAddress: `0x${string}`,
+  spenderAddress: `0x${string}`
+): boolean {
+  const targetLower = tokenAddress.toLowerCase();
+  const spenderWord = spenderAddress.toLowerCase().replace(/^0x/, '').padStart(64, '0');
+  return calls.some(c => {
+    if (c.to.toLowerCase() !== targetLower) return false;
+    const dataLower = (c.data || '').toLowerCase();
+    return (
+      dataLower.startsWith(ERC20_APPROVE_SELECTOR) &&
+      dataLower.length >= 10 + 64 &&
+      dataLower.slice(10, 74) === spenderWord
+    );
+  });
+}
+
+function formatTokenFeeAmount(raw: bigint, decimals: number): string {
+  const num = Number(formatUnits(raw, decimals));
+  if (num > 0 && num < 0.0001) return '<0.0001';
+  return num.toFixed(4).replace(/\.?0+$/, '');
+}
+
+/**
+ * Computes total Gas Station fee = base ERC-20 gas cost + configurable service surcharge (in bps).
+ */
+export function computeGasServiceFeeBreakdown(
+  baseGasFeeRaw: bigint,
+  surchargeBps: number,
+  decimals: number
+): GasServiceFeeBreakdown {
+  const safeBps = Math.max(0, Math.floor(surchargeBps));
+  const surchargeRaw = (baseGasFeeRaw * BigInt(safeBps)) / 10_000n;
+  const totalGasFeeRaw = baseGasFeeRaw + surchargeRaw;
+  return {
+    baseGasFeeRaw,
+    surchargeRaw,
+    totalGasFeeRaw,
+    surchargeBps: safeBps,
+    surchargePercent: safeBps / 100,
+    baseGasFeeFormatted: formatTokenFeeAmount(baseGasFeeRaw, decimals),
+    surchargeFormatted: formatTokenFeeAmount(surchargeRaw, decimals),
+    totalGasFeeFormatted: formatTokenFeeAmount(totalGasFeeRaw, decimals),
+  };
+}
+
 export class Pimlico7702Provider implements GaslessProvider {
   readonly id = 'pimlico_7702' as const;
-  readonly label = 'Pimlico Gasless (EIP-7702)';
+  readonly label = 'Gas Station (Zero Native Gas)';
 
   /**
    * Queries Pimlico's ERC-20 Paymaster (`pimlico_getTokenQuotes`) to check whether
@@ -154,7 +235,7 @@ export class Pimlico7702Provider implements GaslessProvider {
    */
   async getSupportedGasTokenQuote(chainId: number, tokenAddress: string): Promise<TokenQuoteInfo> {
     const chain = VIEM_CHAINS[chainId];
-    if (!chain || !tokenAddress) return { supported: false };
+    if (!chain || !tokenAddress || isChainInCooldown(chainId)) return { supported: false };
 
     const cacheKey = `${chainId}:${tokenAddress.toLowerCase()}`;
     const cached = tokenQuoteCache.get(cacheKey);
@@ -165,7 +246,8 @@ export class Pimlico7702Provider implements GaslessProvider {
     try {
       const pimlicoClient = createPimlicoClient({
         chain,
-        transport: http(getPimlicoProxyUrl(chainId)),
+        entryPoint: PIMLICO_ENTRY_POINT,
+        transport: http(getPimlicoProxyUrl(chainId), { retryCount: 0 }),
       });
       const quotes = await pimlicoClient.getTokenQuotes({
         tokens: [getAddress(tokenAddress)],
@@ -184,7 +266,12 @@ export class Pimlico7702Provider implements GaslessProvider {
         expiresAt: Date.now() + GASLESS_CONFIG.tokenQuotesCacheTtlMs,
       });
       return result;
-    } catch {
+    } catch (err) {
+      markChainCooldown(chainId, err);
+      tokenQuoteCache.set(cacheKey, {
+        value: { supported: false },
+        expiresAt: Date.now() + GASLESS_CONFIG.errorCooldownMs,
+      });
       return { supported: false };
     }
   }
@@ -247,17 +334,19 @@ export class Pimlico7702Provider implements GaslessProvider {
     balance?: bigint;
   } | null> {
     const chain = VIEM_CHAINS[chainId];
-    if (!chain || !senderAddress) return null;
+    if (!chain || !senderAddress || isChainInCooldown(chainId)) return null;
 
     const pimlicoClient = createPimlicoClient({
       chain,
-      transport: http(getPimlicoProxyUrl(chainId)),
+      entryPoint: PIMLICO_ENTRY_POINT,
+      transport: http(getPimlicoProxyUrl(chainId), { retryCount: 0 }),
     });
     const publicClient = createPublicClient({ chain, transport: http() });
 
     // 1. Prefer sellToken if non-native and supported
     if (!sellToken.isNative && sellToken.address) {
       const q = await this.getSupportedGasTokenQuote(chainId, sellToken.address);
+      if (isChainInCooldown(chainId)) return null;
       if (q.supported && q.paymaster) {
         const balance = await publicClient
           .readContract({
@@ -321,8 +410,13 @@ export class Pimlico7702Provider implements GaslessProvider {
           // Skip token if balance check fails
         }
       }
-    } catch {
-      // Fallback if pimlico_getSupportedTokens is unavailable
+    } catch (err) {
+      // Cache empty result briefly so we don't spam failing endpoints
+      markChainCooldown(chainId, err);
+      supportedTokensCache.set(chainId, {
+        value: [],
+        expiresAt: Date.now() + GASLESS_CONFIG.errorCooldownMs,
+      });
     }
 
     return null;
@@ -373,8 +467,16 @@ export class Pimlico7702Provider implements GaslessProvider {
       request.buyToken
     );
 
-    let estimatedGasFeeFormatted: string | undefined;
-    let estimatedGasFeeRaw: bigint | undefined;
+    if (!resolvedGasToken) {
+      throw Object.assign(
+        new Error(
+          'Hold a supported gas token (e.g. USDC or USDT) on this network to use Gas Station, or switch to Normal Swap.'
+        ),
+        { fallbackToNormal: true }
+      );
+    }
+
+    let feeBreakdown: GasServiceFeeBreakdown | undefined;
 
     if (resolvedGasToken?.exchangeRate) {
       try {
@@ -382,30 +484,33 @@ export class Pimlico7702Provider implements GaslessProvider {
         if (chain) {
           const pimlicoClient = createPimlicoClient({
             chain,
+            entryPoint: PIMLICO_ENTRY_POINT,
             transport: http(getPimlicoProxyUrl(request.fromChainId)),
           });
           const gasPrices = await this.getCachedGasPrice(request.fromChainId, pimlicoClient);
           const postOpGas = BigInt(resolvedGasToken.postOpGas || '65000');
           const estimatedTotalGas = 320_000n + postOpGas;
           const nativeCostWei = estimatedTotalGas * gasPrices.fast.maxFeePerGas;
-          estimatedGasFeeRaw = (nativeCostWei * BigInt(resolvedGasToken.exchangeRate)) / 10n ** 18n;
-          const formattedNum = Number(formatUnits(estimatedGasFeeRaw, resolvedGasToken.decimals));
-          estimatedGasFeeFormatted =
-            formattedNum > 0 && formattedNum < 0.0001
-              ? '<0.0001'
-              : formattedNum.toFixed(4).replace(/\.?0+$/, '');
+          const baseGasFeeRaw =
+            (nativeCostWei * BigInt(resolvedGasToken.exchangeRate)) / 10n ** 18n;
 
-          // Cross-check user's balance against swap + estimated gas fee
+          feeBreakdown = computeGasServiceFeeBreakdown(
+            baseGasFeeRaw,
+            GASLESS_CONFIG.gasServiceSurchargeBps,
+            resolvedGasToken.decimals
+          );
+
+          // Cross-check user's balance against swap + total gas fee (incl. surcharge)
           if (resolvedGasToken.balance !== undefined) {
             const isSameAsSell =
               !request.sellToken.isNative &&
               request.sellToken.address.toLowerCase() === resolvedGasToken.address.toLowerCase();
             const requiredBal = isSameAsSell
-              ? BigInt(request.amount || '0') + estimatedGasFeeRaw
-              : estimatedGasFeeRaw;
+              ? BigInt(request.amount || '0') + feeBreakdown.totalGasFeeRaw
+              : feeBreakdown.totalGasFeeRaw;
             if (resolvedGasToken.balance < requiredBal) {
               throw new Error(
-                `Insufficient ${resolvedGasToken.symbol} to cover swap + ~${estimatedGasFeeFormatted} ${resolvedGasToken.symbol} gas fee.`
+                `Insufficient ${resolvedGasToken.symbol} to cover swap + ~${feeBreakdown.totalGasFeeFormatted} ${resolvedGasToken.symbol} gas fee.`
               );
             }
           }
@@ -418,11 +523,33 @@ export class Pimlico7702Provider implements GaslessProvider {
       }
     }
 
-    const feeDisplay = resolvedGasToken
-      ? estimatedGasFeeFormatted
-        ? `~${estimatedGasFeeFormatted} ${resolvedGasToken.symbol} (ERC-20 Paymaster)`
-        : `Paid in ${resolvedGasToken.symbol} (ERC-20 Paymaster)`
-      : '$0.00 (Sponsored by Paymaster)';
+    // If gas is paid in the buy token, reflect net estimated output after the total gas fee
+    let netEstimatedBuy = estimatedBuy;
+    if (
+      feeBreakdown &&
+      resolvedGasToken &&
+      !request.buyToken.isNative &&
+      request.buyToken.address.toLowerCase() === resolvedGasToken.address.toLowerCase()
+    ) {
+      try {
+        const grossBuy = BigInt(estimatedBuy);
+        netEstimatedBuy =
+          grossBuy > feeBreakdown.totalGasFeeRaw
+            ? (grossBuy - feeBreakdown.totalGasFeeRaw).toString()
+            : '0';
+      } catch {
+        netEstimatedBuy = estimatedBuy;
+      }
+    }
+
+    const surchargeSuffix =
+      feeBreakdown && feeBreakdown.surchargePercent > 0
+        ? `incl. ${feeBreakdown.surchargePercent}% fee`
+        : 'Gas Station';
+
+    const feeDisplay = feeBreakdown
+      ? `~${feeBreakdown.totalGasFeeFormatted} ${resolvedGasToken.symbol} (${surchargeSuffix})`
+      : `Paid in ${resolvedGasToken.symbol} (Gas Station)`;
 
     return {
       providerId: this.id,
@@ -432,10 +559,10 @@ export class Pimlico7702Provider implements GaslessProvider {
       sellToken: request.sellToken,
       buyToken: request.buyToken,
       sellAmountRaw: request.amount,
-      estimatedBuyAmountRaw: estimatedBuy,
-      minBuyAmountRaw: estimatedBuy,
+      estimatedBuyAmountRaw: netEstimatedBuy,
+      minBuyAmountRaw: netEstimatedBuy,
       feeDisplay,
-      routeSummary: `Pimlico ${resolvedGasToken ? `${resolvedGasToken.symbol} Gas` : 'Sponsored'} (${calls.length} batched call${calls.length > 1 ? 's' : ''})`,
+      routeSummary: `Gas Station · ${resolvedGasToken.symbol} Gas (${calls.length} batched call${calls.length > 1 ? 's' : ''})`,
       expiresAt: Date.now() + 60_000,
       requiresApproval: false,
       supportsPermit: false,
@@ -447,11 +574,86 @@ export class Pimlico7702Provider implements GaslessProvider {
         })),
         gasTokenAddress: resolvedGasToken?.address,
         gasTokenSymbol: resolvedGasToken?.symbol,
+        gasTokenDecimals: resolvedGasToken?.decimals,
         gasTokenPaymaster: resolvedGasToken?.paymaster,
-        estimatedGasFeeFormatted,
-        estimatedGasFeeRaw: estimatedGasFeeRaw?.toString(),
+        estimatedGasFeeFormatted: feeBreakdown?.totalGasFeeFormatted,
+        estimatedGasFeeRaw: feeBreakdown?.totalGasFeeRaw.toString(),
+        baseGasFeeFormatted: feeBreakdown?.baseGasFeeFormatted,
+        surchargeFormatted: feeBreakdown?.surchargeFormatted,
+        surchargePercent: feeBreakdown?.surchargePercent ?? 0,
       },
     };
+  }
+
+  /**
+   * Lightweight Gas Station fee estimate for the swap quote preview screen
+   * (does not require pre-built swap calldata; reuses existing RPC caches).
+   */
+  async estimateGasStationFee(
+    chainId: number,
+    senderAddress: `0x${string}`,
+    sellToken: GaslessTokenInfo,
+    buyToken: GaslessTokenInfo
+  ): Promise<{
+    gasTokenSymbol: string;
+    gasTokenAddress: string;
+    gasTokenDecimals: number;
+    baseGasFeeFormatted: string;
+    surchargeFormatted: string;
+    totalGasFeeFormatted: string;
+    totalGasFeeRaw: string;
+    surchargePercent: number;
+    paidInBuyToken: boolean;
+    paidInSellToken: boolean;
+  } | null> {
+    if (!isPimlico7702ChainSupported(chainId)) return null;
+    const chain = VIEM_CHAINS[chainId];
+    if (!chain || !senderAddress) return null;
+
+    const resolvedGasToken = await this.resolveUserGasToken(
+      chainId,
+      senderAddress,
+      sellToken,
+      buyToken
+    );
+    if (!resolvedGasToken?.exchangeRate) return null;
+
+    try {
+      const pimlicoClient = createPimlicoClient({
+        chain,
+        entryPoint: PIMLICO_ENTRY_POINT,
+        transport: http(getPimlicoProxyUrl(chainId)),
+      });
+      const gasPrices = await this.getCachedGasPrice(chainId, pimlicoClient);
+      const postOpGas = BigInt(resolvedGasToken.postOpGas || '65000');
+      const estimatedTotalGas = 320_000n + postOpGas;
+      const nativeCostWei = estimatedTotalGas * gasPrices.fast.maxFeePerGas;
+      const baseGasFeeRaw = (nativeCostWei * BigInt(resolvedGasToken.exchangeRate)) / 10n ** 18n;
+      const breakdown = computeGasServiceFeeBreakdown(
+        baseGasFeeRaw,
+        GASLESS_CONFIG.gasServiceSurchargeBps,
+        resolvedGasToken.decimals
+      );
+
+      return {
+        gasTokenSymbol: resolvedGasToken.symbol,
+        gasTokenAddress: resolvedGasToken.address,
+        gasTokenDecimals: resolvedGasToken.decimals,
+        baseGasFeeFormatted: breakdown.baseGasFeeFormatted,
+        surchargeFormatted: breakdown.surchargeFormatted,
+        totalGasFeeFormatted: breakdown.totalGasFeeFormatted,
+        totalGasFeeRaw: breakdown.totalGasFeeRaw.toString(),
+        surchargePercent: breakdown.surchargePercent,
+        paidInBuyToken:
+          !buyToken.isNative &&
+          buyToken.address.toLowerCase() === resolvedGasToken.address.toLowerCase(),
+        paidInSellToken:
+          !sellToken.isNative &&
+          sellToken.address.toLowerCase() === resolvedGasToken.address.toLowerCase(),
+      };
+    } catch {
+      return null;
+    }
   }
 
   async buildSigningRequest(
@@ -477,7 +679,81 @@ export class Pimlico7702Provider implements GaslessProvider {
       value: BigInt(c.value || '0'),
     }));
 
+    const rawGasTokenAddress = quote.raw.gasTokenAddress as string | undefined;
+    const rawGasTokenPaymaster = quote.raw.gasTokenPaymaster as string | undefined;
+    const gasTokenSymbol = (quote.raw.gasTokenSymbol as string | undefined) || 'ERC-20';
+    const gasTokenDecimals =
+      typeof quote.raw.gasTokenDecimals === 'number' ? quote.raw.gasTokenDecimals : 18;
+    const estimatedGasFeeRaw = quote.raw.estimatedGasFeeRaw
+      ? BigInt(String(quote.raw.estimatedGasFeeRaw))
+      : 0n;
+
+    let gasTokenAddress: `0x${string}` | undefined;
+    let gasTokenPaymaster: `0x${string}` | undefined;
+    let paymasterApprovalPrepended = false;
+    let paymasterApprovalAmountRaw: bigint | undefined;
+
+    if (rawGasTokenAddress && rawGasTokenPaymaster) {
+      gasTokenAddress = getAddress(rawGasTokenAddress);
+      gasTokenPaymaster = getAddress(rawGasTokenPaymaster);
+
+      if (!hasApproveCallForSpender(calls, gasTokenAddress, gasTokenPaymaster)) {
+        const thresholdRaw = parseUnits(
+          GASLESS_CONFIG.paymasterApprovalThreshold,
+          gasTokenDecimals
+        );
+        const configApproveRaw = parseUnits(
+          GASLESS_CONFIG.paymasterApprovalAmount,
+          gasTokenDecimals
+        );
+        const requiredAllowance =
+          estimatedGasFeeRaw > thresholdRaw ? estimatedGasFeeRaw : thresholdRaw;
+        const feeBufferRaw = estimatedGasFeeRaw * 2n;
+        const approvalAmount = feeBufferRaw > configApproveRaw ? feeBufferRaw : configApproveRaw;
+
+        const chain = VIEM_CHAINS[quote.fromChainId];
+        let needsPaymasterApproval = true;
+        if (chain) {
+          try {
+            const publicClient = createPublicClient({ chain, transport: http() });
+            const currentAllowance = await publicClient.readContract({
+              address: gasTokenAddress,
+              abi: erc20Abi,
+              functionName: 'allowance',
+              args: [walletAddress, gasTokenPaymaster],
+            });
+            needsPaymasterApproval = currentAllowance < requiredAllowance;
+          } catch {
+            // If allowance check fails, safely prepend approval so paymaster postOp cannot revert
+            needsPaymasterApproval = true;
+          }
+        }
+
+        if (needsPaymasterApproval) {
+          calls.unshift(buildErc20ApproveCall(gasTokenAddress, gasTokenPaymaster, approvalAmount));
+          paymasterApprovalPrepended = true;
+          paymasterApprovalAmountRaw = approvalAmount;
+        }
+      }
+    }
+
     const methodMode = walletCaps.supportsPaymasterService ? 'wallet_sendCalls' : 'eip7702_userop';
+
+    const readablePreview: Array<{ label: string; value: string }> = [
+      { label: 'Account', value: `${walletAddress.slice(0, 6)}...${walletAddress.slice(-4)}` },
+      { label: 'Calls', value: `${calls.length} operation(s)` },
+      { label: 'Gas Fee', value: quote.feeDisplay },
+    ];
+    if (paymasterApprovalPrepended && paymasterApprovalAmountRaw !== undefined) {
+      readablePreview.push({
+        label: 'Gas Approval',
+        value: `${formatTokenFeeAmount(paymasterApprovalAmountRaw, gasTokenDecimals)} ${gasTokenSymbol} allowance`,
+      });
+    }
+    readablePreview.push(
+      { label: 'Delegation', value: delegationAddress },
+      { label: 'Chain', value: `${quote.fromChainId} (${toHexChainId(quote.fromChainId)})` }
+    );
 
     return {
       providerId: this.id,
@@ -485,24 +761,23 @@ export class Pimlico7702Provider implements GaslessProvider {
       noticeTitle: 'You are signing a gasless authorization',
       noticeDescription:
         methodMode === 'wallet_sendCalls'
-          ? 'Your wallet will batch these calls and Pimlico Paymaster will sponsor the gas fee.'
-          : 'You are authorizing Pimlico Simple7702Account to execute this batch with 0 native gas.',
+          ? 'Your wallet will batch these calls and Gas Station will handle the network gas fee.'
+          : 'You are authorizing your smart account to execute this batch with 0 native gas.',
       noticeType: 'authorization',
-      readablePreview: [
-        { label: 'Account', value: `${walletAddress.slice(0, 6)}...${walletAddress.slice(-4)}` },
-        { label: 'Calls', value: `${calls.length} operation(s)` },
-        { label: 'Gas Fee', value: quote.feeDisplay },
-        { label: 'Delegation', value: delegationAddress },
-        { label: 'Chain', value: `${quote.fromChainId} (${toHexChainId(quote.fromChainId)})` },
-      ],
+      readablePreview,
       calls,
       delegationAddress,
       metadata: {
         methodMode,
         eip7702SignMethod: walletCaps.eip7702SignMethod || 'wallet_signAuthorization',
         paymasterUrl: getPimlicoProxyUrl(quote.fromChainId),
-        gasTokenAddress: quote.raw.gasTokenAddress,
-        gasTokenPaymaster: quote.raw.gasTokenPaymaster,
+        gasTokenAddress,
+        gasTokenSymbol,
+        gasTokenPaymaster,
+        paymasterApprovalPrepended,
+        ...(paymasterApprovalAmountRaw !== undefined
+          ? { paymasterApprovalAmountRaw: paymasterApprovalAmountRaw.toString() }
+          : {}),
       },
     };
   }
@@ -540,6 +815,7 @@ export class Pimlico7702Provider implements GaslessProvider {
     const proxyUrl = getPimlicoProxyUrl(chainId);
     const pimlicoClient = createPimlicoClient({
       chain,
+      entryPoint: PIMLICO_ENTRY_POINT,
       transport: http(proxyUrl),
     });
 
@@ -597,114 +873,6 @@ export class Pimlico7702Provider implements GaslessProvider {
     };
   }
 
-  /**
-   * DEV-ONLY local account execution path using the proven Mainnet flow:
-   * `to7702SimpleSmartAccount` + `createSmartAccountClient` + ERC-20 Paymaster.
-   */
-  async submitWithLocalAccount(
-    account: LocalAccount,
-    signingRequest: GaslessSigningRequest
-  ): Promise<{ id: string; userOpHash: string }> {
-    const chainId = signingRequest.chainId;
-    if (
-      signingRequest.delegationAddress &&
-      !isAllowed7702Delegation(signingRequest.delegationAddress)
-    ) {
-      throw new Error('Blocked untrusted EIP-7702 delegation address.');
-    }
-
-    const chain = VIEM_CHAINS[chainId];
-    if (!chain) {
-      throw new Error(`Unsupported viem chain configuration for chainId ${chainId}.`);
-    }
-
-    const pimlicoUrl = getPimlicoProxyUrl(chainId);
-    const publicClient = createPublicClient({ chain, transport: http() });
-    const walletClient = createWalletClient({ account, chain, transport: http() });
-    const pimlicoClient = createPimlicoClient({
-      chain,
-      transport: http(pimlicoUrl),
-      entryPoint: { address: entryPoint08Address, version: '0.8' },
-    });
-
-    const calls = (signingRequest.calls ?? []).map(c => ({
-      to: c.to,
-      value: BigInt(c.value ?? 0n),
-      data: c.data,
-    }));
-
-    const gasToken = signingRequest.metadata.gasTokenAddress as string | undefined;
-    const gasPaymaster = signingRequest.metadata.gasTokenPaymaster as string | undefined;
-
-    if (gasToken && gasPaymaster) {
-      const decimals = await publicClient
-        .readContract({
-          address: getAddress(gasToken),
-          abi: erc20Abi,
-          functionName: 'decimals',
-        })
-        .catch(() => 18);
-      const allowance = await publicClient.readContract({
-        address: getAddress(gasToken),
-        abi: erc20Abi,
-        functionName: 'allowance',
-        args: [account.address, getAddress(gasPaymaster)],
-      });
-      if (allowance < parseUnits(GASLESS_CONFIG.paymasterApprovalThreshold, decimals)) {
-        calls.unshift({
-          to: getAddress(gasToken),
-          value: 0n,
-          data: encodeFunctionData({
-            abi: erc20Abi,
-            functionName: 'approve',
-            args: [
-              getAddress(gasPaymaster),
-              parseUnits(GASLESS_CONFIG.paymasterApprovalAmount, decimals),
-            ],
-          }),
-        });
-      }
-    }
-
-    const code = await publicClient.getCode({ address: account.address });
-    const isDelegated =
-      typeof code === 'string' &&
-      code.toLowerCase() === `0xef0100${PIMLICO_SIMPLE_7702_ACCOUNT.slice(2).toLowerCase()}`;
-
-    const authorization = isDelegated
-      ? undefined
-      : await walletClient.signAuthorization({
-          contractAddress: PIMLICO_SIMPLE_7702_ACCOUNT,
-        });
-
-    const smartAccount = await to7702SimpleSmartAccount({
-      client: publicClient,
-      owner: account,
-      entryPoint: { address: entryPoint08Address, version: '0.8' },
-    });
-
-    const smartAccountClient = createSmartAccountClient({
-      account: smartAccount,
-      chain,
-      bundlerTransport: http(pimlicoUrl),
-      paymaster: pimlicoClient,
-      ...(gasToken ? { paymasterContext: { token: getAddress(gasToken) } } : {}),
-      userOperation: {
-        estimateFeesPerGas: async () => (await this.getCachedGasPrice(chainId, pimlicoClient)).fast,
-      },
-    });
-
-    const userOpHash = await smartAccountClient.sendUserOperation({
-      calls,
-      ...(authorization ? { authorization } : {}),
-    });
-
-    return {
-      id: userOpHash,
-      userOpHash,
-    };
-  }
-
   async getStatus(
     id: string,
     chainId: number,
@@ -744,6 +912,7 @@ export class Pimlico7702Provider implements GaslessProvider {
 
     const pimlicoClient = createPimlicoClient({
       chain,
+      entryPoint: PIMLICO_ENTRY_POINT,
       transport: http(getPimlicoProxyUrl(chainId)),
     });
 

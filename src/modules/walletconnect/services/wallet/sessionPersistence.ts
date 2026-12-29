@@ -1,13 +1,12 @@
 import * as FreighterApi from '@stellar/freighter-api';
 
 import { getStellarConfig } from '../../config/chains';
-import { WALLET_METADATA_MAP } from '../../constants/Wallet';
 import { setupEVMListeners, setupWalletConnectListeners } from './eventListeners';
 import {
   destroyProvider,
   discoverStellarExtensions,
   getOrCreateProvider,
-  isSafeWalletRedirectUrl,
+  getSessionMetadata,
   resolveEvmProvider,
   wrapProviderRequests,
 } from './providerRegistry';
@@ -16,23 +15,6 @@ import type { WalletServiceContext, WalletSession, WalletType } from './types';
 const SESSION_STORAGE_KEY = 'wallet_sessions';
 const EVM_ADDR_REGEX = /^0x[a-fA-F0-9]{8,64}$/i;
 const STELLAR_ADDR_REGEX = /^[GC][A-Z0-9]{19,64}$/i;
-
-function getSessionMetadata(walletId: string, peerMetadata?: any) {
-  const fallback = WALLET_METADATA_MAP[walletId] || WALLET_METADATA_MAP['walletconnect'];
-  const redirect = peerMetadata?.redirect;
-  const isSafe =
-    typeof redirect === 'string'
-      ? isSafeWalletRedirectUrl(redirect)
-      : redirect?.universal
-        ? isSafeWalletRedirectUrl(redirect.universal)
-        : false;
-  const safeRedirect = isSafe ? redirect : undefined;
-  return {
-    peerName: peerMetadata?.name || fallback?.name || walletId,
-    peerIcon: peerMetadata?.icons?.[0] || fallback?.icon || '',
-    peerRedirect: safeRedirect || fallback?.redirects || undefined,
-  };
-}
 
 export function saveSession(ctx: WalletServiceContext): void {
   try {
@@ -63,6 +45,8 @@ export function saveSession(ctx: WalletServiceContext): void {
 
 export async function restoreSessions(ctx: WalletServiceContext): Promise<WalletSession[]> {
   const restored: WalletSession[] = [];
+  const failedProviderKeys = new Set<string>();
+  let prunedAny = false;
 
   try {
     const stored = localStorage.getItem(SESSION_STORAGE_KEY);
@@ -78,12 +62,37 @@ export async function restoreSessions(ctx: WalletServiceContext): Promise<Wallet
 
     for (const [typeStr, savedSession] of Object.entries(data)) {
       const type = typeStr as WalletType;
+      const isWalletConnect =
+        savedSession.connectionMode === 'unified' || savedSession.connectionMode === 'separate';
+      const providerKey = savedSession.connectionMode === 'unified' ? 'unified' : type;
+
+      if (isWalletConnect && failedProviderKeys.has(providerKey)) {
+        ctx.sessions.delete(type);
+        prunedAny = true;
+        continue;
+      }
+
       try {
         const restoredSession = await restoreSession(ctx, type, savedSession);
-        if (restoredSession) restored.push(restoredSession);
+        if (restoredSession) {
+          restored.push(restoredSession);
+        } else {
+          prunedAny = true;
+          if (isWalletConnect) {
+            failedProviderKeys.add(providerKey);
+          }
+        }
       } catch (error) {
+        prunedAny = true;
+        if (isWalletConnect) {
+          failedProviderKeys.add(providerKey);
+        }
         console.warn(`[WalletService] Failed to restore session for ${type}:`, error);
       }
+    }
+
+    if (prunedAny) {
+      saveSession(ctx);
     }
   } catch (error) {
     console.warn('[WalletService] Could not read stored sessions:', error);
@@ -130,6 +139,7 @@ async function restoreSession(
     } catch (err) {
       console.error('Disconnect error:', err);
     }
+    await destroyProvider(provider);
     ctx.providers.delete(providerKey);
     ctx.sessions.delete(type);
     return null;
