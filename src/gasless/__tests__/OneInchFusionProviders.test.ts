@@ -107,4 +107,111 @@ describe('OneInchFusionProvider & OneInchFusionPlusProvider', () => {
     const validCheck = await fusionPlus.isSupported(8453, USDC_BASE, CAPS, 42161);
     expect(validCheck.supported).toBe(true);
   });
+
+  it('rejects Fusion+ upfront without calling buildFusionPlusOrder when allowance is 0 and wallet lacks Pimlico', async () => {
+    const fusionPlus = new OneInchFusionPlusProvider();
+    const mockWallet: Eip1193Provider = {
+      request: vi.fn().mockRejectedValue(new Error('rpc unavailable')),
+    };
+    const quote = {
+      providerId: 'oneinch_fusion_plus' as const,
+      providerLabel: fusionPlus.label,
+      fromChainId: 8453,
+      toChainId: 42161,
+      sellToken: USDC_BASE,
+      buyToken: USDC_ARB,
+      sellAmountRaw: '1000000',
+      estimatedBuyAmountRaw: '995000',
+      minBuyAmountRaw: '990000',
+      feeDisplay: '0 (Resolver-paid)',
+      routeSummary: '1inch Fusion+ (BASE → ARB)',
+      expiresAt: Date.now() + 60_000,
+      requiresApproval: true,
+      supportsPermit: false,
+      raw: { quoteId: 'fp-1', srcChain: 'BASE', dstChain: 'ARB', secretCount: 1 },
+    };
+
+    await expect(
+      fusionPlus.buildSigningRequest(
+        quote,
+        '0x1111111111111111111111111111111111111111',
+        mockWallet,
+        CAPS
+      )
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('1st-time on-chain approval'),
+      fallbackToNormal: true,
+    });
+    expect(apiService.fetchApiResponseFromProxy).not.toHaveBeenCalled();
+  });
+
+  it('returns approveStep without building Fusion+ order when allowance is 0 and wallet supports Pimlico', async () => {
+    const fusionPlus = new OneInchFusionPlusProvider();
+    const mockWallet: Eip1193Provider = {
+      request: vi.fn().mockRejectedValue(new Error('rpc unavailable')),
+    };
+    const pimlicoCaps: WalletCapabilities = {
+      supportsGetCapabilities: true,
+      supportsPaymasterService: true,
+      supportsEip7702: true,
+    };
+    const quote = {
+      providerId: 'oneinch_fusion_plus' as const,
+      providerLabel: fusionPlus.label,
+      fromChainId: 8453,
+      toChainId: 42161,
+      sellToken: USDC_BASE,
+      buyToken: USDC_ARB,
+      sellAmountRaw: '1000000',
+      estimatedBuyAmountRaw: '995000',
+      minBuyAmountRaw: '990000',
+      feeDisplay: '0 (Resolver-paid)',
+      routeSummary: '1inch Fusion+ (BASE → ARB)',
+      expiresAt: Date.now() + 60_000,
+      requiresApproval: true,
+      supportsPermit: false,
+      raw: { quoteId: 'fp-2', srcChain: 'BASE', dstChain: 'ARB', secretCount: 2 },
+    };
+
+    const approveReq = await fusionPlus.buildSigningRequest(
+      quote,
+      '0x1111111111111111111111111111111111111111',
+      mockWallet,
+      pimlicoCaps
+    );
+
+    expect(approveReq.metadata.approveStep).toBe(true);
+    expect(approveReq.metadata.needsOnChainApproval).toBe(true);
+    expect(approveReq.metadata.canPermit).toBe(false);
+    expect(apiService.fetchApiResponseFromProxy).not.toHaveBeenCalled();
+
+    vi.mocked(apiService.fetchApiResponseFromProxy).mockResolvedValueOnce({
+      data: {
+        orderHash: '0xfporder',
+        extension: '0x',
+        typedData: {
+          domain: { chainId: 8453 },
+          types: { Order: [] },
+          primaryType: 'Order',
+          message: { maker: '0x1111111111111111111111111111111111111111' },
+        },
+      },
+    } as any);
+
+    const orderReq = await fusionPlus.buildOrderAfterApproval(
+      approveReq,
+      '0x1111111111111111111111111111111111111111'
+    );
+    expect(apiService.fetchApiResponseFromProxy).toHaveBeenCalledWith(
+      '/swap/1inch/buildFusionPlusOrder',
+      'POST',
+      {
+        quoteId: 'fp-2',
+        walletAddress: '0x1111111111111111111111111111111111111111',
+        secretCount: 2,
+      }
+    );
+    expect(orderReq.metadata.orderHash).toBe('0xfporder');
+    expect(orderReq.metadata.approveStep).toBe(false);
+  });
 });
