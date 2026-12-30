@@ -483,13 +483,14 @@ export function useGaslessSwap() {
           }
         }
 
-        // If Fusion returned an approveStep (no buildFusionOrder called yet), build the real
-        // order now that the sponsored approval is confirmed on-chain.
         let finalSigningRequest = signingRequest;
         let permitSignature: string | undefined;
-        if (signingRequest.metadata.approveStep && activeProvider.id === 'oneinch_fusion') {
+        if (
+          signingRequest.metadata.approveStep &&
+          (activeProvider.id === 'oneinch_fusion' || activeProvider.id === 'oneinch_fusion_plus')
+        ) {
           finalSigningRequest = await (
-            activeProvider as OneInchFusionProvider
+            activeProvider as OneInchFusionProvider | OneInchFusionPlusProvider
           ).buildOrderAfterApproval(signingRequest, senderAddress);
 
           if (!mountedRef.current) return;

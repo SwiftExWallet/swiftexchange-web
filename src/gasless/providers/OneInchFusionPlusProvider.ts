@@ -3,7 +3,6 @@ import { ethers } from 'ethers';
 import { getChainById } from '../../modules/evm/utils/Chainregistry';
 import { fetchApiResponseFromProxy } from '../../service/apiService';
 import { isFusionChainSupported, toHexChainId } from '../capabilities';
-import { supportsEip2612Permit } from '../permit';
 import type {
   Eip1193Provider,
   GaslessProvider,
@@ -29,6 +28,7 @@ function get1InchChainSymbol(chainId: number): string {
   if (symbol === 'BNB' || symbol === 'BINANCE') return 'BSC';
   if (symbol === 'POLYGON') return 'POL';
   if (symbol === 'OPTIMISM' || symbol === 'OP') return 'OPT';
+  if (symbol === 'XDAI' || symbol === 'GNOSIS') return 'GNO';
   return symbol;
 }
 
@@ -141,10 +141,88 @@ export class OneInchFusionPlusProvider implements GaslessProvider {
     };
   }
 
+  /**
+   * Builds the 1inch Fusion+ typed-data order after the token approval confirms on-chain.
+   */
+  async buildOrderAfterApproval(
+    approvalSigningRequest: GaslessSigningRequest,
+    walletAddress: `0x${string}`
+  ): Promise<GaslessSigningRequest> {
+    const meta = approvalSigningRequest.metadata;
+    const chainId = approvalSigningRequest.chainId;
+    const quoteId = String(meta.quoteId || '');
+    const secretCount = Number(meta.secretCount || 1);
+    const sellFormatted = String(meta.sellFormatted || '');
+    const buyFormatted = String(meta.buyFormatted || '');
+    const sellSymbol = String(meta.sellSymbol || '');
+    const buySymbol = String(meta.buySymbol || '');
+    const feeDisplay = String(meta.feeDisplay || '0 (Resolver-paid)');
+    const routeSummary = String(meta.routeSummary || '1inch Fusion+');
+
+    const res = await fetchApiResponseFromProxy<Record<string, unknown>>(
+      '/swap/1inch/buildFusionPlusOrder',
+      'POST',
+      {
+        quoteId,
+        walletAddress,
+        secretCount,
+      }
+    );
+
+    const data = ((res.data as Record<string, unknown>)?.data || res.data) as Record<
+      string,
+      unknown
+    >;
+    const typedData = data?.typedData as GaslessSigningRequest['typedData'] | undefined;
+    const orderHash = String(data?.orderHash || '');
+
+    if (!typedData || !orderHash) {
+      throw new Error('Failed to build 1inch Fusion+ typed data order after approval.');
+    }
+
+    if (typedData.domain?.chainId !== undefined && Number(typedData.domain.chainId) !== chainId) {
+      throw new Error(
+        `Order domain chainId (${String(typedData.domain.chainId)}) does not match source chain (${chainId}).`
+      );
+    }
+
+    return {
+      providerId: this.id,
+      chainId,
+      noticeTitle: 'Step 2 of 2: Sign cross-chain gasless order',
+      noticeDescription:
+        'Approval confirmed! Sign this order off-chain (0 gas). A 1inch Fusion+ resolver will fill it across chains.',
+      noticeType: 'order',
+      readablePreview: [
+        { label: 'Sell', value: `${sellFormatted} ${sellSymbol}` },
+        { label: 'Est. Receive', value: `${buyFormatted} ${buySymbol}` },
+        { label: 'Route', value: routeSummary },
+        { label: 'Network Fee', value: feeDisplay },
+        {
+          label: 'Source Chain',
+          value: `${String(meta.chain)} (${toHexChainId(chainId)})`,
+        },
+      ],
+      typedData,
+      metadata: {
+        orderHash,
+        quoteId,
+        extension: data.extension || '0x',
+        order: typedData.message,
+        chain: meta.chain,
+        toChain: meta.toChain,
+        needsOnChainApproval: false,
+        canPermit: false,
+        approveStep: false,
+      },
+    };
+  }
+
   async buildSigningRequest(
     quote: GaslessQuote,
     walletAddress: `0x${string}`,
-    provider: Eip1193Provider
+    provider: Eip1193Provider,
+    walletCaps?: WalletCapabilities
   ): Promise<GaslessSigningRequest> {
     if (Date.now() > quote.expiresAt) {
       throw new Error('Cross-chain quote expired. Please refresh and try again.');
@@ -155,8 +233,11 @@ export class OneInchFusionPlusProvider implements GaslessProvider {
       throw new Error('Missing quoteId for 1inch Fusion+ order.');
     }
 
+    const sellFormatted = ethers.formatUnits(quote.sellAmountRaw, quote.sellToken.decimals);
+    const buyFormatted = ethers.formatUnits(quote.estimatedBuyAmountRaw, quote.buyToken.decimals);
+    const secretCount = Number(quote.raw.secretCount || 1);
+
     let needsOnChainApproval = false;
-    let canPermit = false;
     if (!quote.sellToken.isNative) {
       try {
         const ethersProvider = new ethers.BrowserProvider(provider as ethers.Eip1193Provider);
@@ -173,9 +254,55 @@ export class OneInchFusionPlusProvider implements GaslessProvider {
       } catch {
         needsOnChainApproval = true;
       }
-      if (needsOnChainApproval) {
-        canPermit = await supportsEip2612Permit(quote.sellToken.address, walletAddress, provider);
+    }
+
+    if (needsOnChainApproval) {
+      const canSponsorApprove = Boolean(
+        walletCaps?.supportsPaymasterService || walletCaps?.supportsEip7702
+      );
+      if (!canSponsorApprove) {
+        throw Object.assign(
+          new Error(
+            `${quote.sellToken.symbol} requires a 1st-time on-chain approval for cross-chain Fusion+, and this wallet does not support EIP-7702 or ERC-7677 paymasterService. Use Standard Swap to approve once, then future swaps can be 0-gas.`
+          ),
+          { fallbackToNormal: true }
+        );
       }
+
+      return {
+        providerId: this.id,
+        chainId: quote.fromChainId,
+        noticeTitle: 'Step 1 of 2: Approve token (Gasless)',
+        noticeDescription:
+          'Sponsor the 1st-time token approval via Gas Station first, then sign the 1inch Fusion+ cross-chain order.',
+        noticeType: 'order',
+        readablePreview: [
+          { label: 'Sell', value: `${sellFormatted} ${quote.sellToken.symbol}` },
+          { label: 'Est. Receive', value: `${buyFormatted} ${quote.buyToken.symbol}` },
+          { label: 'Approval', value: '1st-time On-chain (Gas Station)' },
+          { label: 'Route', value: quote.routeSummary },
+          { label: 'Network Fee', value: quote.feeDisplay },
+          {
+            label: 'Source Chain',
+            value: `${String(quote.raw.srcChain)} (${toHexChainId(quote.fromChainId)})`,
+          },
+        ],
+        metadata: {
+          approveStep: true,
+          needsOnChainApproval: true,
+          canPermit: false,
+          quoteId,
+          secretCount,
+          chain: quote.raw.srcChain,
+          toChain: quote.raw.dstChain,
+          sellFormatted,
+          buyFormatted,
+          sellSymbol: quote.sellToken.symbol,
+          buySymbol: quote.buyToken.symbol,
+          feeDisplay: quote.feeDisplay,
+          routeSummary: quote.routeSummary,
+        },
+      };
     }
 
     const res = await fetchApiResponseFromProxy<Record<string, unknown>>(
@@ -184,7 +311,7 @@ export class OneInchFusionPlusProvider implements GaslessProvider {
       {
         quoteId,
         walletAddress,
-        secretCount: Number(quote.raw.secretCount || 1),
+        secretCount,
       }
     );
 
@@ -207,9 +334,6 @@ export class OneInchFusionPlusProvider implements GaslessProvider {
         `Order domain chainId (${String(typedData.domain.chainId)}) does not match source chain (${quote.fromChainId}).`
       );
     }
-
-    const sellFormatted = ethers.formatUnits(quote.sellAmountRaw, quote.sellToken.decimals);
-    const buyFormatted = ethers.formatUnits(quote.estimatedBuyAmountRaw, quote.buyToken.decimals);
 
     return {
       providerId: this.id,
@@ -236,8 +360,8 @@ export class OneInchFusionPlusProvider implements GaslessProvider {
         order: typedData.message,
         chain: quote.raw.srcChain,
         toChain: quote.raw.dstChain,
-        needsOnChainApproval,
-        canPermit,
+        needsOnChainApproval: false,
+        canPermit: false,
       },
     };
   }
