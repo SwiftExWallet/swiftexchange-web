@@ -29,6 +29,29 @@ interface PendingRpc {
   timer: any;
 }
 
+const PENDING_REVOKE_KEY = '_sx_signer_pending_revoke';
+
+function isPendingRevoke(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_REVOKE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setPendingRevoke(pending: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (pending) {
+      localStorage.setItem(PENDING_REVOKE_KEY, '1');
+    } else {
+      localStorage.removeItem(PENDING_REVOKE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 class SignerIframeBridge implements IAsterSigner {
   private iframe: HTMLIFrameElement | null = null;
   private pendingRequests = new Map<string, PendingRpc>();
@@ -36,6 +59,7 @@ class SignerIframeBridge implements IAsterSigner {
   private initPromise: Promise<boolean> | null = null;
   private initResolver: ((ready: boolean) => void) | null = null;
   private cachedAddress: string | null = null;
+  private inFlightRevoke: Promise<boolean> | null = null;
   private messageListener: ((event: MessageEvent) => void) | null = null;
   private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
   private handshakeRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -79,6 +103,7 @@ class SignerIframeBridge implements IAsterSigner {
     this.pendingRequests.clear();
     this.initResolver = null;
     this.initPromise = null;
+    this.inFlightRevoke = null;
     this.isInitialized = false;
     this.iframe = null;
     this.cachedAddress = null;
@@ -92,6 +117,10 @@ class SignerIframeBridge implements IAsterSigner {
       import.meta.env.DEV &&
       (event.origin.startsWith('http://localhost') || event.origin.startsWith('http://127.0.0.1'));
     if (event.origin !== expectedOrigin && !isDevLocal) {
+      return;
+    }
+
+    if (this.iframe?.contentWindow && event.source !== this.iframe.contentWindow) {
       return;
     }
 
@@ -271,7 +300,29 @@ class SignerIframeBridge implements IAsterSigner {
     });
   }
 
+  private async flushPendingRevoke(): Promise<void> {
+    if (this.inFlightRevoke) {
+      const ok = await this.inFlightRevoke;
+      if (!ok) {
+        throw new Error('Failed to clear previous signer key');
+      }
+      return;
+    }
+    if (!isPendingRevoke()) return;
+    const ok = await this.revokeKey();
+    if (!ok) {
+      throw new Error('Failed to clear previous signer key');
+    }
+  }
+
   public async getAddress(): Promise<string> {
+    if (isPendingRevoke()) {
+      const isReady = await this.initialize();
+      if (!isReady) {
+        throw new Error('Signer iframe is not ready');
+      }
+      await this.flushPendingRevoke();
+    }
     if (this.cachedAddress) return this.cachedAddress;
     const isReady = await this.initialize();
     if (!isReady) {
@@ -287,6 +338,7 @@ class SignerIframeBridge implements IAsterSigner {
     if (!isReady) {
       throw new Error('Signer iframe is not ready');
     }
+    await this.flushPendingRevoke();
     const res = await this.sendRpc({
       type: 'SX_GET_OR_CREATE_KEY',
       userAddress,
@@ -351,17 +403,30 @@ class SignerIframeBridge implements IAsterSigner {
 
   public async revokeKey(): Promise<boolean> {
     this.cachedAddress = null;
-    try {
-      const isReady = await this.initialize();
-      if (!isReady) {
-        return false;
-      }
-      const res = await this.sendRpc({ type: 'SX_REVOKE_KEY' });
-      return !!res.success;
-    } catch (e) {
-      console.error('[SignerIframeBridge] Revoke error:', e);
-      return false;
+    setPendingRevoke(true);
+    if (this.inFlightRevoke) {
+      return this.inFlightRevoke;
     }
+    this.inFlightRevoke = (async () => {
+      try {
+        const isReady = await this.initialize();
+        if (!isReady) {
+          return false;
+        }
+        const res = await this.sendRpc({ type: 'SX_REVOKE_KEY' });
+        if (res?.success) {
+          setPendingRevoke(false);
+          return true;
+        }
+        return false;
+      } catch (e) {
+        console.error('[SignerIframeBridge] Revoke error:', e);
+        return false;
+      } finally {
+        this.inFlightRevoke = null;
+      }
+    })();
+    return this.inFlightRevoke;
   }
 }
 

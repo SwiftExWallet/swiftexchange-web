@@ -16,6 +16,7 @@ import { signerIframeBridge } from './signerIframeBridge';
 const BLOB_KEY_PREFIX = '_sx_aster_agentkey';
 const ADDR_KEY_PREFIX = '_sx_aster_agentaddr';
 const EXPIRY_KEY_PREFIX = '_sx_aster_agentexp';
+const OWNER_KEY_PREFIX = '_sx_aster_agentowner';
 const ASTER_AES_KEY_ID = '_k_aster';
 const AGENT_NAME = 'swiftex-desktop';
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
@@ -75,6 +76,21 @@ function getAddrKey(network: string = 'mainnet'): string {
 
 function getExpKey(network: string = 'mainnet'): string {
   return `${EXPIRY_KEY_PREFIX}_${network}`;
+}
+
+function getOwnerKey(network: string = 'mainnet'): string {
+  return `${OWNER_KEY_PREFIX}_${network}`;
+}
+
+export function getStoredAgentOwner(network?: string): string | null {
+  const net = resolveNetwork(network);
+  return getStorageWithMainnetFallback(net, getOwnerKey, OWNER_KEY_PREFIX);
+}
+
+function isOwnerMismatch(network: string): boolean {
+  const owner = getStoredAgentOwner(network);
+  const currentAddr = useWalletStore.getState().connectedWallets.evm?.address;
+  return Boolean(owner && currentAddr && owner.toLowerCase() !== currentAddr.toLowerCase());
 }
 
 function resolveNetwork(network?: string): string {
@@ -525,18 +541,25 @@ export function hasStoredAgentKey(network?: string): boolean {
     purgeAgentKey(net);
     return false;
   }
+  if (isOwnerMismatch(net)) {
+    return false;
+  }
   return !!getStoredAgentAddress(net);
 }
 
 export async function encryptAndStoreAgentKey(
   agentAddress: string,
   network?: string,
-  expiredAt?: number
+  expiredAt?: number,
+  ownerAddress?: string
 ): Promise<string> {
   const net = resolveNetwork(network);
   localStorage.setItem(getAddrKey(net), agentAddress);
   if (expiredAt) {
     localStorage.setItem(getExpKey(net), expiredAt.toString());
+  }
+  if (ownerAddress) {
+    localStorage.setItem(getOwnerKey(net), ownerAddress.toLowerCase());
   }
   return agentAddress;
 }
@@ -621,9 +644,9 @@ export async function deriveAsterAgentKey(
     network: currentNetwork,
   });
 
-  // Store ONLY public agent address and expiry in localStorage
   localStorage.setItem(getAddrKey(currentNetwork), agentAddress);
   localStorage.setItem(getExpKey(currentNetwork), expired.toString());
+  localStorage.setItem(getOwnerKey(currentNetwork), evmAddress.toLowerCase());
 
   cleanupLegacyStorage(currentNetwork);
 
@@ -641,6 +664,10 @@ export async function restoreAgentWallet(network?: string): Promise<IAsterSigner
   if (isAgentKeyExpired(net)) {
     console.warn(`[AsterAgentKeyManager] Agent key expired for network ${net}. Purging key.`);
     purgeAgentKey(net);
+    return null;
+  }
+
+  if (isOwnerMismatch(net)) {
     return null;
   }
 
@@ -663,6 +690,7 @@ export function purgeAgentKey(network?: string): void {
     localStorage.removeItem(getBlobKey(net));
     localStorage.removeItem(getAddrKey(net));
     localStorage.removeItem(getExpKey(net));
+    localStorage.removeItem(getOwnerKey(net));
   };
 
   if (network) {
@@ -673,6 +701,7 @@ export function purgeAgentKey(network?: string): void {
     localStorage.removeItem(BLOB_KEY_PREFIX);
     localStorage.removeItem(ADDR_KEY_PREFIX);
     localStorage.removeItem(EXPIRY_KEY_PREFIX);
+    localStorage.removeItem(OWNER_KEY_PREFIX);
   }
 
   destroyAESKey(ASTER_AES_KEY_ID).catch(() => {});

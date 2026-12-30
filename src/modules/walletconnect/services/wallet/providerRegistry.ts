@@ -698,16 +698,23 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
               (typeof window !== 'undefined' && !!(window as any).ethereum) ||
               /Trust|MetaMask|Keplr|Freighter|LOBSTR/i.test(navigator.userAgent);
 
-            if (redirect && !isInAppBrowser && (isAndroid || isIOS)) {
+            const isVisible =
+              typeof document === 'undefined' || document.visibilityState === 'visible';
+            if (redirect && !isInAppBrowser && isVisible && (isAndroid || isIOS)) {
               const href = isAndroid
                 ? redirect.native || redirect.universal
                 : redirect.universal || redirect.native;
 
               if (href && isSafeWalletRedirectUrl(href)) {
                 console.info(`[WalletRequest:${networkTag}] Directing mobile wallet to: ${href}`);
-                try {
-                  window.open(href, '_blank', 'noopener');
-                } catch {
+                const isHttp = /^https?:\/\//i.test(href.trim());
+                if (isHttp) {
+                  try {
+                    window.open(href, '_blank', 'noopener');
+                  } catch {
+                    window.location.href = href;
+                  }
+                } else {
                   window.location.href = href;
                 }
               } else if (href) {
@@ -722,7 +729,7 @@ export function wrapProviderRequests(ctx: WalletServiceContext, provider: any): 
 
           let timerId: any;
           const timeoutPromise = new Promise<never>((_, reject) => {
-            timerId = setTimeout(() => reject(new Error('SIGNATURE_TIMEOUT')), 120_000);
+            timerId = setTimeout(() => reject(new Error('SIGNATURE_TIMEOUT')), 60_000);
           });
 
           if (provider?.client) {

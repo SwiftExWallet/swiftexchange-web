@@ -13,8 +13,8 @@ import {
 import type { WalletServiceContext, WalletSession, WalletType } from './types';
 
 const SESSION_STORAGE_KEY = 'wallet_sessions';
-const EVM_ADDR_REGEX = /^0x[a-fA-F0-9]{8,64}$/i;
-const STELLAR_ADDR_REGEX = /^[GC][A-Z0-9]{19,64}$/i;
+const EVM_ADDR_REGEX = /^0x[a-fA-F0-9]{40}$/i;
+const STELLAR_ADDR_REGEX = /^[GC][A-Z2-7]{55}$/;
 
 export function saveSession(ctx: WalletServiceContext): void {
   try {
@@ -381,6 +381,9 @@ export function setupCrossTabSync(ctx: WalletServiceContext): () => void {
       ctx.providers.clear();
       ctx.registeredProviders.clear();
       ctx.sessions.clear();
+      ctx.isSignRequestInFlight.clear();
+      ctx.lastPingAt.clear();
+      ctx.derivationInProgress = false;
       ctx.emitState('evm', 'disconnected');
       ctx.emitState('stellar', 'disconnected');
     }

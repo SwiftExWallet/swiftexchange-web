@@ -19,6 +19,7 @@ import {
   verifySiwe,
   verifyStellarPayload,
 } from '../services/Siweauthservice';
+import { signerIframeBridge } from '../services/signerIframeBridge';
 import { walletService } from '../services/walletService';
 import { usePortfolioStore } from '../store/portfolioStore';
 import { extractErrorMessage } from '../utils/walletErrorHandler';
@@ -169,6 +170,17 @@ export const useWalletStore = create<WalletState & WalletActions>()(
         } catch {
           // ignore
         }
+      }
+      clearDeviceToken();
+      if (type === 'evm') {
+        try {
+          Object.keys(localStorage)
+            .filter(k => k.startsWith('_sx_hl_agent') || k.startsWith('_sx_aster_agent'))
+            .forEach(k => localStorage.removeItem(k));
+        } catch {
+          // ignore
+        }
+        signerIframeBridge.revokeKey().catch(() => {});
       }
       const currentWallets = { ...get().connectedWallets };
       if (currentWallets[type]) {
@@ -1066,15 +1078,36 @@ export const initWalletListener = async () => {
             }
           }
 
+          if (type === 'evm' && state === 'disconnected') {
+            try {
+              Object.keys(localStorage)
+                .filter(k => k.startsWith('_sx_hl_agent') || k.startsWith('_sx_aster_agent'))
+                .forEach(k => localStorage.removeItem(k));
+            } catch {
+              // ignore
+            }
+            signerIframeBridge.revokeKey().catch(() => {});
+          }
+
           if (disconnectedAddress) {
             void clearAccessToken(disconnectedAddress);
           }
 
+          const noWalletsLeft = Object.keys(remainingWallets).length === 0;
+          if (noWalletsLeft) {
+            clearDeviceToken();
+          }
+
           if (useWalletStore.getState().authenticatedChain === type) {
-            void useWalletStore.getState().logoutAuth(disconnectedAddress);
+            void useWalletStore
+              .getState()
+              .logoutAuth(noWalletsLeft ? undefined : disconnectedAddress);
           } else {
             useWalletStore.setState(prev => ({
               linkedChains: prev.linkedChains.filter(c => c !== type),
+              ...(noWalletsLeft
+                ? { isAuthenticated: false, authenticatedChain: null, authError: null }
+                : {}),
             }));
           }
           return;

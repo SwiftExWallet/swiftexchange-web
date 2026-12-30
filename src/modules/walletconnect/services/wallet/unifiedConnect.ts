@@ -39,7 +39,7 @@ export async function connectUnified(
       const parts = evmAccounts[0].split(':');
       if (parts.length >= 3) {
         const [, chainIdStr, address] = parts;
-        if (address && address.startsWith('0x') && address.length >= 8) {
+        if (address && /^0x[a-fA-F0-9]{40}$/i.test(address)) {
           const evmSession: WalletSession = {
             type: 'evm',
             walletId,
@@ -69,11 +69,7 @@ export async function connectUnified(
       const parts = stellarAccounts[0].split(':');
       if (parts.length >= 3) {
         const [, chainId, address] = parts;
-        if (
-          address &&
-          (address.startsWith('G') || address.startsWith('C') || /^[A-Z0-9]+$/i.test(address)) &&
-          address.length >= 20
-        ) {
+        if (address && /^[GC][A-Z2-7]{55}$/.test(address)) {
           const stellarSession: WalletSession = {
             type: 'stellar',
             walletId,

@@ -1,4 +1,4 @@
-import { API_CONFIG, getValidDeviceToken, setDeviceToken } from './apiConfig';
+import { API_CONFIG, clearDeviceToken, getValidDeviceToken, setDeviceToken } from './apiConfig';
 import { ensureWalletLinkedToDevice } from './apiService';
 
 export interface DeviceRegistrationPayload {
@@ -24,12 +24,22 @@ export interface DeviceRegistrationResponse {
 
 let inflightDeviceRegistration: Promise<string | null> | null = null;
 
-/** Checks whether WalletConnect peer metadata belongs to SwiftEx. */
+const DEVICE_TOKEN_ADDR_KEY = 'device_token_addr';
+
 export function isSwiftExPeer(peerMeta?: { name?: string; url?: string } | null): boolean {
   if (!peerMeta) return false;
   const name = typeof peerMeta.name === 'string' ? peerMeta.name.toLowerCase() : '';
   const url = typeof peerMeta.url === 'string' ? peerMeta.url.toLowerCase() : '';
-  return name.includes('swiftex') || url.includes('swiftexchange.io');
+  let matchesUrl = false;
+  if (url) {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      matchesUrl = host === 'swiftexchange.io' || host.endsWith('.swiftexchange.io');
+    } catch {
+      matchesUrl = false;
+    }
+  }
+  return name.includes('swiftex') || matchesUrl;
 }
 
 /** Validates that a peer metadata `userDevice` payload has the required device identifiers. */
@@ -74,10 +84,21 @@ export async function ensureSwiftExDeviceAuth(
   peerMeta?: { name?: string; url?: string; userDevice?: unknown } | null,
   walletAddress?: string
 ): Promise<string | null> {
+  const normAddr = walletAddress?.trim().toLowerCase() || '';
   const storedToken = getValidDeviceToken();
   if (storedToken) {
-    ensureWalletLinkedToDevice(walletAddress, storedToken).catch(() => {});
-    return storedToken;
+    const storedAddr =
+      typeof localStorage !== 'undefined'
+        ? (localStorage.getItem(DEVICE_TOKEN_ADDR_KEY) || '').toLowerCase()
+        : '';
+    if (!normAddr || !storedAddr || storedAddr === normAddr) {
+      if (normAddr && !storedAddr && typeof localStorage !== 'undefined') {
+        localStorage.setItem(DEVICE_TOKEN_ADDR_KEY, normAddr);
+      }
+      ensureWalletLinkedToDevice(walletAddress, storedToken).catch(() => {});
+      return storedToken;
+    }
+    clearDeviceToken();
   }
 
   if (!isSwiftExPeer(peerMeta)) {
@@ -108,6 +129,9 @@ export async function ensureSwiftExDeviceAuth(
         const token = res.token || res.data?.token || res.deviceToken || res.data?.deviceToken;
         if (typeof token === 'string' && token.trim() !== '') {
           setDeviceToken(token);
+          if (normAddr && typeof localStorage !== 'undefined') {
+            localStorage.setItem(DEVICE_TOKEN_ADDR_KEY, normAddr);
+          }
           return token;
         }
         console.warn(

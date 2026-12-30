@@ -1,7 +1,30 @@
+import { signerIframeBridge } from '../signerIframeBridge';
 import { removeEVMListeners } from './eventListeners';
 import { clearPendingProviderInit, destroyProvider } from './providerRegistry';
 import { saveSession } from './sessionPersistence';
 import type { WalletServiceContext, WalletType } from './types';
+
+function clearAgentKeyStorage(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      if (key.startsWith('_sx_hl_agent') || key.startsWith('_sx_aster_agent')) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach(k => localStorage.removeItem(k));
+  } catch (error) {
+    console.warn('[WalletService] Agent key storage clear failed:', error);
+  }
+}
+
+function revokeEvmAgentSession(): void {
+  clearAgentKeyStorage();
+  signerIframeBridge.revokeKey().catch(() => {});
+}
 
 // ---------------------------------------------------------------------------
 // disconnect (single wallet type)
@@ -91,6 +114,10 @@ export async function disconnect(ctx: WalletServiceContext, type: WalletType): P
 
   saveSession(ctx);
 
+  if (sharedTypes.includes('evm')) {
+    revokeEvmAgentSession();
+  }
+
   if (ctx.sessions.size === 0) {
     await clearAppData();
   }
@@ -109,6 +136,7 @@ export async function disconnectAll(ctx: WalletServiceContext): Promise<void> {
   console.info(`[WalletConnect:${networkTag}] Disconnecting all connected wallets`);
 
   const hadTypes: WalletType[] = Array.from(ctx.sessions.keys());
+  hadTypes.forEach(t => ctx.disconnecting.add(t));
   const providers = new Set(ctx.providers.values());
   for (const provider of providers) {
     removeEVMListeners(provider);
@@ -148,6 +176,7 @@ export async function disconnectAll(ctx: WalletServiceContext): Promise<void> {
   ctx.disconnecting.clear();
   ctx.registeredProviders.clear();
 
+  revokeEvmAgentSession();
   await clearAppData();
 
   for (const t of hadTypes) {
@@ -161,13 +190,17 @@ export async function disconnectAll(ctx: WalletServiceContext): Promise<void> {
 
 export async function clearAppData(): Promise<void> {
   try {
-    // Core session keys
     localStorage.removeItem('wallet_sessions');
     localStorage.removeItem('_sx_active_auth_addr');
+    localStorage.removeItem('device_token');
+    localStorage.removeItem('device_token_timestamp');
+    localStorage.removeItem('device_token_addr');
+    clearAgentKeyStorage();
 
-    // Vendor prefixes that must be wiped on full disconnect
     const PURGE_PREFIXES = [
       '_sx_auth_',
+      '_sx_hl_agent',
+      '_sx_aster_agent',
       'stellar_active_',
       'wc@2:',
       'walletconnect',
@@ -179,7 +212,9 @@ export async function clearAppData(): Promise<void> {
       'W3M_',
       '@StellarWalletsKit',
       'freighter',
-      'swiftex_',
+      'swiftex_unified',
+      'swiftex_evm',
+      'swiftex_stellar',
     ];
 
     const purgeStore = (store: Storage) => {

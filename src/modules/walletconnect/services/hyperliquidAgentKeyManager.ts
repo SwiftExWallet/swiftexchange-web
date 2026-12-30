@@ -9,6 +9,7 @@ import { signerIframeBridge } from './signerIframeBridge';
 
 const BLOB_KEY_PREFIX = '_sx_hl_agentkey';
 const ADDR_KEY_PREFIX = '_sx_hl_agentaddr';
+const OWNER_KEY_PREFIX = '_sx_hl_agentowner';
 
 export class HyperliquidIsolatedSigner {
   readonly address: string;
@@ -33,6 +34,34 @@ function getBlobKey(isTestnet: boolean = false) {
 
 function getAddrKey(isTestnet: boolean = false) {
   return `${ADDR_KEY_PREFIX}_${isTestnet ? 'testnet' : 'mainnet'}`;
+}
+
+function getOwnerKey(isTestnet: boolean = false) {
+  return `${OWNER_KEY_PREFIX}_${isTestnet ? 'testnet' : 'mainnet'}`;
+}
+
+function persistAgentMetadata(
+  agentAddress: string,
+  ownerAddress: string,
+  isTestnet: boolean
+): void {
+  localStorage.setItem(getAddrKey(isTestnet), agentAddress);
+  localStorage.setItem(getOwnerKey(isTestnet), ownerAddress.toLowerCase());
+}
+
+export function getStoredAgentOwner(isTestnet?: boolean): string | null {
+  const activeTestnet =
+    isTestnet !== undefined ? isTestnet : useWalletStore.getState().network === 'testnet';
+  return (
+    localStorage.getItem(getOwnerKey(activeTestnet)) ||
+    (!activeTestnet ? localStorage.getItem(OWNER_KEY_PREFIX) : null)
+  );
+}
+
+function isOwnerMismatch(isTestnet: boolean): boolean {
+  const owner = getStoredAgentOwner(isTestnet);
+  const currentAddr = useWalletStore.getState().connectedWallets.evm?.address;
+  return Boolean(owner && currentAddr && owner.toLowerCase() !== currentAddr.toLowerCase());
 }
 
 export interface HyperliquidAgentKey {
@@ -86,7 +115,7 @@ export async function deriveHyperliquidAgentKey(
       roleInfo?.role === 'agent' &&
       roleInfo?.data?.user?.toLowerCase() === evmAddress.toLowerCase()
     ) {
-      localStorage.setItem(getAddrKey(activeTestnet), agentAddress);
+      persistAgentMetadata(agentAddress, evmAddress, activeTestnet);
       cleanupLegacyStorage(activeTestnet);
       return {
         agentAddress,
@@ -107,7 +136,7 @@ export async function deriveHyperliquidAgentKey(
         (a: any) => a.address?.toLowerCase() === agentAddress.toLowerCase()
       );
       if (match) {
-        localStorage.setItem(getAddrKey(activeTestnet), agentAddress);
+        persistAgentMetadata(agentAddress, evmAddress, activeTestnet);
         cleanupLegacyStorage(activeTestnet);
         return {
           agentAddress,
@@ -192,10 +221,8 @@ export async function deriveHyperliquidAgentKey(
     );
   }
 
-  // Store ONLY public agent address
-  localStorage.setItem(getAddrKey(activeTestnet), agentAddress);
+  persistAgentMetadata(agentAddress, evmAddress, activeTestnet);
 
-  // Purge any legacy unisolated keys
   cleanupLegacyStorage(activeTestnet);
 
   return {
@@ -208,11 +235,15 @@ const HL_AES_KEY_ID = '_k_hl';
 
 export async function encryptAndStoreAgentKey(
   agentAddressOrKey: string,
-  isTestnet?: boolean
+  isTestnet?: boolean,
+  ownerAddress?: string
 ): Promise<string> {
   const activeTestnet =
     isTestnet !== undefined ? isTestnet : useWalletStore.getState().network === 'testnet';
   localStorage.setItem(getAddrKey(activeTestnet), agentAddressOrKey);
+  if (ownerAddress) {
+    localStorage.setItem(getOwnerKey(activeTestnet), ownerAddress.toLowerCase());
+  }
   cleanupLegacyStorage(activeTestnet);
   return agentAddressOrKey;
 }
@@ -222,6 +253,10 @@ export async function restoreAgentWallet(
 ): Promise<HyperliquidIsolatedSigner | Wallet | null> {
   const activeTestnet =
     isTestnet !== undefined ? isTestnet : useWalletStore.getState().network === 'testnet';
+
+  if (isOwnerMismatch(activeTestnet)) {
+    return null;
+  }
 
   const isReady = await signerIframeBridge.initialize();
   if (!isReady) return null;
@@ -247,7 +282,7 @@ export async function restoreAgentWallet(
         roleInfo?.role === 'agent' &&
         roleInfo?.data?.user?.toLowerCase() === evmAddress.toLowerCase()
       ) {
-        localStorage.setItem(getAddrKey(activeTestnet), bridgeAddr);
+        persistAgentMetadata(bridgeAddr, evmAddress, activeTestnet);
         cleanupLegacyStorage(activeTestnet);
         return new HyperliquidIsolatedSigner(bridgeAddr);
       }
@@ -265,11 +300,12 @@ export async function restoreAgentWallet(
           (a: any) => a.address?.toLowerCase() === bridgeAddr.toLowerCase()
         );
         if (match) {
-          localStorage.setItem(getAddrKey(activeTestnet), bridgeAddr);
+          persistAgentMetadata(bridgeAddr, evmAddress, activeTestnet);
           cleanupLegacyStorage(activeTestnet);
           return new HyperliquidIsolatedSigner(bridgeAddr);
         }
         localStorage.removeItem(getAddrKey(activeTestnet));
+        localStorage.removeItem(getOwnerKey(activeTestnet));
       }
     } catch {
       void 0;
@@ -291,12 +327,14 @@ export function getStoredAgentAddress(isTestnet?: boolean): string | null {
 export function hasStoredAgentKey(isTestnet?: boolean): boolean {
   const activeTestnet =
     isTestnet !== undefined ? isTestnet : useWalletStore.getState().network === 'testnet';
+  if (isOwnerMismatch(activeTestnet)) {
+    return false;
+  }
   return !!(
     localStorage.getItem(getAddrKey(activeTestnet)) ||
     (!activeTestnet && localStorage.getItem(ADDR_KEY_PREFIX)) ||
     localStorage.getItem(getBlobKey(activeTestnet)) ||
-    (!activeTestnet && localStorage.getItem(BLOB_KEY_PREFIX)) ||
-    signerIframeBridge.cachedAgentAddress
+    (!activeTestnet && localStorage.getItem(BLOB_KEY_PREFIX))
   );
 }
 
@@ -304,13 +342,17 @@ export function purgeAgentKey(isTestnet?: boolean): void {
   if (isTestnet !== undefined) {
     localStorage.removeItem(getBlobKey(isTestnet));
     localStorage.removeItem(getAddrKey(isTestnet));
+    localStorage.removeItem(getOwnerKey(isTestnet));
   } else {
     localStorage.removeItem(getBlobKey(false));
     localStorage.removeItem(getAddrKey(false));
+    localStorage.removeItem(getOwnerKey(false));
     localStorage.removeItem(getBlobKey(true));
     localStorage.removeItem(getAddrKey(true));
+    localStorage.removeItem(getOwnerKey(true));
     localStorage.removeItem(BLOB_KEY_PREFIX);
     localStorage.removeItem(ADDR_KEY_PREFIX);
+    localStorage.removeItem(OWNER_KEY_PREFIX);
   }
   destroyAESKey(HL_AES_KEY_ID).catch(() => {});
   if (isTestnet === undefined) {

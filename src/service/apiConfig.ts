@@ -43,6 +43,7 @@ export function clearDeviceToken(): void {
   if (typeof window === 'undefined') return;
   localStorage.removeItem('device_token');
   localStorage.removeItem('device_token_timestamp');
+  localStorage.removeItem('device_token_addr');
 }
 
 export function getCurrentNetwork(): 'mainnet' | 'testnet' {

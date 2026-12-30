@@ -43,7 +43,7 @@ export function createMockUniversalProvider(options: MockProviderOptions = {}) {
 
   const eip155Accounts = accounts.map(a => `eip155:${numChainId}:${a}`);
   const stellarAccounts = [
-    'stellar:pubnet:GAAAMOCKSTELLARPUBLICKEY12345678901234567890123456789012345678',
+    'stellar:pubnet:GBG422AFCVE5D2W7G6W3ZG4A5RILR54QPZMO3ILJIIZVUYJ5YCEWAHYH',
   ];
 
   const session = {

@@ -247,9 +247,8 @@ class WalletService {
 
       if (isWalletConnect) {
         const hasSession = !!provider?.session;
-        const notExpired = hasSession
-          ? !provider.session.expiry || Date.now() / 1000 < provider.session.expiry
-          : false;
+        const expiry = provider?.session?.expiry;
+        const notExpired = hasSession && typeof expiry === 'number' && Date.now() / 1000 < expiry;
         valid = hasSession && notExpired;
       } else if (provider) {
         if (type === 'evm' && typeof provider.request === 'function') {

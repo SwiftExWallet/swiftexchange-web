@@ -13,8 +13,6 @@ export interface StoredAuthSession {
   expiresAt: number; // in milliseconds
   issuedAt: number; // in milliseconds
   chainId?: number;
-  message?: string;
-  signature?: string;
 }
 
 const STORAGE_KEY_PREFIX = '_sx_auth_';
@@ -321,8 +319,6 @@ export async function verifySiwe(
           expiresAt: Date.now() + expiresIn * 1000,
           issuedAt: Date.now(),
           chainId: options.chainId,
-          message,
-          signature,
         });
         // Fire listeners immediately after verify succeeds so wallet-device linking triggers
         // without waiting for a separate setAccessToken() call.
@@ -461,8 +457,6 @@ export async function verifyStellarPayload(
           expiresAt: Date.now() + expiresIn * 1000,
           issuedAt: Date.now(),
           chainId: options.chainId,
-          message: payload,
-          signature: payloadBody.signedXdr || payloadBody.signature || '',
         });
         if (accessToken) {
           fireJwtSessionListeners(accessToken, options.address);

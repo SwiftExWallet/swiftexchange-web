@@ -109,7 +109,7 @@ describe('Unified Multi-Chain & EVM Request Verification', () => {
 
       expect(result.stellar).toBeDefined();
       expect(result.stellar?.stellarAddress).toBe(
-        'GAAAMOCKSTELLARPUBLICKEY12345678901234567890123456789012345678'
+        'GBG422AFCVE5D2W7G6W3ZG4A5RILR54QPZMO3ILJIIZVUYJ5YCEWAHYH'
       );
       expect(result.stellar?.stellarChainId).toBe('pubnet');
 
@@ -198,7 +198,9 @@ describe('Unified Multi-Chain & EVM Request Verification', () => {
           stateCb?.({ open: true });
           const session = {
             topic: 't1',
-            namespaces: { eip155: { accounts: ['eip155:1:0x1111111111111111111111111111111111111111'] } },
+            namespaces: {
+              eip155: { accounts: ['eip155:1:0x1111111111111111111111111111111111111111'] },
+            },
           };
           mockProvider.session = session as any;
           // Simulate UniversalConnector calling appKit.close() BEFORE returning { session }
